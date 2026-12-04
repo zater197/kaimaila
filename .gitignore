@@ -1,0 +1,55 @@
+# 模拟器镜像与临时下载
+sysimg/
+*.zip
+
+# Gradle / Android 构建产物
+app/.gradle/
+app/build/
+app/app/build/
+app/local.properties
+app/.idea/
+*.iml
+.gradle/
+
+# 依赖包（可 npm install 恢复）
+node_modules/
+
+# 编译与运行日志
+*.log
+build*.log
+score*.log
+
+# 截图、设计稿与视觉对比材料（仅保留程序资源）
+/shots/
+/design/
+/对比分析/
+/*.png
+/*.html
+
+# 音频/视频测试文件（App 运行所需的 assets/voice 不受影响）
+ringtest.wav
+*.mp4
+*.m4a
+*.aac
+*.ogg
+*.flac
+
+# 测试运行产生的临时文件
+voice_log.txt
+w.xml
+server/fx_sent.flag
+
+# 反编译得到的第三方 jar（不是源码）
+/rtcjar/
+
+# 测试数据（运行时生成）
+server/data/
+
+# IDE / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 个人资料与备份
+voice_backup_*/

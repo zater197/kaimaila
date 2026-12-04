@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 说话光圈：亮绿霓虹外环 + 柔和外发光，纯描边不遮挡头像 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 外层柔光 -->
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#00000000" />
+            <stroke android:width="6dp" android:color="#7A2DE2A8" />
+        </shape>
+    </item>
+    <!-- 内层亮绿实环 -->
+    <item android:top="2dp" android:bottom="2dp" android:left="2dp" android:right="2dp">
+        <shape android:shape="oval">
+            <solid android:color="#00000000" />
+            <stroke android:width="3dp" android:color="#FF4DFFC0" />
+        </shape>
+    </item>
+</layer-list>

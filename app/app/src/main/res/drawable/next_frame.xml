@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下一个方块预览框（品红圆角描边） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#26101426" />
+    <stroke android:width="2dp" android:color="#CE93D8" />
+    <corners android:radius="14dp" />
+</shape>

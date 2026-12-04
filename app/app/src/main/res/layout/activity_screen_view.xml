@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="#0D0F14">
+
+    <!-- 顶部标题栏 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="14dp" android:paddingEnd="14dp">
+        <ImageButton android:id="@+id/svBack" android:layout_width="40dp" android:layout_height="40dp"
+            android:background="@drawable/dm_card" android:src="@android:drawable/ic_media_previous"
+            android:contentDescription="返回" />
+        <TextView android:id="@+id/svTitle" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:layout_marginStart="12dp"
+            android:text="屏幕共享" android:textColor="@color/txt" android:textSize="17sp"
+            android:textStyle="bold" />
+        <ImageButton android:id="@+id/svMic" android:layout_width="40dp" android:layout_height="40dp"
+            android:background="@drawable/dm_card"
+            android:src="@android:drawable/ic_lock_silent_mode_off"
+            android:contentDescription="麦克风" />
+    </LinearLayout>
+
+    <!-- 画面区 -->
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:background="#000000">
+        <ImageView android:id="@+id/svImage" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:scaleType="fitCenter"
+            android:contentDescription="共享画面" />
+        <TextView android:id="@+id/svStatus" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="center"
+            android:text="等待画面…" android:textColor="@color/txt2" android:textSize="15sp" />
+    </FrameLayout>
+
+    <!-- 观看信息条 -->
+    <LinearLayout android:id="@+id/svWatchPanel" android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:padding="14dp">
+        <TextView android:id="@+id/svSharer" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="共享者：—"
+            android:textColor="@color/txt" android:textSize="14sp" />
+        <TextView android:id="@+id/svFps" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="实时"
+            android:textColor="@color/green" android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- 共享者控制条 -->
+    <LinearLayout android:id="@+id/svSharePanel" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="16dp" android:visibility="gone">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="点下面按钮开始共享，然后切到王者荣耀，朋友就能看到你的画面。"
+            android:textColor="@color/txt2" android:textSize="13sp" android:gravity="center" />
+        <Button android:id="@+id/svRequestCapture" android:layout_width="match_parent"
+            android:layout_height="48dp" android:layout_marginTop="12dp"
+            android:text="📤 开始共享我的屏幕" android:textColor="#FFFFFF"
+            android:background="@drawable/dm_card" android:onClick="requestCapture" />
+        <Button android:id="@+id/svStopShare" android:layout_width="match_parent"
+            android:layout_height="48dp" android:layout_marginTop="10dp"
+            android:text="⏹ 停止共享" android:textColor="#FFFFFF"
+            android:background="@drawable/dm_card" />
+    </LinearLayout>
+</LinearLayout>

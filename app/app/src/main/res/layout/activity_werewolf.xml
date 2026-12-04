@@ -1,0 +1,1037 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#160C2E">
+
+    <!-- 夜空 / 圆月 / 狼影背景 -->
+    <com.kaimaila.app.WerewolfBgView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- 顶栏：圆形返回 + 标题/副标题 + 存活标签 + 开始/AI/设置 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp">
+
+            <TextView
+                android:id="@+id/btnBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_icon_circle"
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/txtRoomName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="月夜狼人杀"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/txtRoomSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="9 人局 · 积分场"
+                    android:textColor="@color/faint"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtAliveTag"
+                android:layout_width="wrap_content"
+                android:layout_height="22dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_tag_purple"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="9 人存活"
+                android:textColor="#FFD9C2FF"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnShare"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone"
+                android:gravity="center"
+                android:text="➦"
+                android:textColor="#FFE8DCFF"
+                android:textSize="19sp" />
+
+            <Button
+                android:id="@+id/btnStart"
+                android:layout_width="44dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/dm_green_btn"
+                android:text="开始"
+                android:textColor="#FF04251B"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnEnd"
+                android:layout_width="44dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/ww_ready_btn"
+                android:text="结束"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnFillAI"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/dm_green_outline"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="＋AI"
+                android:textColor="@color/green"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnRules"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_icon_circle"
+                android:gravity="center"
+                android:text="⚙"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnMore"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone"
+                android:gravity="center"
+                android:text="⋯"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp" />
+        </LinearLayout>
+
+        <!-- 找人玩胶囊 -->
+        <TextView
+            android:id="@+id/btnFind"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/ww_notice_bg"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="找人玩 ›"
+            android:textColor="#FFD9C8FF"
+            android:textSize="12sp" />
+
+        <!-- 阶段公告栏：设计稿三段式 = 紫色图标方块 + 双行文字 + 倒计时 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_wolf_notice"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/txtPhaseIcon"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_phase_icon"
+                android:gravity="center"
+                android:text="☀"
+                android:textColor="#FFC4B5FD"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/txtNotice"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="2"
+                android:text="准备中\n9 人标准局"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtCountdown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text=""
+                android:textColor="@color/green"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtArrow"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone"
+                android:gravity="center"
+                android:text="▼"
+                android:textColor="#FFFFC65E"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- 圆桌座位区：9 人椭圆环形，座位由 Java 按角度摆放 -->
+        <FrameLayout
+            android:id="@+id/seatStage"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipChildren="false">
+
+            <!-- 中心圆盘：设计稿 140px 玻璃圆，三行（天数 / 大字人数 / 存活说明）；准备按钮覆盖 -->
+            <FrameLayout
+                android:layout_width="140dp"
+                android:layout_height="140dp"
+                android:layout_gravity="center">
+
+                <TextView
+                    android:id="@+id/txtTableInfo"
+                    android:layout_width="140dp"
+                    android:layout_height="140dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_table_center"
+                    android:gravity="center"
+                    android:lineSpacingExtra="4dp"
+                    android:text="等待开局"
+                    android:textColor="#FF8A92B2"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnReady"
+                    android:layout_width="116dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/ww_ready_btn"
+                    android:text="准备"
+                    android:textColor="#FFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <!-- 自爆（仅发言阶段显示） -->
+            <TextView
+                android:id="@+id/btnSuicide"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/ww_notice_bg"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="5dp"
+                android:text="💥 自爆"
+                android:textColor="#FFFFB65E"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/txtRules"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:background="#99D9C7FF"
+                android:gravity="center"
+                android:padding="5dp"
+                android:text="【配置】预+女+猎+3狼"
+                android:textColor="#FFE8DCFF"
+                android:textSize="9sp" />
+        </FrameLayout>
+
+        <!-- 上一句发言药丸（设计稿 rounded-full） -->
+        <LinearLayout
+            android:id="@+id/lastSpeechPill"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:background="@drawable/bg_speech_pill"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="📻"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/txtLastSpeech"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FFB9C0DA"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/txtLastSpeechNo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:textColor="@color/faint"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- 我的身份卡（设计稿 glass 卡：图标 + 身份 + 标签 + 描述） -->
+        <LinearLayout
+            android:id="@+id/myRoleCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/txtRoleIcon"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_role_icon"
+                android:gravity="center"
+                android:text="🔮"
+                android:textSize="20sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/txtMyRole"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text=""
+                        android:textColor="#FFF4F6FF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/bg_tag_blue"
+                        android:gravity="center"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:text="你的身份"
+                        android:textColor="#FFB9E6FF"
+                        android:textSize="9sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtRoleDesc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textColor="@color/faint"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 聊天 / 战报区 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="88dp"
+            android:layout_marginHorizontal="10dp"
+            android:layout_marginBottom="3dp"
+            android:background="@drawable/ww_chat_bg">
+
+            <ScrollView
+                android:id="@+id/scrollChat"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="8dp">
+
+                <TextView
+                    android:id="@+id/txtChat"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="3dp"
+                    android:text="欢迎来到派对！平台严禁未成年人充值打赏，请大家共同遵守、监督。理性发言，享受游戏。"
+                    android:textColor="#FFFFCE7A"
+                    android:textSize="12.5sp" />
+            </ScrollView>
+        </FrameLayout>
+
+        <!-- 底部操作栏 -->
+        <!-- 快捷发言 chips（墨刀设计稿） -->
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:scrollbars="none" android:paddingStart="12dp" android:paddingEnd="12dp" android:layout_marginTop="4dp">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/quickSay1" android:layout_width="wrap_content" android:layout_height="28dp"
+                    android:background="@drawable/bg_glass_card" android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp"
+                    android:layout_marginEnd="8dp" android:text="我是好人" android:textColor="@color/txt2" android:textSize="11sp" />
+                <TextView android:id="@+id/quickSay2" android:layout_width="wrap_content" android:layout_height="28dp"
+                    android:background="@drawable/bg_badge_pink" android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp"
+                    android:layout_marginEnd="8dp" android:text="投 7 号" android:textColor="#FF3A0E1B" android:textSize="11sp" />
+                <TextView android:id="@+id/quickSay3" android:layout_width="wrap_content" android:layout_height="28dp"
+                    android:background="@drawable/bg_glass_card" android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp"
+                    android:layout_marginEnd="8dp" android:text="狼坑在 3 号" android:textColor="@color/txt2" android:textSize="11sp" />
+                <TextView android:id="@+id/quickSay4" android:layout_width="wrap_content" android:layout_height="28dp"
+                    android:background="@drawable/bg_glass_card" android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp"
+                    android:text="我过麦" android:textColor="@color/txt2" android:textSize="11sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- 底部操作栏：墨刀设计稿 麦克风 / 举手发言 / 投票 / 礼物 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:background="@drawable/bg_nav_bar"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <ImageButton
+                android:id="@+id/btnMic"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_glass_card"
+                android:contentDescription="麦克风"
+                android:src="@android:drawable/ic_btn_speak_now" />
+
+            <TextView
+                android:id="@+id/btnHand"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_glass_card"
+                android:gravity="center"
+                android:text="✋ 举手发言"
+                android:textColor="@color/txt"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnVoteBar"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/dm_green_btn"
+                android:gravity="center"
+                android:text="🗳 投票"
+                android:textColor="#FF04251B"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnGift"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_glass_card"
+                android:gravity="center"
+                android:text="🎁"
+                android:textSize="19sp" />
+
+            <!-- 兼容旧功能：默认收起，点投票旁的更多展开 -->
+            <LinearLayout
+                android:id="@+id/wolfToolsPanel"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:orientation="horizontal"
+                android:visibility="gone">
+                <EditText android:id="@+id/edtChat" android:layout_width="100dp" android:layout_height="wrap_content" android:hint="说点什么…" />
+                <TextView android:id="@+id/btnSend" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="➤" />
+                <TextView android:id="@+id/btnWolf" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🐺" android:visibility="gone" />
+                <TextView android:id="@+id/btnMenu" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="☰" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 触屏行动面板：橙色标题 + 蓝色面板 + 倒计时，提示固定为“点击玩家头像选择目标” -->
+    <LinearLayout
+        android:id="@+id/actionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="64dp"
+        android:layout_marginHorizontal="10dp"
+        android:background="@drawable/ww_panel_action"
+        android:orientation="vertical"
+        android:padding="9dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/actionTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/ww_tab_orange"
+            android:gravity="center"
+            android:paddingVertical="5dp"
+            android:text="选择目标"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/actionIcon"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:gravity="center"
+                android:text="🔍"
+                android:textSize="24sp" />
+
+            <TextView
+                android:id="@+id/actionHint"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="提示：点击玩家头像选择目标"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/actionSkip"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/ww_btn_yellow"
+                android:gravity="center"
+                android:paddingHorizontal="16dp"
+                android:text="放弃"
+                android:textColor="#FF4B2A00"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/actionTimer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="行动中：(30s)"
+            android:textColor="#FFFFE9B5"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 夜晚轮到别人时：底部等待提示 + 流动圆点 -->
+    <TextView
+        android:id="@+id/waitBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="66dp"
+        android:background="#D61E1233"
+        android:gravity="center"
+        android:paddingVertical="8dp"
+        android:text="其他玩家行动中　●○○"
+        android:textColor="#FFFFE9B5"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- 女巫专用：橙色标题 + 双药槽 + 大按钮，一点即执行 -->
+    <LinearLayout
+        android:id="@+id/witchBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="64dp"
+        android:layout_marginHorizontal="10dp"
+        android:background="@drawable/ww_panel_action"
+        android:orientation="vertical"
+        android:padding="9dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/ww_tab_orange"
+            android:gravity="center"
+            android:paddingVertical="5dp"
+            android:text="女巫技能"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="使用解药救活被淘汰的玩家 或 使用毒药淘汰一名玩家"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnWitchSave"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/ww_btn_yellow"
+                android:text="💚 救活"
+                android:textColor="#FF4B2A00"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnWitchPoison"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:background="@drawable/ww_btn_yellow"
+                android:text="☠ 毒他"
+                android:textColor="#FF4B2A00"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnWitchSkip"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/ww_ready_btn"
+                android:text="😴 不用药"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/witchTimer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="女巫行动中：(30s)"
+            android:textColor="#FFFFE9B5"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 屏幕内信息卡：身份 / 规则 / 终局身份都在这里看，点关闭即可，不弹系统对话框 -->
+    <LinearLayout
+        android:id="@+id/ruleCard"
+        android:layout_width="match_parent"
+        android:layout_height="380dp"
+        android:layout_gravity="bottom"
+        android:background="#F51E1233"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/cardTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="狼人杀规则"
+            android:textColor="#FFFFD98A"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="8dp"
+            android:background="#33000000">
+
+            <TextView
+                android:id="@+id/cardText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:padding="10dp"
+                android:textColor="#FFEDE4FF"
+                android:textSize="13sp" />
+        </ScrollView>
+
+        <Button
+            android:id="@+id/btnCardClose"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/ww_ready_btn"
+            android:text="关闭"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 狼人密语面板：只有狼人看得到，队友之间共享；夜晚可开语音 -->
+    <LinearLayout
+        android:id="@+id/wolfPanel"
+        android:layout_width="match_parent"
+        android:layout_height="220dp"
+        android:layout_gravity="bottom"
+        android:background="#F01E1233"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="🐺 狼人密语 · 夜间公麦已断开，只有存活队友能听到；天亮自动断开"
+            android:textColor="#FFFFCE7A"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:id="@+id/wolfScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="6dp"
+            android:background="#33000000">
+
+            <TextView
+                android:id="@+id/wolfChat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="3dp"
+                android:padding="6dp"
+                android:text="密语仅狼队友可见。\n"
+                android:textColor="#FFD6C7FF"
+                android:textSize="12.5sp" />
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/wolfInput"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:background="#332B1F4C"
+                android:hint="只对狼队友说…"
+                android:paddingHorizontal="10dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#AAE0D6F5"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/wolfVoice"
+                android:layout_width="54dp"
+                android:layout_height="38dp"
+                android:gravity="center"
+                android:text="🎙 语音"
+                android:textColor="#FFE8DCFF"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/wolfSend"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:gravity="center"
+                android:text="➤"
+                android:textColor="#FFB06AB3"
+                android:textSize="19sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 礼物面板（默认隐藏） -->
+    <LinearLayout
+        android:id="@+id/giftPanel"
+        android:layout_width="match_parent"
+        android:layout_height="250dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/ww_gift_panel"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="选择礼物"
+            android:textColor="#FFE9DFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <GridView
+            android:id="@+id/gridGifts"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:horizontalSpacing="8dp"
+            android:numColumns="3"
+            android:verticalSpacing="8dp" />
+
+        <Button
+            android:id="@+id/btnSendGift"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:background="@drawable/ww_ready_done"
+            android:text="赠送"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- 身份卡 / 开局提示卡：橙色标签 + 蓝色卡片 + 单个确定按钮（触屏一点即关） -->
+    <FrameLayout
+        android:id="@+id/popCard"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B3000000"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="440dp"
+            android:layout_gravity="center"
+            android:layout_marginHorizontal="24dp"
+            android:background="@drawable/ww_card_dark"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/popTab"
+                android:layout_width="200dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="-26dp"
+                android:background="@drawable/ww_tab_dark"
+                android:gravity="center"
+                android:paddingVertical="8dp"
+                android:text="你的身份"
+                android:textColor="#FFFFFFFF"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/popIcon"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:text=""
+                android:textSize="58sp" />
+
+            <TextView
+                android:id="@+id/popName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text=""
+                android:textColor="#FF2DE2A8"
+                android:textSize="21sp"
+                android:textStyle="bold" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/popText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="4dp"
+                    android:padding="6dp"
+                    android:textColor="#FFF4F6FF"
+                    android:textSize="15sp" />
+            </ScrollView>
+
+            <Button
+                android:id="@+id/popOk"
+                android:layout_width="180dp"
+                android:layout_height="46dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/ww_btn_green"
+                android:text="确定"
+                android:textColor="#FF04251B"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 放逐投票结果：票型 + 查看详情，屏幕内卡片 -->
+    <FrameLayout
+        android:id="@+id/voteCard"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B3000000"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="430dp"
+            android:layout_gravity="center"
+            android:layout_marginHorizontal="22dp"
+            android:background="@drawable/ww_panel_action"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="200dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/ww_tab_orange"
+                android:gravity="center"
+                android:paddingVertical="7dp"
+                android:text="放逐投票结果"
+                android:textColor="#FFFFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="10dp"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/voteText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="5dp"
+                    android:padding="8dp"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp" />
+            </ScrollView>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/voteDetail"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/ww_btn_yellow"
+                    android:text="查看详情"
+                    android:textColor="#FF4B2A00"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/voteClose"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/ww_ready_btn"
+                    android:text="关闭"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 技能 / 出局全屏特效：大图 + 黑底白字大标题，约 2 秒自动消失，点屏幕可提前关 -->
+    <FrameLayout
+        android:id="@+id/fxOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC000000"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/fxIcon"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text=""
+                android:textSize="112sp" />
+
+            <TextView
+                android:id="@+id/fxTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="-8dp"
+                android:background="@drawable/ww_fx_band"
+                android:gravity="center"
+                android:paddingVertical="14dp"
+                android:text=""
+                android:textColor="#FFFFFFFF"
+                android:textSize="34sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

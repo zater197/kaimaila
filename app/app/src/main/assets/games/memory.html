@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;height:100vh;overflow:hidden;touch-action:none}
+.bar{width:100%;padding:10px 16px;display:flex;justify-content:space-between;font-size:15px}.bar b{color:#ffc978;font-size:20px}
+#g{display:grid;grid-template-columns:repeat(4,68px);gap:6px;margin-top:12px;touch-action:manipulation}
+.card{width:68px;height:68px;border-radius:8px;background:#21262d;border:1px solid #30363d;display:flex;align-items:center;justify-content:center;font-size:30px;cursor:pointer}
+.card.open{background:#2d333b}.card.done{background:#1d9e75;opacity:.85}
+.hint{color:#8b949e;font-size:12px;margin-top:12px}button{background:#21262d;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 20px;margin-top:12px;font-size:14px}
+</style></head><body>
+<div class="bar"><span>🃏 记忆翻牌</span><span>步数 <b id="s">0</b></span></div>
+<div id="g"></div>
+<div class="hint">翻开两张相同的牌配对，步数越少分越高</div>
+<button onclick="reset()">重新开始</button>
+<script>
+function report(v){try{window.KML&&window.KML.onScore&&window.KML.onScore(v)}catch(e){}}
+var emojis=['🍎','🍊','🍋','🍉','🍇','🍓','🥝','🍒'],deck,first,second,lock,steps,g=document.getElementById('g');
+function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function reset(){deck=shuffle(emojis.concat(emojis).map((e,i)=>({e:e,id:i,open:false,done:false})));
+ first=null;second=null;lock=false;steps=0;document.getElementById('s').textContent=0;render()}
+function render(){g.innerHTML='';deck.forEach((card,i)=>{var d=document.createElement('div');d.className='card'+(card.done?' done':(card.open?' open':''));
+ d.textContent=(card.open||card.done)?card.e:'?';d.onclick=()=>flip(i);g.appendChild(d)})}
+function flip(i){if(lock)return;var c=deck[i];if(c.open||c.done)return;c.open=true;
+ if(!first){first=i;render();return}
+ second=i;steps++;document.getElementById('s').textContent=steps;lock=true;render();
+ setTimeout(()=>{var a=deck[first],b=deck[second];
+  if(a.e==b.e){a.done=b.done=true;var left=deck.filter(d=>!d.done).length;
+   if(left==0){var sc=Math.max(0,1000-steps*20);report(sc)}}
+  else{a.open=b.open=false}
+  first=second=null;lock=false;render()},500)}
+reset();
+</script></body></html>

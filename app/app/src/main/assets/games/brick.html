@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;height:100vh;overflow:hidden;touch-action:none}
+.bar{width:100%;padding:10px 16px;display:flex;justify-content:space-between;font-size:15px}.bar b{color:#ffc978;font-size:20px}
+canvas{background:#161b22;border:2px solid #30363d;border-radius:8px;touch-action:none}
+.hint{color:#8b949e;font-size:12px;margin-top:8px}
+</style></head><body>
+<div class="bar"><span>🧱 打砖块</span><span>得分 <b id="s">0</b></span></div>
+<canvas id="c" width="320" height="420"></canvas>
+<div class="hint">手指按住画面左右移动挡板 · 点击发球/重来</div>
+<script>
+function report(v){try{window.KML&&window.KML.onScore&&window.KML.onScore(v)}catch(e){}}
+var c=document.getElementById('c'),x=c.getContext('2d');
+var pad,bx,by,bvx,bvy,bricks,score,over,start,timer;
+var PW=64,PH=10,BW=8;
+function init(){pad=c.width/2-PW/2;bx=c.width/2;by=c.height-30;bvx=2.6;bvy=-3.4;score=0;over=false;start=false;
+ bricks=[];var cols=7,rows=5,bw=(c.width-20)/cols;
+ for(var r=0;r<rows;r++)for(var col=0;col<cols;col++)bricks.push({x:10+col*bw,y:40+r*24,w:bw-4,h:18,alive:true,hue:20+r*36});
+ document.getElementById('s').textContent=0;draw()}
+function launch(){if(over){init();return}start=true}
+function move(e){var r=c.getBoundingClientRect();var cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;pad=Math.max(0,Math.min(c.width-PW,cx-PW/2))}
+c.addEventListener('touchstart',e=>{move(e);if(!start||over)launch()},{passive:true});
+c.addEventListener('touchmove',e=>{move(e)},{passive:true});
+c.addEventListener('click',e=>{move(e);if(!start||over)launch()});
+function step(){if(!start||over)return;bx+=bvx;by+=bvy;
+ if(bx<BW/2||bx>c.width-BW/2)bvx=-bvx;if(by<BW/2)bvy=-bvy;
+ if(by+BW/2>c.height-PH-2&&bx>pad&&bx<pad+PW&&bvy>0){bvy=-bvy;var hit=(bx-(pad+PW/2))/(PW/2);bvx=hit*3.4}
+ if(by>c.height){over=true;report(score);draw();return}
+ for(var i=0;i<bricks.length;i++){var b=bricks[i];if(!b.alive)continue;
+  if(bx+BW/2>b.x&&bx-BW/2<b.x+b.w&&by+BW/2>b.y&&by-BW/2<b.y+b.h){b.alive=false;bvy=-bvy;score+=10;document.getElementById('s').textContent=score;break}}
+ if(bricks.every(b=>!b.alive)){score+=100;report(score);over=true;draw();return}
+ draw()}
+function draw(){x.fillStyle='#161b22';x.fillRect(0,0,c.width,c.height);
+ bricks.forEach(b=>{if(b.alive){x.fillStyle='hsl('+b.hue+',70%,55%)';x.fillRect(b.x,b.y,b.w,b.h)}});
+ x.fillStyle='#22e3a6';x.fillRect(pad,c.height-PH-2,PW,PH);
+ x.fillStyle='#fff';x.beginPath();x.arc(bx,by,BW/2,0,7);x.fill();
+ if(!start){x.fillStyle='rgba(0,0,0,.65)';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fff';x.font='20px sans-serif';x.textAlign='center';x.fillText('点击发球',c.width/2,c.height/2)}
+ if(over){x.fillStyle='rgba(0,0,0,.7)';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fff';x.font='22px sans-serif';x.textAlign='center';x.fillText('结束 '+score+'分 · 点击重来',c.width/2,c.height/2)}}
+timer=setInterval(step,16);init();
+</script></body></html>

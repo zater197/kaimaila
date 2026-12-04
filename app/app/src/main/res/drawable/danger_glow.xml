@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 危险警告：屏幕边缘红色发光描边 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <stroke android:width="10dp" android:color="#FF1744" />
+    <corners android:radius="18dp" />
+</shape>

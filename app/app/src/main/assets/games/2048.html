@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;height:100vh;overflow:hidden;touch-action:none}
+.bar{width:100%;padding:10px 16px;display:flex;justify-content:space-between;font-size:15px}.bar b{color:#ffc978;font-size:20px}
+#board{position:relative;width:300px;height:300px;background:#161b22;border-radius:8px;padding:6px;touch-action:none;margin-top:8px}
+.cell{position:absolute;width:66px;height:66px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:24px;transition:all .12s}
+.hint{color:#8b949e;font-size:12px;margin-top:10px}
+button{background:#21262d;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 20px;margin-top:12px;font-size:14px}
+</style></head><body>
+<div class="bar"><span>🔢 2048</span><span>得分 <b id="s">0</b></span></div>
+<div id="board"></div>
+<div class="hint">在棋盘上滑动，或点击棋盘切换方向</div>
+<button onclick="reset()">重新开始</button>
+<script>
+function report(v){try{window.KML&&window.KML.onScore&&window.KML.onScore(v)}catch(e){}}
+var grid,score,board=document.getElementById('board');
+var colors={2:'#2f3742',4:'#3d4a3a',8:'#1d9e75',16:'#378add',32:'#7f77dd',64:'#d4537e',128:'#ba7517',256:'#e24b4a',512:'#ffc978',1024:'#22e3a6',2048:'#fff'};
+function reset(){grid=Array.from({length:4},()=>[0,0,0,0]);score=0;add();add();document.getElementById('s').textContent=0;draw()}
+function add(){var e=[];for(var r=0;r<4;r++)for(var c=0;c<4;c++)if(!grid[r][c])e.push([r,c]);
+ if(e.length){var p=e[Math.floor(Math.random()*e.length)];grid[p[0]][p[1]]=Math.random()<0.9?2:4}}
+function slide(d){var before=JSON.stringify(grid),g=grid,got=0;
+ function line(arr){var a=arr.filter(v=>v),out=[];for(var i=0;i<a.length;i++){if(a[i]==a[i+1]){out.push(a[i]*2);score+=a[i]*2;got+=a[i]*2;i++}else out.push(a[i])}while(out.length<4)out.push(0);return out}
+ if(d==='l')for(var r=0;r<4;r++)g[r]=line(g[r]);
+ if(d==='r')for(var r=0;r<4;r++)g[r]=line(g[r].slice().reverse()).reverse();
+ if(d==='u')for(var c=0;c<4;c++){var col=[g[0][c],g[1][c],g[2][c],g[3][c]];col=line(col);for(var r=0;r<4;r++)g[r][c]=col[r]}
+ if(d==='d')for(var c=0;c<4;c++){var col=[g[3][c],g[2][c],g[1][c],g[0][c]];col=line(col);for(var r=0;r<4;r++)g[r][c]=col[3-r]}
+ if(JSON.stringify(grid)!=before){add();document.getElementById('s').textContent=score;if(got>0)report(score);draw();check()}}
+function check(){var full=grid.every(r=>r.every(v=>v));var can=false;
+ for(var r=0;r<4;r++)for(var c=0;c<4;c++){if(c<3&&grid[r][c]==grid[r][c+1])can=true;if(r<3&&grid[r][c]==grid[r+1][c])can=true}
+ if(full&&!can){report(score)}}
+function draw(){board.innerHTML='';for(var r=0;r<4;r++)for(var c=0;c<4;c++){var v=grid[r][c];if(!v)continue;
+ var d=document.createElement('div');d.className='cell';d.style.left=(6+c*72)+'px';d.style.top=(6+r*72)+'px';
+ d.style.background=colors[v]||'#fff';d.style.color=(v<=4||v==2048)?'#e6edf3':'#0d1117';d.textContent=v;board.appendChild(d)}}
+var sx,sy;board.addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+board.addEventListener('touchend',e=>{var dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<20)return;
+ if(Math.abs(dx)>Math.abs(dy))slide(dx>0?'r':'l');else slide(dy>0?'d':'u')},{passive:true});
+document.addEventListener('keydown',e=>{var m={ArrowLeft:'l',ArrowRight:'r',ArrowUp:'u',ArrowDown:'d'}[e.key];if(m)slide(m)});
+reset();
+</script></body></html>

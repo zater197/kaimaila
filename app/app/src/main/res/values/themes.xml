@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KaiMaila" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:statusBarColor">#0A0B14</item>
+        <item name="android:navigationBarColor">#0A0B14</item>
+        <item name="android:windowBackground">@color/bg_page</item>
+        <item name="android:textColorPrimary">@color/txt</item>
+        <item name="android:textColorSecondary">@color/txt2</item>
+        <item name="colorPrimary">@color/green</item>
+        <item name="colorPrimaryDark">#0A0B14</item>
+        <item name="colorAccent">@color/green</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

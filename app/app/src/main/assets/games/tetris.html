@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;height:100vh;overflow:hidden;touch-action:none}
+.bar{width:100%;padding:10px 16px;display:flex;justify-content:space-between;font-size:15px}.bar b{color:#ffc978;font-size:20px}
+canvas{background:#161b22;border:2px solid #30363d;border-radius:8px;touch-action:none}
+.pad{display:flex;gap:8px;margin-top:10px}.pad button{background:#21262d;border:1px solid #30363d;border-radius:10px;color:#e6edf3;font-size:18px;padding:8px 16px}
+.hint{color:#8b949e;font-size:12px;margin-top:8px}
+</style></head><body>
+<div class="bar"><span>🧩 方块</span><span>得分 <b id="s">0</b></span></div>
+<canvas id="c" width="240" height="400"></canvas>
+<div class="pad"><button onclick="mv(-1)">←</button><button onclick="rot()">⟳</button><button onclick="mv(1)">→</button><button onclick="drop()">↓</button></div>
+<div class="hint">滑动画面左右移动，点按旋转，下滑速降</div>
+<script>
+function report(v){try{window.KML&&window.KML.onScore&&window.KML.onScore(v)}catch(e){}}
+var c=document.getElementById('c'),x=c.getContext('2d'),CO=10,RO=20,cs=20;var offX=(c.width-CO*cs)/2;
+var shapes=[[[1,1,1,1]],[[1,1],[1,1]],[[0,1,0],[1,1,1]],[[1,0,0],[1,1,1]],[[0,1,1],[1,1,0]],[[1,1,0],[0,1,1]],[[1,1,1],[0,1,0]]];
+var colors=['#22e3a6','#ffc978','#5aa9ff','#b388ff','#ff6b6b','#ffd54f','#26c6da'];
+var board,cur,score,over,timer,tick;
+function reset(){board=Array.from({length:RO},()=>Array(CO).fill(0));score=0;over=false;document.getElementById('s').textContent=0;spawn();clearInterval(timer);timer=setInterval(loop,380)}
+function spawn(){var i=Math.floor(Math.random()*shapes.length);cur={s:i,m:shapes[i].map(r=>r.slice()),x:Math.floor((CO-shapes[i][0].length)/2),y:0};
+ if(collide(cur.m,cur.x,cur.y)){over=true;report(score)}draw()}
+function collide(m,px,py){for(var r=0;r<m.length;r++)for(var col=0;col<m[r].length;col++)if(m[r][col]){var nx=px+col,ny=py+r;if(nx<0||nx>=CO||ny>=RO||(ny>=0&&board[ny][nx]))return true}return false}
+function mv(d){if(over)return;if(!collide(cur.m,cur.x+d,cur.y))cur.x+=d;draw()}
+function rot(){if(over)return;var nm=cur.m[0].map((_,i)=>cur.m.map(r=>r[i]).reverse());if(!collide(nm,cur.x,cur.y))cur.m=nm;draw()}
+function drop(){if(over)return;while(!collide(cur.m,cur.x,cur.y+1))cur.y++;lock();draw()}
+function lock(){for(var r=0;r<cur.m.length;r++)for(var col=0;col<cur.m[r].length;col++)if(cur.m[r][col])board[cur.y+r][cur.x+col]=cur.s+1;
+ var lines=0;for(var r=0;r<RO;r++){if(board[r].every(v=>v)){board.splice(r,1);board.unshift(Array(CO).fill(0));lines++}}
+ if(lines){score+=[0,100,300,500,800][lines];document.getElementById('s').textContent=score;report(score)}spawn()}
+function loop(){if(over)return;if(!collide(cur.m,cur.x,cur.y+1))cur.y++;else lock();draw()}
+function draw(){x.fillStyle='#161b22';x.fillRect(0,0,c.width,c.height);
+ for(var r=0;r<RO;r++)for(var col=0;col<CO;col++){var v=board[r][col];if(v){x.fillStyle=colors[v-1];x.fillRect(offX+col*cs,r*cs,cs-1,cs-1)}}
+ cur.m.forEach((row,r)=>row.forEach((v,col)=>{if(v){x.fillStyle=colors[cur.s];x.fillRect(offX+(cur.x+col)*cs,(cur.y+r)*cs,cs-1,cs-1)}}));
+ if(over){x.fillStyle='rgba(0,0,0,.7)';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fff';x.font='20px sans-serif';x.textAlign='center';x.fillText('结束 '+score+'分',c.width/2,c.height/2)}}
+var sx,sy;c.addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+c.addEventListener('touchend',e=>{var dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;
+ if(Math.abs(dy)>40&&dy>0)drop();else if(Math.abs(dx)>20)mv(dx>0?1:-1);else rot()},{passive:true});
+document.addEventListener('keydown',e=>{if(e.key=='ArrowLeft')mv(-1);if(e.key=='ArrowRight')mv(1);if(e.key=='ArrowUp')rot();if(e.key=='ArrowDown')drop()});
+c.addEventListener('click',()=>{if(over)reset()});
+reset();
+</script></body></html>

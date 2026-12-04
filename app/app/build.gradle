@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.kaimaila.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.kaimaila.app"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lintOptions {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // WebRTC 语音（谷歌开源内核的维护分支，无需任何第三方账号）
+    implementation 'io.getstream:stream-webrtc-android:1.1.3'
+    // WebSocket 长连接
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+}
