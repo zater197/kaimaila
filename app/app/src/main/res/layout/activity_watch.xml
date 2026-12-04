@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#0D0F14">
+
+    <!-- 顶部信息条 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:id="@+id/wTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="一起看电影" android:textColor="#E8ECF4" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wMembers" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="房间 --" android:textColor="#9AA6BD" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/wSync" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="同步中" android:textColor="#22E3A6" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 视频区 -->
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:background="#000000">
+        <VideoView android:id="@+id/wVideo" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_gravity="center" />
+        <TextView android:id="@+id/wLoading" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:text="加载中…" android:textColor="#9AA6BD" android:textSize="14sp" />
+    </FrameLayout>
+
+    <!-- 状态 / 耳机提示 -->
+    <TextView android:id="@+id/wStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="10dp" android:gravity="center"
+        android:text="建议戴耳机：电影声不进麦克风，语音更清晰无回声"
+        android:textColor="#FFC978" android:textSize="12sp" android:background="#1B202C" />
+
+    <!-- 房主放映面板 -->
+    <LinearLayout android:id="@+id/wHostPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="12dp" android:background="#151922">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <EditText android:id="@+id/wUrl" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="42dp" android:hint="粘贴电影直链（mp4/m3u8）"
+                android:textColor="#E8ECF4" android:textColorHint="#6B768C" android:textSize="12sp"
+                android:background="#0D0F14" android:paddingStart="10dp" android:paddingEnd="10dp" android:singleLine="true" />
+            <Button android:id="@+id/wOpen" android:layout_width="wrap_content" android:layout_height="42dp"
+                android:text="放映" android:textColor="#0D0F14" android:backgroundTint="#22E3A6" android:layout_marginStart="8dp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center" android:layout_marginTop="8dp">
+            <Button android:id="@+id/wBack" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+                android:text="⏪10s" android:textSize="12sp" android:backgroundTint="#2A3142" android:textColor="#E8ECF4" />
+            <Button android:id="@+id/wPlay" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+                android:text="▶播放" android:textSize="12sp" android:backgroundTint="#22E3A6" android:textColor="#0D0F14" android:layout_marginStart="6dp" />
+            <Button android:id="@+id/wPause" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+                android:text="⏸暂停" android:textSize="12sp" android:backgroundTint="#2A3142" android:textColor="#E8ECF4" android:layout_marginStart="6dp" />
+            <Button android:id="@+id/wFwd" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+                android:text="10s⏩" android:textSize="12sp" android:backgroundTint="#2A3142" android:textColor="#E8ECF4" android:layout_marginStart="6dp" />
+            <Button android:id="@+id/wSyncNow" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+                android:text="校准" android:textSize="12sp" android:backgroundTint="#5AA9FF" android:textColor="#0D0F14" android:layout_marginStart="6dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 观众提示面板 -->
+    <LinearLayout android:id="@+id/wAudiencePanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center" android:padding="12dp" android:background="#151922"
+        android:visibility="gone">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="画面与房主同步 · 开麦即可边看边聊" android:textColor="#9AA6BD" android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- 语音 + 音量控制 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="10dp" android:background="#0D0F14">
+        <ImageButton android:id="@+id/wMic" android:layout_width="48dp" android:layout_height="48dp"
+            android:src="@android:drawable/ic_lock_silent_mode_off" android:background="#2A3142"
+            android:contentDescription="麦克风" />
+        <Button android:id="@+id/wSpeaker" android:layout_width="wrap_content" android:layout_height="40dp"
+            android:text="🔊" android:backgroundTint="#2A3142" android:textColor="#E8ECF4" android:layout_marginStart="8dp" />
+        <Button android:id="@+id/wHeadset" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+            android:text="🎧 点此切听筒" android:textSize="11sp" android:backgroundTint="#2A3142"
+            android:textColor="#FFC978" android:layout_marginStart="8dp" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="10dp" android:background="#0D0F14">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="电影" android:textColor="#9AA6BD" android:textSize="11sp" />
+        <SeekBar android:id="@+id/wMovieVol" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="语音" android:textColor="#9AA6BD" android:textSize="11sp" android:layout_marginStart="8dp" />
+        <SeekBar android:id="@+id/wVoiceVol" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+    </LinearLayout>
+</LinearLayout>

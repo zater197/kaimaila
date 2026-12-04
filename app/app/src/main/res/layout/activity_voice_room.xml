@@ -1,0 +1,426 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/voiceRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/bg_voice_aurora">
+
+    <!-- 顶栏 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_glass_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/vrTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/txt"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/vrRoomNo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:textColor="@color/txt2"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/vrLeave"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/dm_green_outline"
+            android:text="退出"
+            android:textColor="@color/green" />
+    </LinearLayout>
+
+    <!-- 麦位区说明：两行布局，避免状态文字被挤成竖排 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/vrMembers"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="@color/txt2"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                android:id="@+id/vrQuality"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textColor="@color/green"
+                android:textSize="12sp"
+                android:text="语音良好" />
+
+            <Button
+                android:id="@+id/vrTestRing"
+                android:layout_width="62dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/dm_green_outline"
+                android:text="测光圈"
+                android:textColor="@color/gold"
+                android:textSize="11sp"
+                android:padding="0dp" />
+
+            <Button
+                android:id="@+id/vrAiFill"
+                android:layout_width="66dp"
+                android:layout_height="30dp"
+                android:background="@drawable/dm_green_outline"
+                android:text="＋AI"
+                android:textColor="@color/green"
+                android:textSize="11sp"
+                android:padding="0dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 9 麦位网格 3x3 -->
+    <GridView
+        android:id="@+id/vrSeats"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:numColumns="3"
+        android:gravity="center"
+        android:horizontalSpacing="6dp"
+        android:verticalSpacing="4dp"
+        android:padding="8dp"
+        android:background="@drawable/bg_glass_card"
+        android:stretchMode="columnWidth"
+        android:scrollbars="none" />
+
+    <!-- 公屏标题（墨刀设计稿：文明开麦 / 房管在线） -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="2dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="公屏" android:textColor="@color/txt" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:singleLine="true" android:ellipsize="end"
+            android:text="文明开麦，友好游戏" android:textColor="@color/faint" android:textSize="11sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="🛡 房管在线" android:textColor="@color/green" android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- 对话区（可折叠，默认显示最近消息） -->
+    <!-- 送礼软引导条：一点直达礼物面板（凶手同款，缩短送礼路径） -->
+    <LinearLayout android:id="@+id/vrGiftNudge"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/bg_gift_nudge" android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp" android:layout_marginTop="8dp"
+        android:layout_marginHorizontal="12dp">
+        <TextView android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="💡 房主辛苦啦，送个小礼物鼓励一下"
+            android:textColor="@color/gold" android:textSize="12sp" />
+        <Button android:id="@+id/vrNudgeSend" android:layout_width="wrap_content"
+            android:layout_height="30dp" android:text="赠送" android:textSize="12sp"
+            android:textColor="#FF111114" android:background="@drawable/dm_green_btn" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/vrChatPanel"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="vertical"
+        android:background="@drawable/bg_glass_card"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/vrChat"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:textColor="@color/txt2"
+            android:textSize="12sp"
+            android:scrollbars="vertical" />
+    </LinearLayout>
+
+    <!-- 合规公告：防诈骗/未成年充值提示（凶手房间常驻黄色公告） -->
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="平台严禁未成年人充值打赏，请勿轻信线下交易/私下转账，注意财产安全，谨防网络诈骗。"
+        android:textColor="#FFFFC978" android:textSize="10sp"
+        android:background="#331B202C" android:padding="6dp"
+        android:gravity="center" />
+
+    <!-- 送礼输入行 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="@color/bg_card2"
+        android:gravity="center_vertical"
+        android:padding="8dp">
+
+        <EditText
+            android:id="@+id/vrInput"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="说点什么…"
+            android:inputType="text"
+            android:maxLength="200"
+            android:textColor="@color/txt"
+            android:textColorHint="@color/faint"
+            android:background="@drawable/edit_bg"
+            android:padding="10dp" />
+
+        <Button
+            android:id="@+id/vrSend"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/au_grad_btn"
+            android:text="发送"
+            android:textColor="#FF0A0B14" />
+    </LinearLayout>
+
+    <!-- 底部语音操作栏 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/bg_nav_bar"
+        android:paddingVertical="10dp"
+        android:paddingHorizontal="6dp">
+
+        <ImageButton
+            android:id="@+id/vrMic"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/dm_green_outline"
+            android:contentDescription="麦克风"
+            android:src="@android:drawable/ic_btn_speak_now" />
+
+        <Button
+            android:id="@+id/vrSpeaker"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/dm_green_outline"
+            android:text="🔊"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/vrGift"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/au_grad_btn"
+            android:text="🎁 礼物"
+            android:textColor="#FF0A0B14"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/vrWolf"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/dm_green_outline"
+            android:text="🐺 狼人杀"
+            android:textColor="@color/green"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/vrTetris"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/dm_green_outline"
+            android:text="▦ 方块"
+            android:textColor="@color/aurora_blue"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- 社交玩法：一起看电影 / 一起打街机（触屏大按钮，一点即进） -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:paddingHorizontal="8dp" android:paddingTop="4dp">
+        <Button android:id="@+id/vrWatch" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="40dp" android:layout_marginHorizontal="2dp"
+            android:background="@drawable/dm_green_outline" android:text="🎬 看电影"
+            android:textColor="@color/gold" android:textSize="11sp" />
+        <Button android:id="@+id/vrArcade" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="40dp" android:layout_marginHorizontal="2dp"
+            android:background="@drawable/dm_green_outline" android:text="🕹 打街机"
+            android:textColor="@color/aurora_blue" android:textSize="11sp" />
+        <Button android:id="@+id/vrScreen" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="40dp" android:layout_marginHorizontal="2dp"
+            android:background="@drawable/dm_green_outline" android:text="📺 共享屏幕"
+            android:textColor="@color/green" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 屏幕共享选择：两个大按钮，一点即进（触屏优先，不弹文字列表） -->
+    <LinearLayout
+        android:id="@+id/screenBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/ww_gift_panel"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:text="屏幕共享 · 一起开黑看画面"
+            android:textColor="@color/gold" android:textSize="14sp" android:textStyle="bold" />
+        <Button android:id="@+id/svShareMine" android:layout_width="match_parent"
+            android:layout_height="44dp" android:layout_marginTop="8dp"
+            android:background="@drawable/dm_green_outline" android:text="📤 共享我的屏幕给朋友"
+            android:textColor="@color/green" android:textSize="13sp" />
+        <Button android:id="@+id/svWatchOther" android:layout_width="match_parent"
+            android:layout_height="44dp" android:layout_marginTop="6dp"
+            android:background="@drawable/dm_green_outline" android:text="👀 看朋友共享的屏幕"
+            android:textColor="@color/aurora_blue" android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- 方块对战模式：三个大按钮，点一下直接开局，不弹文字列表 -->
+    <LinearLayout
+        android:id="@+id/tetrisBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/ww_gift_panel"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="选个玩法 · 点一下开局"
+            android:textColor="@color/txt2"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/tetris1v1"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/au_grad_btn"
+                android:text="1v1 单挑"
+                android:textColor="#FF0A0B14"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/tetris2v2"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:background="@drawable/dm_green_outline"
+                android:text="2v2 组队"
+                android:textColor="@color/green"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/tetrisFfa"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/dm_green_outline"
+                android:text="👥 混战"
+                android:textColor="@color/aurora_blue"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 礼物面板（默认隐藏） -->
+    <LinearLayout
+        android:id="@+id/vrGiftPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/ww_gift_panel"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/vrDiamonds"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/gold"
+                android:textSize="13sp"
+                android:text="💎 余额 0" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="选择礼物后点送出"
+                android:textColor="@color/faint"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <GridView
+            android:id="@+id/vrGiftGrid"
+            android:layout_width="match_parent"
+            android:layout_height="130dp"
+            android:numColumns="3"
+            android:gravity="center"
+            android:horizontalSpacing="4dp"
+            android:verticalSpacing="4dp"
+            android:stretchMode="columnWidth" />
+
+        <Button
+            android:id="@+id/vrSendGift"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/au_grad_btn"
+            android:text="送出礼物"
+            android:textColor="#FF0A0B14" />
+    </LinearLayout>
+</LinearLayout>

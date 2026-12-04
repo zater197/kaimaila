@@ -1,0 +1,178 @@
+package com.kaimaila.app;
+
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 平台变现系统数据层（单例）。
+ * 缓存服务端下发的身份资产：双币/三重等级/称号/亲密值/粉丝团/守护/房间等级。
+ * 只负责收发协议与缓存；UI 由各页面自行订阅 Net 消息刷新（避免跨页回调链）。
+ */
+public final class PlatformManager {
+    private static final String TAG = "PlatformMgr";
+    private static PlatformManager inst;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    public JSONObject profile = new JSONObject();       // 我的身份资产
+    public JSONObject roomLevel = new JSONObject();     // 当前房间等级
+    public JSONObject fans = new JSONObject();          // 我的粉丝团数据
+    public JSONObject intimacy = new JSONObject();      // 最近查询的亲密值
+    public JSONArray guards = new JSONArray();          // 我的守护关系
+    public JSONObject wallet = new JSONObject();        // 钻石钱包
+    public JSONArray missions = new JSONArray();        // 每日任务
+    public JSONObject chest = new JSONObject();         // 30天宝箱进度
+    public int tomorrowReward = 0;                      // 明日签到奖励预览
+
+    public interface Listener { void onPlatformData(); }
+    private final java.util.List<Listener> listeners = new java.util.ArrayList<>();
+
+    public static synchronized PlatformManager get() {
+        if (inst == null) inst = new PlatformManager();
+        return inst;
+    }
+
+    public void addListener(Listener l) { synchronized (listeners) { if (l != null && !listeners.contains(l)) listeners.add(l); } }
+    public void removeListener(Listener l) { synchronized (listeners) { listeners.remove(l); } }
+
+    /** 请求全量身份数据（进 App / 进成长中心时调用） */
+    public void refresh() {
+        send("platform_home", null);
+        send("wallet_get", null);
+    }
+
+    /** 领取每日任务奖励（服务端校验完成状态，奖励进限时钻桶） */
+    public void claimMission(String key) {
+        JSONObject o = new JSONObject();
+        try { o.put("key", key); } catch (Exception ignored) { }
+        send("mission_claim", o);
+    }
+
+    /** 领取签到宝箱：tier=small(每7天) / big(每30天)，服务端校验幂等 */
+    public void claimChest(String tier) {
+        JSONObject o = new JSONObject();
+        try { o.put("tier", tier); } catch (Exception ignored) { }
+        send("chest_claim", o);
+    }
+
+    private void send(String t, JSONObject extra) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("t", t);
+            if (extra != null) {
+                java.util.Iterator<String> it = extra.keys();
+                while (it.hasNext()) { String k = it.next(); o.put(k, extra.get(k)); }
+            }
+        } catch (Exception ignored) { }
+        Net.get().send(o);
+    }
+
+    /** 处理平台相关消息，返回 true 表示已处理 */
+    public boolean onMessage(JSONObject m) {
+        String t = m.optString("t");
+        try {
+            switch (t) {
+                case "platform_home": {
+                    JSONObject p = m.optJSONObject("profile"); if (p != null) profile = p;
+                    JSONObject r = m.optJSONObject("room"); if (r != null) roomLevel = r;
+                    JSONObject f = m.optJSONObject("fans"); if (f != null) fans = f;
+                    JSONArray g = m.optJSONArray("guards"); if (g != null) guards = g;
+                    JSONArray ms = m.optJSONArray("missions"); if (ms != null) missions = ms;
+                    JSONObject c = m.optJSONObject("chest"); if (c != null) chest = c;
+                    tomorrowReward = m.optInt("tomorrowReward", 0);
+                    notifyListeners();
+                    return true;
+                }
+                case "wallet": {
+                    wallet = m.optJSONObject("wallet");
+                    if (wallet == null) wallet = new JSONObject();
+                    notifyListeners();
+                    return true;
+                }
+                case "wallet_exchange_ok": {
+                    int gold = m.optInt("gold", 0);
+                    try { profile.put("gold", gold); } catch (Exception ignored) { }
+                    notifyListeners();
+                    return true;
+                }
+                case "gift_ok": {
+                    refresh(); // 送礼改变 VIP/人气/房间经验，重新拉取
+                    return true;
+                }
+                case "intimacy": {
+                    intimacy = m;
+                    notifyListeners();
+                    return true;
+                }
+                case "chest_claim_ok":
+                case "sign_ok":
+                case "sign_resign_ok":
+                case "fans_join_ok":
+                case "fans_sign_ok":
+                case "title_wear_ok":
+                case "noble_open_ok":
+                case "guard_set_ok":
+                case "mentor_apply_ok":
+                case "mentor_complete_ok":
+                case "family_create_ok":
+                case "family_join_ok":
+                case "intimacy_signin_ok": {
+                    refresh(); // 关键资产变更后刷新，确保金币/等级/称号不滞后
+                    return true;
+                }
+                default: return false;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "onMessage " + t + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void notifyListeners() {
+        main.post(() -> {
+            synchronized (listeners) {
+                for (Listener l : new java.util.ArrayList<>(listeners)) {
+                    try { l.onPlatformData(); } catch (Exception ignored) { }
+                }
+            }
+        });
+    }
+
+    // ---- 展示辅助（服务端权威数值，客户端只做格式化） ----
+    public int vip() { return profile.optInt("vip", 0); }
+    public int popularity() { return profile.optInt("popularity", 0); }
+    public int glory() { return profile.optInt("glory", 0); }
+    public int gold() { return profile.optInt("gold", 0); }
+    public boolean noble() { return profile.optBoolean("noble", false); }
+    public String wearing(String zone) {
+        JSONObject w = profile.optJSONObject("wearing");
+        return w == null ? "" : w.optString(zone, "");
+    }
+    public int roomLv() { return roomLevel.optInt("level", 0); }
+    public int diamonds() { return wallet.optInt("diamonds", 0); }
+    public int expirable() { return wallet.optInt("expirable", 0); }
+    public int totalDiamonds() { return diamonds() + expirable(); }
+    public long expireAt() { return wallet.optLong("expireAt", 0); }
+
+    // ---- 协议快捷方法（全部触屏按钮调用） ----
+    public void sign() { send("sign_do", null); }
+    public void signReSign(int streak) { try { send("sign_resign", new JSONObject().put("streak", streak)); } catch (Exception ignored) {} }
+    public void exchange(int diamonds) { try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)); } catch (Exception ignored) {} }
+    public void fansJoin() { send("fans_join", null); }
+    public void fansSign() { send("fans_sign", null); }
+    public void intimacyGet(String uid) { try { send("intimacy_get", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void intimacySignin(String uid) { try { send("intimacy_signin", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void titleWear(String zone, String title) {
+        try { send("title_wear", new JSONObject().put("zone", zone).put("title", title)); } catch (Exception ignored) {}
+    }
+    public void nobleOpen() { send("noble_open", null); }
+    public void guardSet(String uid, int days) {
+        try { send("guard_set", new JSONObject().put("uid", uid).put("days", days)); } catch (Exception ignored) {}
+    }
+    public void mentorApply(String uid) { try { send("mentor_apply", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void mentorAccept(String uid) { try { send("mentor_accept", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void mentorComplete(String uid) { try { send("mentor_complete", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void familyCreate(String name) { try { send("family_create", new JSONObject().put("name", name)); } catch (Exception ignored) {} }
+    public void familyJoin(String id) { try { send("family_join", new JSONObject().put("familyId", id)); } catch (Exception ignored) {} }
+}

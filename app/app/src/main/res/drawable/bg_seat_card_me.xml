@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 我的麦位卡：蓝色边框（设计稿「你 · N 麦」） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#1738BDF8" />
+    <corners android:radius="16dp" />
+    <stroke android:width="1dp" android:color="#6638BDF8" />
+</shape>

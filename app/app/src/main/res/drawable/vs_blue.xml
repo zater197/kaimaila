@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VS 条右半（敌方攻击数，蓝色） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#B01E88E5" />
+    <corners android:topRightRadius="10dp" android:bottomRightRadius="10dp" />
+</shape>

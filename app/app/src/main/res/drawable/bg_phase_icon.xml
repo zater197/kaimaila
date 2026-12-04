@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 公告栏左侧紫色阶段图标方块（设计稿 32px rounded-11 紫色边框） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#2E8B5CF6" />
+    <corners android:radius="11dp" />
+    <stroke android:width="1dp" android:color="#668B5CF6" />
+</shape>

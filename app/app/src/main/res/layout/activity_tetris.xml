@@ -1,0 +1,420 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#1A1026">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="6dp">
+
+        <!-- 顶部：我方头像 | VS 攻击条+倒计时 | 敌方头像（动态填充） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <LinearLayout
+                android:id="@+id/llMyTeam"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1.5"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="26dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/txtAtkLeft"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/vs_red"
+                        android:text="攻击 0"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:gravity="center_vertical|start"
+                        android:paddingStart="10dp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="VS"
+                        android:textColor="#FFD600"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:paddingStart="5dp"
+                        android:paddingEnd="5dp" />
+
+                    <TextView
+                        android:id="@+id/txtAtkRight"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/vs_blue"
+                        android:text="0 攻击"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:gravity="center_vertical|end"
+                        android:paddingEnd="10dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtTimer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="05:00"
+                    android:textColor="#4FC3F7"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtScore"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="分数 0 · 1级"
+                    android:textColor="#FFD54F"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/llEnemy"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="end" />
+        </LinearLayout>
+
+        <!-- 提示行 -->
+        <TextView
+            android:id="@+id/txtHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#4FC3F7"
+            android:textSize="12sp"
+            android:singleLine="true" />
+
+        <!-- 中部：自己大盘 + 右侧（对手小窗 + 下一个方块预览） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <com.kaimaila.app.TetrisGameView
+                android:id="@+id/gameView"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="match_parent" />
+
+            <LinearLayout
+                android:layout_width="112dp"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:layout_marginStart="4dp">
+
+                <!-- 对手小窗竖排（动态，最多 2 个） -->
+                <LinearLayout
+                    android:id="@+id/llPeers"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical" />
+
+                <!-- 下一个方块预览 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="90dp"
+                    android:orientation="vertical"
+                    android:background="@drawable/next_frame"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="下一个"
+                        android:textColor="#CE93D8"
+                        android:textSize="11sp" />
+
+                    <com.kaimaila.app.TetrisNextView
+                        android:id="@+id/nextView"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 操作五键：紧贴盘面下方，拇指自然够到（不贴屏幕底） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:layout_marginTop="4dp">
+
+            <TextView
+                android:id="@+id/btnLeft"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="58dp"
+                android:layout_margin="3dp"
+                android:background="@drawable/btn_neon_cyan"
+                android:text="←"
+                android:textColor="#00E5FF"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/btnRight"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="58dp"
+                android:layout_margin="3dp"
+                android:background="@drawable/btn_neon_cyan"
+                android:text="→"
+                android:textColor="#00E5FF"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/btnSoft"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="58dp"
+                android:layout_margin="3dp"
+                android:background="@drawable/btn_neon_cyan"
+                android:text="↓"
+                android:textColor="#00E5FF"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/btnRot"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="58dp"
+                android:layout_margin="3dp"
+                android:background="@drawable/btn_neon_yellow"
+                android:text="↻"
+                android:textColor="#FFD600"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/btnDrop"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="58dp"
+                android:layout_margin="3dp"
+                android:background="@drawable/btn_neon_magenta"
+                android:text="⇓"
+                android:textColor="#E040FB"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:gravity="center" />
+        </LinearLayout>
+
+        <!-- 底部消息区：像派对房间一样滚动显示聊天/系统消息 -->
+        <ScrollView
+            android:id="@+id/scrollChat"
+            android:layout_width="match_parent"
+            android:layout_height="100dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/chat_bg"
+            android:scrollbars="none">
+
+            <TextView
+                android:id="@+id/txtChat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textColor="#E8DCFF"
+                android:textSize="13sp"
+                android:lineSpacingExtra="3dp"
+                android:text="" />
+        </ScrollView>
+
+        <!-- 底栏：输入框 + 礼物 + 发送（预留发消息/发礼物入口） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp">
+
+            <EditText
+                android:id="@+id/etInput"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="38dp"
+                android:background="@drawable/edit_bg"
+                android:hint="说点什么…"
+                android:textColorHint="#8A7BA8"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:paddingStart="12dp"
+                android:paddingEnd="8dp"
+                android:singleLine="true"
+                android:imeOptions="actionSend" />
+
+            <TextView
+                android:id="@+id/btnGift"
+                android:layout_width="42dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_neon_magenta"
+                android:text="🎁"
+                android:textSize="18sp"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/btnSend"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_neon_cyan"
+                android:text="发送"
+                android:textColor="#00E5FF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 礼物面板：从底部弹出（参考派对房间送礼面板），默认隐藏 -->
+    <LinearLayout
+        android:id="@+id/giftPanel"
+        android:layout_width="match_parent"
+        android:layout_height="290dp"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:background="@drawable/gift_panel_bg"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="礼物"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnGiftCancel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="取消"
+                android:textColor="#B0A0CC"
+                android:textSize="14sp"
+                android:padding="6dp" />
+        </LinearLayout>
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/llGifts"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical|end">
+
+            <TextView
+                android:id="@+id/txtGiftSel"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="未选择礼物"
+                android:textColor="#B0A0CC"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnDoGift"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/gift_send"
+                android:text="赠送 x1"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 危险警告覆盖层：堆到高处时红光边缘闪烁 -->
+    <View
+        android:id="@+id/dangerOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/danger_glow"
+        android:visibility="gone" />
+
+    <!-- 屏幕内结算卡：成绩和按钮都在屏幕上，不弹系统对话框 -->
+    <LinearLayout android:id="@+id/resultCard" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:layout_margin="24dp" android:orientation="vertical"
+        android:background="@drawable/dm_card" android:padding="20dp" android:elevation="10dp"
+        android:visibility="gone">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:text="对战结束" android:textColor="@color/txt"
+            android:textSize="19sp" android:textStyle="bold" />
+        <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp">
+            <TextView android:id="@+id/resultText" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/txt2" android:textSize="14sp" android:lineSpacingExtra="4dp" />
+        </ScrollView>
+        <Button android:id="@+id/btnBackRoom" android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_marginTop="14dp" android:background="@drawable/dm_green_btn"
+            android:text="回到房间" android:textColor="#FF111114" android:textSize="15sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>

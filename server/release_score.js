@@ -1,0 +1,273 @@
+/*
+ * 统一发布评分：运行全部测试套件 + 检查 P0 交付物 + 真机验收标记。
+ * 满分 100，低于 95 直接以退出码 1 失败，防止“没达标就交付”。
+ * 用法：node release_score.js        （未做真机验收，最多 85 分）
+ *       DEVICE_VERIFIED=1 node release_score.js
+ */
+'use strict';
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+// 注：test_fake.js 是需房间参数的假人压测脚本、test_werewolf_rules.js 是被
+// test_werewolf.js 内部调用的断言模块，二者都不是独立断言套件，不纳入自动评分。
+const SUITES = [
+  ['社交基础', 'test_social.js'],
+  ['陪玩机器人', 'test_bots.js'],
+  ['上线闭环', 'test_profile.js'],
+  ['俄罗斯方块', 'test_tetris.js'],
+  ['狼人杀', 'test_werewolf.js'],
+  ['异常压测', 'test_chaos.js'],
+  ['掉线专项', 'test_disconnect.js'],
+  ['随机性', 'test_random.js'],
+  ['隐私终局', 'test_privacy_end.js'],
+  ['狼人密语', 'test_wolf_chat.js'],
+  ['礼物系统', 'test_gift.js'],
+  ['云服务接入', 'test_cloud.js'],
+  ['AI大模型陪玩', 'test_ai_bots.js'],
+  ['说话光圈', 'test_voice_state.js'],
+  ['安全加固', 'test_hardening.js'],
+  ['平台变现系统', 'test_platform.js'],
+  ['一起看电影', 'test_watch.js'],
+  ['手机街机厅', 'test_arcade.js'],
+  ['屏幕共享', 'test_screen.js'],
+  ['狼人积分反作弊', 'test_wolf_score.js'],
+  ['限时钻石双桶', 'test_expirable.js'],
+  ['每日任务中心', 'test_mission.js'],
+  ['红点统一下发', 'test_reddot.js'],
+  ['身份凭证与防抢注', 'test_identity.js'],
+  ['P0关键行为验收', 'test_p0_behavior.js'],
+  ['狼人杀法官语音', 'test_wolf_voice.js'],
+  ['AI凑人数满员开局', 'test_ai_fill_wolf.js'],
+];
+// 记录每个套件的真实运行结果，P0 里可以断言"行为验收确实通过"，
+// 而不是只 grep 源码里的字符串。
+const suiteResults = {};
+
+function parseResult(out) {
+  let m = out.match(/汇总：通过\s*(\d+)\s*\/\s*失败\s*(\d+)/);
+  if (m) return { pass: +m[1], fail: +m[2], valid: true };
+  m = out.match(/结果:\s*(\d+)\s*通过\s*\/\s*(\d+)\s*失败/);
+  if (m) return { pass: +m[1], fail: +m[2], valid: true };
+  m = out.match(/成绩：\s*(\d+)\s*\/\s*(\d+)/);
+  if (m) return { pass: +m[1], fail: +m[2] - +m[1], valid: true };
+  m = out.match(/结果:\s*(\d+)\s*\/\s*(\d+)/);
+  if (m) return { pass: +m[1], fail: +m[2] - +m[1], valid: true };
+  m = out.match(/通过\s*(\d+)\s*\/\s*(\d+)[，,]?\s*失败\s*(\d+)/);
+  if (m) return { pass: +m[1], fail: +m[3], valid: true };
+  const ok = (out.match(/✓|✅/g) || []).length;
+  const bad = (out.match(/✗|❌/g) || []).length;
+  // 修复「空通过」漏洞：既没有汇总行、也数不到任何用例标记，
+  // 说明套件没真正跑起来（如 ECONNREFUSED 导致 0 用例），必须判失败，
+  // 否则 pass=0/fail=0 会被算作 PASS 且不计入分母，虚高通过率。
+  return { pass: ok, fail: bad, valid: ok + bad > 0 };
+}
+
+function read(rel) {
+  const p = path.join(__dirname, '..', rel);
+  try { return fs.readFileSync(p, 'utf8'); } catch (_) { return ''; }
+}
+
+function p0Checks() {
+  const behaviorPassed = suiteResults['test_p0_behavior.js'] === true;
+  const main = read('app/app/src/main/java/com/kaimaila/app/MainActivity.java');
+  const social = read('server/social.js');
+  const room = read('app/app/src/main/res/layout/activity_room.xml');
+  return [
+    ['关键行为端到端验收（非字符串检查）', behaviorPassed],
+    ['稳定身份 + 自定义头像', fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/Avatar.java'))
+      && main.includes('avatar_set') && main.includes('myUid') && social.includes("case 'avatar_set'")],
+    ['社交关系闭环', social.includes("case 'unfollow'") && main.includes('toggleFollow') && read('app/app/src/main/res/layout/tab_me.xml').includes('meFollowNum')],
+    ['数据持久化', fs.existsSync(path.join(__dirname, 'store.js')) && social.includes("require('./store')")],
+    ['房间筛选与搜索', main.includes('applyRoomFilter') && main.includes('roomQuery') && main.includes('roomKind')],
+    ['一键 AI 陪玩', main.includes('room_fill_bots') || read('app/app/src/main/java/com/kaimaila/app/RoomActivity.java').includes('room_fill_bots')],
+    ['屠边胜负规则', read('server/werewolf.js').includes('godsGone')
+      && read('server/werewolf.js').includes('villagersGone')],
+    ['狼人密语与夜间语音隔离', read('server/werewolf.js').includes('wolfVoice')
+      && read('server/server.js').includes("case 'ww_wolf_signal'")
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('ww_wolf_chat')],
+    ['头像全端一致性', read('app/app/src/main/java/com/kaimaila/app/Avatar.java').includes('rememberFrom')
+      && main.includes('refreshAllAvatars')
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('Avatar.apply')],
+    ['礼物系统独立', fs.existsSync(path.join(__dirname, 'gift.js'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/GiftManager.java'))
+      && read('server/server.js').includes('Gift.makeHandler')
+      && read('server/gift.js').includes('clientOrderId')
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('GiftManager')],
+    ['对话系统独立', fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/ChatManager.java'))
+      && read('app/app/src/main/java/com/kaimaila/app/ChatManager.java').includes('sendWolfSecret')],
+    ['语音核心增强', read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('echoCancellation')
+      && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('turnUrl')
+      && read('server/server.js').includes("case 'rtc_config'")],
+    ['麦位语音房改造', fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/res/layout/activity_voice_room.xml'))
+      && read('app/app/src/main/java/com/kaimaila/app/RoomActivity.java').includes('SeatAdapter')],
+    ['云服务持久化接入', fs.existsSync(path.join(__dirname, 'cloud_store.js'))
+      && fs.existsSync(path.join(__dirname, 'cloud_config.js'))
+      && read('server/cloud_store.js').includes('createWorkBuddyCloud')
+      && read('server/cloud_store.js').includes('hydrate')
+      && read('server/store.js').includes('cloud.upsertUser')
+      && read('server/gift.js').includes('cloud.insertOrder')
+      && read('server/server.js').includes('cloudStore.hydrate')],
+    ['AI大模型陪玩', read('server/social_bots.js').includes('cloud.aiReply')
+      && read('server/cloud_store.js').includes('chat.completions.create')
+      && read('server/cloud_store.js').includes("{ role: 'system'")],
+    ['说话光圈（音量检测→广播→渲染）',
+      fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/SpeakRing.java'))
+      && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('startLevelMonitor')
+      && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('voice_state')
+      && read('server/server.js').includes("case 'voice_state'")
+      && read('server/werewolf.js').includes('wolfVoiceState')
+      && read('app/app/src/main/res/layout/item_voice_seat.xml').includes('vsSpeakRing')
+      && read('app/app/src/main/res/layout/ww_seat.xml').includes('seatSpeakRing')
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/res/drawable/voice_speak_ring.xml'))],
+    ['狼人夜间语音真隔离', read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('roomTrack')
+      && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('wolfTrack')
+      && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('"silent"')
+      && read('server/server.js').includes('狼人夜间不能连接公麦')],
+    ['礼物原型链防绕过', read('server/gift.js').includes('new Map(CATALOG')
+      && read('server/gift.js').includes('BY_ID.get')
+      && read('app/app/src/main/java/com/kaimaila/app/GiftManager.java').includes('pendingOrderId')],
+    ['云恢复分页', read('server/cloud_store.js').includes('selectAll')
+      && read('server/cloud_store.js').includes('.range(')],
+    ['安全加固测试', fs.existsSync(path.join(__dirname, 'test_hardening.js'))
+      && SUITES.some(x => x[1] === 'test_hardening.js')],
+    ['平台变现飞轮（等级/称号/亲密/粉丝团/守护/师徒/家族）',
+      fs.existsSync(path.join(__dirname, 'platform.js'))
+      && fs.existsSync(path.join(__dirname, 'events.js'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/GrowthActivity.java'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/PlatformManager.java'))
+      && read('server/server.js').includes('handlePlatform')
+      && read('server/gift.js').includes("events.emit('gift'")
+      && read('app/app/src/main/java/com/kaimaila/app/GrowthActivity.java').includes('titleWear')
+      && read('app/app/src/main/AndroidManifest.xml').includes('.GrowthActivity')],
+    ['身份资产触屏 UI（我的页 + 成长中心）',
+      read('app/app/src/main/res/layout/tab_me.xml').includes('btnGrowth')
+      && read('app/app/src/main/res/layout/tab_me.xml').includes('btnSignIn')
+      && read('app/app/src/main/res/layout/activity_growth.xml').includes('btnFamilyCreate')
+      && read('app/app/src/main/java/com/kaimaila/app/MainActivity.java').includes('PlatformManager.get().onMessage')],
+    ['一起看电影（同步时间轴 + 回声分离）',
+      fs.existsSync(path.join(__dirname, 'watch.js'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/WatchActivity.java'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/res/layout/activity_watch.xml'))
+      && read('server/server.js').includes('handleWatch')
+      && read('server/watch.js').includes('positionAt')
+      && read('app/app/src/main/java/com/kaimaila/app/WatchActivity.java').includes('STREAM_MUSIC')
+      && read('app/app/src/main/res/layout/activity_voice_room.xml').includes('vrWatch')
+      && read('app/app/src/main/AndroidManifest.xml').includes('.WatchActivity')],
+    ['手机街机厅（内置 H5 + 权威榜单）',
+      fs.existsSync(path.join(__dirname, 'arcade.js'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/ArcadeActivity.java'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/res/layout/activity_arcade.xml'))
+      && read('server/server.js').includes('handleArcade')
+      && read('server/arcade.js').includes('BUILTIN_GAMES')
+      && read('app/app/src/main/java/com/kaimaila/app/ArcadeActivity.java').includes('onScore')
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/assets/games/snake.html'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/assets/games/tetris.html'))
+      && read('app/app/src/main/res/layout/activity_voice_room.xml').includes('vrArcade')
+      && read('app/app/src/main/AndroidManifest.xml').includes('.ArcadeActivity')],
+    ['屏幕共享（跨地区二进制帧中继）',
+      fs.existsSync(path.join(__dirname, 'screen.js'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/ScreenShareService.java'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/ScreenViewActivity.java'))
+      && read('server/server.js').includes('handleScreen.handle')
+      && read('server/server.js').includes('isBinary')
+      && read('server/screen.js').includes('FRAME_MAGIC')
+      && read('app/app/src/main/AndroidManifest.xml').includes('FOREGROUND_SERVICE')
+      && read('app/app/src/main/res/layout/activity_voice_room.xml').includes('vrScreen')],
+    ['增长飞轮五齿轮（反作弊/限时钻/任务/身份可视化/红点）',
+      fs.existsSync(path.join(__dirname, 'wolf_score.js'))
+      && fs.existsSync(path.join(__dirname, 'reddot.js'))
+      && read('server/gift.js').includes('grantExpirable')
+      && read('server/platform.js').includes('missionClaim')
+      && read('server/werewolf.js').includes('settleScore')
+      && read('server/server.js').includes('handleReddot')
+      && read('app/app/src/main/java/com/kaimaila/app/ReddotManager.java').includes('reddot_get_all')
+      && read('app/app/src/main/res/layout/item_voice_seat.xml').includes('vsLevelBubble')
+      && read('app/app/src/main/res/layout/activity_growth.xml').includes('gvMissionList')],
+    ['签到宝箱真实可领（7天/30天幂等）',
+      read('server/platform.js').includes('function chestClaim')
+      && read('server/platform.js').includes('bigChestAt = total')
+      && read('server/platform.js').includes("case 'chest_claim'")
+      && read('server/server.js').includes("'mission_claim', 'chest_claim'")
+      && read('app/app/src/main/java/com/kaimaila/app/PlatformManager.java').includes('claimChest')
+      && read('app/app/src/main/res/layout/activity_growth.xml').includes('btnChestBig')],
+    ['身份防抢注（token + 安装凭证 + 随机 uid）',
+      read('server/server.js').includes('KM_STRICT_UID')
+      && read('server/server.js').includes('randomUid')
+      && read('server/server.js').includes('rec.deviceToken')
+      && read('app/app/src/main/java/com/kaimaila/app/MainActivity.java').includes('putString("deviceToken"')
+      && read('app/app/src/main/java/com/kaimaila/app/Net.java').includes('myDeviceToken')],
+    ['师徒奖励防刷（本人同意 + 全局一次毕业）',
+      read('server/platform.js').includes('function mentorAccept')
+      && read('server/platform.js').includes("case 'mentor_accept'")
+      && read('server/platform.js').includes('mentorGraduates()[aid]')
+      && read('app/app/src/main/res/layout/activity_growth.xml').includes('btnMentorAccept')],
+    ['云恢复逐表降级 + 异步落盘',
+      read('server/cloud_store.js').includes('partial hydrate failed')
+      && read('server/store.js').includes('await fs.promises.writeFile')
+      && read('server/server.js').includes('Promise.resolve(store.save())')],
+    ['狼人杀法官语音提示（内置音频 + TTS 兜底）',
+      fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/WerewolfVoice.java'))
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('WerewolfVoice.init')
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('playForText(text)')
+      && read('app/app/src/main/java/com/kaimaila/app/WerewolfActivity.java').includes('playForAct(act)')
+      && fs.readdirSync(path.join(__dirname, '..', 'app/app/src/main/assets/voice'))
+        .some(f => f.endsWith('.wav'))],
+    ['屏幕共享观看断线重订阅',
+      read('app/app/src/main/java/com/kaimaila/app/ScreenViewActivity.java').includes('watchSent')
+      && read('app/app/src/main/java/com/kaimaila/app/ScreenViewActivity.java').includes('Net.get().isOpen()')],
+    ['云快照双桶/凭证持久化',
+      read('server/cloud_store.js').includes('walletBuckets')
+      && read('server/cloud_store.js').includes("'identities'")
+      && read('server/cloud_store.js').includes('upsertPlatform')
+      && SUITES.some(x => x[1] === 'test_cloud.js')],
+  ];
+}
+
+let totalPass = 0, totalFail = 0;
+console.log('================ 开麦啦上线测试版发布评分 ================\n');
+console.log('[1/3] 自动化测试');
+for (const [label, file] of SUITES) {
+  const r = spawnSync(process.execPath, [file], {
+    cwd: __dirname, encoding: 'utf8', timeout: 240000,
+    env: { ...process.env },
+  });
+  const out = (r.stdout || '') + (r.stderr || '');
+  const parsed = parseResult(out);
+  // 关键：进程退出码非0 或超时 = 整个套件失败，绝不能按输出里的 ✓ 数计入通过，
+  // 否则"打印若干✓后崩溃"会被虚高计分（独立审计指出的评分器漏洞）。
+  const crashed = r.status !== 0 || r.error || (out.match(/✗|❌/g) || []).length > 0;
+  if (!parsed.valid || crashed) {
+    // 崩溃套件按"全部用例失败"计入分母，杜绝崩溃前输出抬高分数
+    totalFail += parsed.valid ? Math.max(1, parsed.pass + parsed.fail) : 1;
+  } else {
+    totalPass += parsed.pass; totalFail += parsed.fail;
+  }
+  const status = parsed.valid && parsed.fail === 0 && !crashed ? 'PASS' : 'FAIL';
+  suiteResults[file] = status === 'PASS';
+  const shown = parsed.valid ? `${parsed.pass} 通过 / ${parsed.fail} 失败` : '未跑出任何用例（判失败）';
+  console.log(`  ${status}  ${label.padEnd(8)} ${shown}`);
+  if (status === 'FAIL') console.log(out.split('\n').filter(x => /✗|❌|Error|失败/.test(x)).slice(0, 6).join('\n'));
+}
+const totalCases = totalPass + totalFail;
+const automation = totalCases ? 60 * totalPass / totalCases : 0;
+
+console.log('\n[2/3] P0 交付物');
+const p0 = p0Checks();
+const p0Done = p0.filter(x => x[1]).length;
+p0.forEach(([name, done]) => console.log(`  ${done ? '✓' : '✗'} ${name}`));
+const p0Score = p0Done * 25 / p0.length;
+
+console.log('\n[3/3] 真机验收');
+const verified = process.env.DEVICE_VERIFIED === '1';
+console.log(`  ${verified ? '✓' : '✗'} 装机 / 头像 / 关注 / 动态 / 游戏闭环${verified ? '' : '（未设置 DEVICE_VERIFIED=1）'}`);
+const deviceScore = verified ? 15 : 0;
+
+const score = Math.round((automation + p0Score + deviceScore) * 10) / 10;
+console.log('\n----------------------------------------------------------');
+console.log(`自动化通过率：${totalPass}/${totalCases}  → ${automation.toFixed(1)}/60`);
+console.log(`P0 交付完成：${p0Done}/${p0.length}          → ${p0Score.toFixed(1)}/25`);
+console.log(`真机闭环验收：${verified ? '已验收' : '未验收'}      → ${deviceScore}/15`);
+console.log(`总分：${score}/100  （门槛 95）`);
+console.log(score >= 95 ? '✅ 达到交付门槛' : '❌ 未达交付门槛，禁止交付');
+process.exit(score >= 95 ? 0 : 1);

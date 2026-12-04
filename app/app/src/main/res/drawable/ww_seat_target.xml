@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 触屏选人：可被点击的座位高亮描边，玩家一眼看出点哪里 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#334DF0B5" />
+    <stroke android:width="2dp" android:color="#FF4DF0B5" />
+    <corners android:radius="10dp" />
+</shape>

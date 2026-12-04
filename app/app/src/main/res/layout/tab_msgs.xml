@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/bg_aurora_home">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="16dp"
+        android:paddingEnd="16dp" android:paddingTop="14dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="消息" android:textColor="@color/txt" android:textSize="20sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                android:text="与房间里的好友私聊，点击会话进入" android:textColor="@color/faint" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/btnNewChat" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/dm_green_outline" android:paddingStart="10dp" android:paddingEnd="10dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp"
+            android:text="＋ 发起聊天" android:textColor="@color/green" android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- 分类栏（墨刀设计稿：私信 / 互动 / 系统） -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginStart="16dp" android:layout_marginEnd="16dp"
+        android:layout_marginTop="12dp" android:background="@drawable/bg_glass_card" android:padding="4dp">
+        <TextView android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1"
+            android:gravity="center" android:background="@drawable/dm_pill" android:textColor="@color/txt"
+            android:textSize="12sp" android:textStyle="bold" android:text="私信" />
+        <TextView android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1"
+            android:gravity="center" android:textColor="@color/txt2" android:textSize="12sp" android:text="互动" />
+        <TextView android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1"
+            android:gravity="center" android:textColor="@color/txt2" android:textSize="12sp" android:text="系统" />
+    </LinearLayout>
+
+    <!-- 在线好友条 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginTop="12dp"
+        android:background="@drawable/bg_glass_card" android:paddingStart="12dp" android:paddingEnd="12dp"
+        android:paddingTop="10dp" android:paddingBottom="10dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🐰 👻 🐼 🐺"
+            android:textSize="13sp" />
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="10dp" android:text="12 位好友正在开麦"
+            android:textColor="@color/txt2" android:textSize="11sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="去开黑 ›" android:textColor="@color/green" android:textSize="11sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <ListView android:id="@+id/convList" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp"
+        android:layout_marginTop="10dp" android:paddingStart="10dp" android:paddingEnd="10dp"
+        android:clipToPadding="false" />
+</LinearLayout>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 霓虹黄色圆形按钮（旋转） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#2AFFD600" />
+            <stroke android:width="3dp" android:color="#FFD600" />
+        </shape>
+    </item>
+</layer-list>

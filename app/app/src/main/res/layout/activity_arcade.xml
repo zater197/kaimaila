@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#0D0F14">
+
+    <!-- 顶部 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView android:id="@+id/aTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="🕹 街机厅" android:textColor="#E8ECF4" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/aMembers" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="房间 --" android:textColor="#9AA6BD" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/aSync" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="语音 闭麦" android:textColor="#22E3A6" android:textSize="11sp" />
+        <Button android:id="@+id/aSyncNow" android:layout_width="wrap_content" android:layout_height="36dp"
+            android:text="刷新" android:textSize="12sp" android:backgroundTint="#2A3142"
+            android:textColor="#E8ECF4" android:layout_marginStart="8dp" />
+    </LinearLayout>
+
+    <!-- 游戏标签栏 -->
+    <HorizontalScrollView android:id="@+id/aTabScroll" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="none" android:paddingStart="12dp" android:paddingEnd="12dp">
+        <LinearLayout android:id="@+id/aTabs" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <!-- 房主自定义网址 -->
+    <LinearLayout android:id="@+id/aHostPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:padding="10dp" android:visibility="gone" android:background="#151922">
+        <EditText android:id="@+id/aUrl" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
+            android:hint="自定义游戏网址（http/https）" android:textColor="#E8ECF4" android:textColorHint="#6B768C"
+            android:textSize="12sp" android:background="#0D0F14" android:paddingStart="10dp"
+            android:singleLine="true" android:visibility="gone" />
+        <Button android:id="@+id/aCustom" android:layout_width="wrap_content" android:layout_height="40dp"
+            android:text="＋网址" android:textSize="12sp" android:backgroundTint="#2A3142" android:textColor="#E8ECF4" />
+        <Button android:id="@+id/aOpen" android:layout_width="wrap_content" android:layout_height="40dp"
+            android:text="打开" android:textSize="12sp" android:backgroundTint="#22E3A6" android:textColor="#0D0F14"
+            android:layout_marginStart="6dp" android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- 游戏区 -->
+    <WebView android:id="@+id/aWeb" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:background="#161B22" />
+
+    <!-- 排行榜 -->
+    <TextView android:id="@+id/aBoard" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="80dp" android:maxHeight="160dp" android:padding="10dp"
+        android:text="🏆 本房排行榜\n还没有人上榜，玩一局试试"
+        android:textColor="#FFC978" android:textSize="12sp" android:background="#151922"
+        android:scrollbars="vertical" />
+
+    <!-- 语音控制 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="10dp" android:background="#0D0F14">
+        <ImageButton android:id="@+id/aMic" android:layout_width="44dp" android:layout_height="44dp"
+            android:src="@android:drawable/ic_lock_silent_mode_off" android:background="#2A3142"
+            android:contentDescription="麦克风" />
+        <Button android:id="@+id/aMicToggle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="42dp"
+            android:text="🎙 点我开麦" android:textSize="13sp" android:backgroundTint="#2A3142"
+            android:textColor="#E8ECF4" android:layout_marginStart="8dp" />
+    </LinearLayout>
+</LinearLayout>

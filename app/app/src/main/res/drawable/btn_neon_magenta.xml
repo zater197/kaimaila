@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 霓虹品红圆形按钮（硬降） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#2AE040FB" />
+            <stroke android:width="3dp" android:color="#E040FB" />
+        </shape>
+    </item>
+</layer-list>

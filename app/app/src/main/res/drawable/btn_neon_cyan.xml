@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 霓虹青色圆形按钮（左移/右移/软降） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#2A00E5FF" />
+            <stroke android:width="3dp" android:color="#00E5FF" />
+        </shape>
+    </item>
+</layer-list>
