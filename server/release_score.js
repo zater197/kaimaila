@@ -84,6 +84,7 @@ const SUITES = [
   ['PostgreSQL 联盟创建/加入事务', 'test_family_membership_postgres.js'],
   ['PostgreSQL 联盟成员治理事务', 'test_family_governance_postgres.js'],
   ['PostgreSQL 关系申请事务', 'test_relationship_postgres.js'],
+  ['PostgreSQL 婚礼状态机事务', 'test_wedding_postgres.js'],
   ['PostgreSQL 联盟群聊事务', 'test_family_chat_postgres.js'],
   ['PostgreSQL 联盟扭蛋事务', 'test_family_spin_postgres.js'],
   ['联盟远端协议桥接', 'test_family_remote_handler.js'],

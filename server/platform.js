@@ -1312,6 +1312,95 @@ function weddingCreate(uid, partner) {
   store.notify(b, 'wedding_created', { weddingId: id, fromPublicId: PublicId.publicIdOf(store, a), at: Date.now() });
   return { ok: true, wedding: weddingView(w) };
 }
+
+function weddingActionKey(actor, action, weddingId, requestKey) {
+  const provided = String(requestKey || '').trim();
+  if (provided) return provided;
+  return 'wed_' + crypto.createHash('sha256')
+    .update(`${String(actor || '')}|${String(action || '')}|${String(weddingId || '')}`)
+    .digest('hex').slice(0, 32);
+}
+
+/** 婚礼四步状态机的服务端计划，远端事务会在锁内重算并校验整个 weddings 摘要。 */
+function weddingActionPlan(actor, action, input = {}, requestKey, at = Date.now()) {
+  const a = String(actor || ''), operation = String(action || ''), source = input || {};
+  let weddingId = String(source.weddingId || '');
+  const key = weddingActionKey(a, operation, weddingId, requestKey);
+  if (!a || !['create', 'invite', 'respond', 'start'].includes(operation)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { err: '婚礼操作参数无效' };
+  const weddings = P().weddings && typeof P().weddings === 'object' ? P().weddings : {};
+  let current = weddingId ? weddings[weddingId] : null;
+  let next = null;
+  let targetUid = String(source.targetUid || '');
+  let targetPublicId = String(source.targetPublicId || '');
+  let role = String(source.role || '');
+  let partnerUid = String(source.partnerUid || '');
+  if (operation === 'create') {
+    const bond = bondOf(a, partnerUid);
+    if (!bond || bond.status !== 'active' || bond.type !== 'cp' || (bond.expiresAt && bond.expiresAt <= Date.now())) {
+      return { err: '只有有效CP关系可以筹备婚礼' };
+    }
+    if (weddingOfBond(a, partnerUid)) return { err: '这段CP已经有婚礼计划' };
+    const id = 'wed_' + Number(at).toString(36) + '_' + crypto.randomBytes(6).toString('hex');
+    next = { id, bondKey: key2(a, partnerUid), pair: [a, partnerUid], status: 'planning', createdAt: Number(at),
+      ceremonyRoomId: '', startedAt: 0, roles: {}, invites: {} };
+    weddingId = id;
+    targetUid = partnerUid;
+    targetPublicId = PublicId.publicIdOf(store, partnerUid);
+  } else {
+    current = weddings[weddingId];
+    if (!current || current.status !== 'planning') return { err: '婚礼计划不存在或已开始' };
+    next = cloneValue(current);
+    if (operation === 'invite') {
+      if (!current.pair.includes(a) || !targetUid || current.pair.includes(targetUid)) return { err: '只有新人可以邀请婚礼角色' };
+      if (store.isBlocked(a, targetUid) || store.isBlocked(targetUid, a)
+          || !store.isFollowing(a, targetUid) || !store.isFollowing(targetUid, a)) {
+        return { err: '只能邀请互相关注的好友参加婚礼' };
+      }
+      if (!['officiant', 'bridesmaid', 'groomsman'].includes(role)) return { err: '婚礼角色无效' };
+      if (current.invites && current.invites[targetUid] && current.invites[targetUid].status !== 'rejected') {
+        return { err: '这个好友已经有婚礼角色' };
+      }
+      const sameRole = Object.values(current.invites || {}).filter(x => x.role === role && x.status === 'accepted').length;
+      const max = role === 'officiant' ? 1 : 2;
+      if (sameRole >= max) return { err: '该角色名额已满' };
+      next.invites = { ...(next.invites || {}) };
+      next.invites[targetUid] = { uid: targetUid, role, invitedBy: a, status: 'pending', at: Number(at) };
+      targetPublicId = targetPublicId || PublicId.publicIdOf(store, targetUid);
+    } else if (operation === 'respond') {
+      const invite = current.invites && current.invites[a];
+      if (!invite) return { err: '没有找到婚礼请柬' };
+      next.invites = { ...(next.invites || {}) };
+      next.invites[a] = { ...invite, status: source.accept === false ? 'rejected' : 'accepted', respondedAt: Number(at) };
+      targetUid = a;
+      targetPublicId = PublicId.publicIdOf(store, a);
+      role = invite.role;
+    } else {
+      if (!current.pair.includes(a)) return { err: '只有新人可以开始婚礼' };
+      const officiant = Object.values(current.invites || {}).find(x => x.role === 'officiant' && x.status === 'accepted');
+      if (!officiant) return { err: '请先确认主持人' };
+      next.status = 'ceremony'; next.startedAt = Number(at); next.ceremonyRoomId = 'wroom_' + weddingId.slice(4);
+    }
+  }
+  return {
+    ok: true, action: operation, weddingId, actorUid: a, partnerUid, targetUid, targetPublicId, role,
+    requestKey: key, expectedWeddingsDigest: crypto.createHash('sha256')
+      .update(JSON.stringify(cloneValue(weddings) || {})).digest('hex'),
+    expectedWedding: cloneValue(current || null), nextWedding: cloneValue(next), at: Number(at),
+  };
+}
+
+async function weddingActionRemote(actor, action, input, requestKey) {
+  const plan = weddingActionPlan(actor, action, input, requestKey, Date.now());
+  if (!plan.ok) return plan;
+  const result = await persistence.atomicWeddingAction(plan);
+  if (!result || !result.ok) return result || { err: '婚礼操作失败' };
+  ensureStores();
+  if (result.wedding) P().weddings[plan.weddingId] = cloneValue(result.wedding);
+  store.saveSoon();
+  return { ...result, wedding: weddingView(P().weddings[plan.weddingId]) };
+}
+
 function weddingInvite(uid, weddingId, target, role) {
   const id = String(weddingId || ''), a = String(uid || ''), b = String(target || ''), r = String(role || '');
   const w = P().weddings[id];
@@ -2883,7 +2972,7 @@ module.exports = {
   // 亲密
   intimacy, addIntimacy, relationView, relationshipView, relationshipLinks, signinRoom,
   relationshipApplication, relationshipAccept, relationshipReject, relationshipActionPlan, relationshipActionRemote,
-  weddingCreate, weddingInvite, weddingRespond, weddingStart, weddingForUser,
+  weddingCreate, weddingInvite, weddingRespond, weddingStart, weddingForUser, weddingActionPlan, weddingActionRemote,
   // 关系资产
   ringCatalogView, ringBuy, ringBind, ringUpgrade, ringInventoryView, giftRingDrop, relationshipSummary,
   // 装扮资产
@@ -3130,27 +3219,68 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       case 'wedding_create': {
         const partner = m.publicId ? PublicId.lookup(store, m.publicId) : String(m.uid || '');
-        const r = weddingCreate(s.id, partner);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_create_ok', ...r });
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_create_ok', ...r });
+          if (r.ok) store.notify(partner, 'wedding_created', { weddingId: r.wedding.id,
+            fromPublicId: PublicId.publicIdOf(store, s.id), at: Date.now() });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicWeddingAction === 'function') {
+          const work = () => weddingActionRemote(s.id, 'create', { partnerUid: partner }, m.requestId || m.clientOrderId)
+            .then(finish).catch(() => finish({ err: '婚礼创建失败，请稍后重试' }));
+          s.weddingActionTail = (s.weddingActionTail || Promise.resolve()).then(work);
+        } else finish(weddingCreate(s.id, partner));
         return true;
       }
       case 'wedding_invite': {
         const target = m.publicId ? PublicId.lookup(store, m.publicId) : String(m.uid || '');
-        const r = weddingInvite(s.id, m.weddingId, target, m.role);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_invite_ok', ...r });
+        const role = String(m.role || ''), weddingId = String(m.weddingId || '');
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_invite_ok', ...r });
+          if (r.ok) store.notify(target, 'wedding_invite', { weddingId, fromPublicId: PublicId.publicIdOf(store, s.id), role, at: Date.now() });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicWeddingAction === 'function') {
+          const work = () => weddingActionRemote(s.id, 'invite', { weddingId, targetUid: target,
+            targetPublicId: PublicId.publicIdOf(store, target), role }, m.requestId || m.clientOrderId)
+            .then(finish).catch(() => finish({ err: '婚礼请柬发送失败，请稍后重试' }));
+          s.weddingActionTail = (s.weddingActionTail || Promise.resolve()).then(work);
+        } else finish(weddingInvite(s.id, weddingId, target, role));
         return true;
       }
       case 'wedding_respond': {
-        const r = weddingRespond(s.id, m.weddingId, m.accept !== false);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_respond_ok', ...r });
+        const weddingId = String(m.weddingId || ''), accept = m.accept !== false;
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_respond_ok', ...r });
+          if (r.ok && r.wedding && Array.isArray(r.wedding.pair)) r.wedding.pair.forEach(publicId => {
+            const uid = PublicId.lookup(store, publicId);
+            if (uid) store.notify(uid, 'wedding_response', { weddingId, userPublicId: PublicId.publicIdOf(store, s.id), accepted: accept, at: Date.now() });
+          });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicWeddingAction === 'function') {
+          const work = () => weddingActionRemote(s.id, 'respond', { weddingId, accept }, m.requestId || m.clientOrderId)
+            .then(finish).catch(() => finish({ err: '婚礼请柬处理失败，请稍后重试' }));
+          s.weddingActionTail = (s.weddingActionTail || Promise.resolve()).then(work);
+        } else finish(weddingRespond(s.id, weddingId, accept));
         return true;
       }
       case 'wedding_start': {
-        const r = weddingStart(s.id, m.weddingId);
-        if (r.ok && ensureCeremonyRoom) {
-          try { ensureCeremonyRoom(r.wedding); } catch (_) { /* 不把服务端细节泄露给客户端 */ }
-        }
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_start_ok', ...r });
+        const weddingId = String(m.weddingId || '');
+        const finish = r => {
+          if (r.ok && ensureCeremonyRoom) {
+            try { ensureCeremonyRoom(r.wedding); } catch (_) { /* 不把服务端细节泄露给客户端 */ }
+          }
+          if (r.ok && r.wedding) {
+            const audience = new Set([...(r.wedding.pair || []).map(x => PublicId.lookup(store, x)).filter(Boolean),
+              ...(r.wedding.invites || []).filter(x => x.status === 'accepted').map(x => PublicId.lookup(store, x.publicId)).filter(Boolean)]);
+            audience.forEach(uid => store.notify(uid, 'wedding_ceremony_ready', { weddingId,
+              ceremonyRoomId: r.wedding.ceremonyRoomId, at: r.wedding.startedAt }));
+          }
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_start_ok', ...r });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicWeddingAction === 'function') {
+          const work = () => weddingActionRemote(s.id, 'start', { weddingId }, m.requestId || m.clientOrderId)
+            .then(finish).catch(() => finish({ err: '婚礼启动失败，请稍后重试' }));
+          s.weddingActionTail = (s.weddingActionTail || Promise.resolve()).then(work);
+        } else finish(weddingStart(s.id, weddingId));
         return true;
       }
       case 'ring_catalog':

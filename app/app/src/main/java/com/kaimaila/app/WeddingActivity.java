@@ -17,6 +17,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 婚礼计划中心：只负责把服务端婚礼状态变成可操作的触屏入口。
@@ -76,6 +77,7 @@ public class WeddingActivity extends AppCompatActivity implements Net.Listener {
         try {
             JSONObject o = new JSONObject(); o.put("t", "wedding_create");
             if (!partnerPublicId.isEmpty()) o.put("publicId", partnerPublicId); else o.put("uid", partnerUid);
+            o.put("requestId", "wed_create_" + UUID.randomUUID().toString().replace("-", ""));
             Net.get().send(o);
         } catch (Exception ignored) { }
     }
@@ -193,18 +195,21 @@ public class WeddingActivity extends AppCompatActivity implements Net.Listener {
                         JSONObject o = new JSONObject(); o.put("t", "wedding_invite"); o.put("weddingId", weddingId);
                         o.put("publicId", candidates.get(which).optString("publicId"));
                         o.put("role", roleIndex == 0 ? "officiant" : roleIndex == 1 ? "groomsman" : "bridesmaid");
+                        o.put("requestId", "wed_invite_" + UUID.randomUUID().toString().replace("-", ""));
                         Net.get().send(o);
                     } catch (Exception ignored) { }
                 }).setNegativeButton("取消", null).show()).setNegativeButton("取消", null).show();
     }
 
     private void respond(String weddingId, boolean accept) {
-        try { JSONObject o = new JSONObject(); o.put("t", "wedding_respond"); o.put("weddingId", weddingId); o.put("accept", accept); Net.get().send(o); }
+        try { JSONObject o = new JSONObject(); o.put("t", "wedding_respond"); o.put("weddingId", weddingId); o.put("accept", accept);
+            o.put("requestId", "wed_respond_" + UUID.randomUUID().toString().replace("-", "")); Net.get().send(o); }
         catch (Exception ignored) { }
     }
 
     private void start(String weddingId) {
-        try { JSONObject o = new JSONObject(); o.put("t", "wedding_start"); o.put("weddingId", weddingId); Net.get().send(o); }
+        try { JSONObject o = new JSONObject(); o.put("t", "wedding_start"); o.put("weddingId", weddingId);
+            o.put("requestId", "wed_start_" + UUID.randomUUID().toString().replace("-", "")); Net.get().send(o); }
         catch (Exception ignored) { }
     }
 

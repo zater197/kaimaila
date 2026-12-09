@@ -59,6 +59,7 @@ function atomicFamilyCreate() { return Promise.resolve({ ok: false, err: 'local 
 function atomicFamilyJoin() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family join flow' }); }
 function atomicFamilyMemberAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family member flow' }); }
 function atomicRelationshipAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database relationship flow' }); }
+function atomicWeddingAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database wedding flow' }); }
 function atomicFamilySign() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family sign flow' }); }
 function atomicFamilyTaskTick() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family task flow' }); }
 function atomicFamilyChatSend() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family chat flow' }); }
@@ -182,6 +183,7 @@ const localAdapter = {
   atomicFamilyJoin,
   atomicFamilyMemberAction,
   atomicRelationshipAction,
+  atomicWeddingAction,
   atomicFamilySign,
   atomicFamilyTaskTick,
   atomicFamilyChatSend,

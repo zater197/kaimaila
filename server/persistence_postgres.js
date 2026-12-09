@@ -91,6 +91,7 @@ function unavailable(reason) {
     atomicFamilyJoin: reject,
     atomicFamilyMemberAction: reject,
     atomicRelationshipAction: reject,
+    atomicWeddingAction: reject,
     atomicFamilySign: reject,
     atomicFamilyTaskTick: reject,
     atomicFamilyChatSend: reject,
@@ -2219,6 +2220,132 @@ function create(pool, options = {}) {
   }
 
   // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
+  // 婚礼计划状态机：创建、请柬、角色确认和仪式启动一次提交。
+  async function atomicWeddingAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.actorUid || source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const action = text(source.action, 16);
+    const weddingId = text(source.weddingId, 160);
+    const partnerUid = text(source.partnerUid, 128);
+    const targetUid = text(source.targetUid, 128);
+    const targetPublicId = text(source.targetPublicId, 128);
+    const role = text(source.role, 32);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedWeddingsDigest = text(source.expectedWeddingsDigest, 128);
+    const expectedWedding = Object.prototype.hasOwnProperty.call(source, 'expectedWedding')
+      && source.expectedWedding && typeof source.expectedWedding === 'object' ? source.expectedWedding : null;
+    const nextWedding = source.nextWedding && typeof source.nextWedding === 'object' ? clone(source.nextWedding) : null;
+    const responseBase = source.response && typeof source.response === 'object' ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !action || !weddingId || !requestKey || !expectedWeddingsDigest || !nextWedding
+      || !['create', 'invite', 'respond', 'start'].includes(action)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { ok: false, err: '婚礼事务参数无效' };
+    const scope = 'wedding_action';
+    const idempotencyKey = `${scope}:${weddingId}:${action}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.weddings || typeof payload.platform.weddings !== 'object') payload.platform.weddings = {};
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored), wedding: clone(payload.platform.weddings[weddingId]) };
+      }
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const knownTarget = targetUid && payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[targetUid], 128) : '';
+      if ((knownActor && knownActor !== publicId) || (knownTarget && targetPublicId && knownTarget !== targetPublicId)) {
+        return { ok: false, err: '婚礼身份映射已变化，请刷新后重试' };
+      }
+      const weddings = payload.platform.weddings;
+      const current = weddings[weddingId] && typeof weddings[weddingId] === 'object' ? weddings[weddingId] : null;
+      if (digest(weddings) !== expectedWeddingsDigest || digest(current) !== digest(expectedWedding)) {
+        return { ok: false, err: '婚礼状态已变化，请刷新后重试' };
+      }
+      const follows = payload.follows && typeof payload.follows === 'object' ? payload.follows : {};
+      const blocks = payload.blocks && typeof payload.blocks === 'object' ? payload.blocks : {};
+      const followsBoth = (a, b) => Array.isArray(follows[a]) && follows[a].map(String).includes(b)
+        && Array.isArray(follows[b]) && follows[b].map(String).includes(a);
+      const blocked = (a, b) => Array.isArray(blocks[a]) && blocks[a].map(String).includes(b);
+      let computed = null;
+      if (action === 'create') {
+        const pair = Array.isArray(nextWedding.pair) ? nextWedding.pair.map(String) : [];
+        const bond = payload.platform.bonds && payload.platform.bonds[nextWedding.bondKey];
+        const existing = Object.values(weddings).some(row => row && row.status !== 'cancelled' && row.bondKey === nextWedding.bondKey);
+        if (current || existing || pair.length !== 2 || pair[0] !== uid || pair[1] === uid
+          || !bond || bond.status !== 'active' || bond.type !== 'cp'
+          || (bond.expiresAt && Number(bond.expiresAt) <= at)) return { ok: false, err: '只有有效CP关系可以筹备婚礼' };
+        computed = clone(nextWedding);
+        if (computed.id !== weddingId || computed.status !== 'planning' || computed.createdAt !== at
+          || computed.ceremonyRoomId !== '' || computed.startedAt !== 0
+          || !computed.roles || typeof computed.roles !== 'object' || !computed.invites || typeof computed.invites !== 'object') {
+          return { ok: false, err: '婚礼创建计划已失效，请刷新后重试' };
+        }
+      } else {
+        if (!current || current.status !== 'planning') return { ok: false, err: '婚礼计划不存在或已开始' };
+        computed = clone(current);
+        if (action === 'invite') {
+          if (!current.pair.includes(uid) || !targetUid || current.pair.includes(targetUid)
+            || blocked(uid, targetUid) || blocked(targetUid, uid) || !followsBoth(uid, targetUid)
+            || !['officiant', 'bridesmaid', 'groomsman'].includes(role)) {
+            return { ok: false, err: '婚礼邀请条件已变化，请刷新后重试' };
+          }
+          if (current.invites && current.invites[targetUid] && current.invites[targetUid].status !== 'rejected') {
+            return { ok: false, err: '这个好友已经有婚礼角色' };
+          }
+          const sameRole = Object.values(current.invites || {}).filter(x => x.role === role && x.status === 'accepted').length;
+          if (sameRole >= (role === 'officiant' ? 1 : 2)) return { ok: false, err: '该角色名额已满' };
+          const invite = nextWedding.invites && nextWedding.invites[targetUid];
+          if (!invite || invite.uid !== targetUid || invite.role !== role || invite.invitedBy !== uid
+            || invite.status !== 'pending' || invite.at !== at) return { ok: false, err: '婚礼请柬计划已失效，请刷新后重试' };
+          computed = clone(nextWedding);
+        } else if (action === 'respond') {
+          const invite = current.invites && current.invites[uid];
+          const nextInvite = nextWedding.invites && nextWedding.invites[uid];
+          if (!invite || !nextInvite || nextInvite.uid !== uid || nextInvite.role !== invite.role
+            || nextInvite.respondedAt !== at || !['accepted', 'rejected'].includes(nextInvite.status)) {
+            return { ok: false, err: '没有找到婚礼请柬' };
+          }
+          computed = clone(nextWedding);
+        } else {
+          if (!current.pair.includes(uid)) return { ok: false, err: '只有新人可以开始婚礼' };
+          const officiant = Object.values(current.invites || {}).find(x => x.role === 'officiant' && x.status === 'accepted');
+          if (!officiant) return { ok: false, err: '请先确认主持人' };
+          if (nextWedding.status !== 'ceremony' || nextWedding.startedAt !== at
+            || nextWedding.ceremonyRoomId !== 'wroom_' + weddingId.slice(4)) return { ok: false, err: '婚礼启动计划已失效，请刷新后重试' };
+          computed = clone(nextWedding);
+        }
+      }
+      const responsePayload = { ...responseBase, ok: true, action, weddingId };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '婚礼操作幂等状态冲突，请稍后重试' };
+      weddings[weddingId] = computed;
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'wedding_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`wedding:${action}:${weddingId}:${requestKey}`,
+          JSON.stringify({ weddingId, action, actorPublicId: publicId,
+            targetPublicId: targetPublicId || '', role }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, wedding: clone(computed) };
+    });
+  }
+
+  // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
   // 关系申请/接受/拒绝：关系投影、幂等和 outbox 一次提交。
   async function atomicRelationshipAction(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -3189,7 +3316,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
