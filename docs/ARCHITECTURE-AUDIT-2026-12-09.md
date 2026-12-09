@@ -1,5 +1,7 @@
 # 开麦啦架构与计划体检结论（2026-12-09）
 
+> **Android 依赖来源与包体审计**：当前直接依赖仅包括 ZEGO 本地 AAR、Stream WebRTC `1.1.3`、OkHttp/Okio、AppCompat 和 ConstraintLayout；没有为了图表、动效、图片缓存或小游戏引擎增加依赖。ABI Debug 包体约 `arm64-v8a 37.8 MiB`、`x86_64 42.5 MiB`。ZEGO 仍需商业授权和数据处理条款，Stream WebRTC 仍需归档上游 NOTICE；不能用许可证清单替代供应商合同和素材版权。
+
 > **生产持久化能力契约增量**：新增 `server/persistence_contract.js`，生产适配器必须同时具备事务、同事务 outbox、账户锁、唯一幂等和账务方法集；`deployment_guard` 不再接受只声明 `available=true` 的空壳适配器。新增 `server/postgres_schema.sql` 与迁移契约文档，当前只固定生产目标，不自动切换本机 JSON。手工 `preflight.js --production` 已验证明确 FAIL；完整发布回归 `988/988`、P0 `34/34`，物理真机仍未验收，评分如实 `85/100`。
 
 > **年龄预览一致性修复**：客户端资料页现在使用与服务端 `age_policy.js` 一致的中国时区年月日算法，修复生日当天/跨闰年可能少一岁的展示偏差；服务端仍是唯一年龄分层与资产权限裁决者。全量清理后构建成功，x86_64 Debug APK SHA256 `050CDA74A55DB1C05BBB7A2860A3AFE790A3857B18033F233D8F11818964F286`，模拟器实测 `2008-12-09` 显示 18 岁。
