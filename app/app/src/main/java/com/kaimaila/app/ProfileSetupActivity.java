@@ -225,11 +225,21 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
     private int calculateAge(String raw) {
         try {
             String[] p = raw.split("-");
-            Calendar birth = Calendar.getInstance();
+            // 与服务端 age_policy.js 保持同一口径：以中国时区的年月日比较，
+            // 不使用 DAY_OF_YEAR（跨闰年会把生日当天误判为少一岁）。
+            java.util.TimeZone china = java.util.TimeZone.getTimeZone("Asia/Shanghai");
+            Calendar birth = Calendar.getInstance(china);
+            birth.clear();
+            birth.setLenient(false);
             birth.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]));
-            Calendar now = Calendar.getInstance();
+            Calendar now = Calendar.getInstance(china);
             int age = now.get(Calendar.YEAR) - birth.get(Calendar.YEAR);
-            if (now.get(Calendar.DAY_OF_YEAR) < birth.get(Calendar.DAY_OF_YEAR)) age--;
+            int nowMonth = now.get(Calendar.MONTH);
+            int birthMonth = birth.get(Calendar.MONTH);
+            if (nowMonth < birthMonth
+                    || (nowMonth == birthMonth
+                    && now.get(Calendar.DAY_OF_MONTH) < birth.get(Calendar.DAY_OF_MONTH))) age--;
+            if (age < 0) return -1;
             return age;
         } catch (Exception e) { return -1; }
     }
