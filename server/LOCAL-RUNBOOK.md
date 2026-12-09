@@ -4,6 +4,8 @@
 
 每日签到、任务领奖和签到宝箱在远端 PostgreSQL 模式下统一走 `atomicDailyReward`：服务端校验旧档案、更新档案和限时钻桶，写幂等响应、流水与 outbox 后才返回成功。Android 请求带 `requestId`；本机 JSON 模式保留原有同步闭环用于局域网验收。当前专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
+陪伴房奖励在远端模式下走 `atomicCompanionReward`：服务端依据房间生命周期计算的真实重叠时长生成计划，将限时钻、临时头像框、陪伴任务、活跃度和联盟任务状态一次提交；只有事务成功后房间才向客户端发送 `companion_reward`。专项 `9/9`，不代表真实 PostgreSQL 已连接。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
