@@ -16,7 +16,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const originalRemote = persistence.remoteAuthoritative;
   const originalSign = persistence.atomicFamilySign;
   const originalTask = persistence.atomicFamilyTaskTick;
-  let signInput = null, taskInput = null;
+  const originalChat = persistence.atomicFamilyChatSend;
+  let signInput = null, taskInput = null, chatInput = null;
   try {
     persistence.remoteAuthoritative = true;
     persistence.atomicFamilySign = async input => {
@@ -28,6 +29,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       taskInput = input;
       return { ok: true, duplicate: false, responsePayload: input.response,
         familyState: input.nextFamilyState };
+    };
+    persistence.atomicFamilyChatSend = async input => {
+      chatInput = input;
+      return { ok: true, duplicate: false, responsePayload: input.response,
+        family: input.nextFamily };
     };
     const uid = 'familyRemoteHost';
     store.touchUser(uid, '远端联盟房主');
@@ -53,10 +59,16 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       '点赞任务进入远端原子入口');
     assert.ok(!Platform.familyHome(uid).tasks.find(x => x.id === 'like').claimed,
       '远端任务结果按服务端投影更新');
-    console.log('结果: 6/6');
+    handler(ws, session, { t: 'family_chat_send', text: '远端群聊消息', clientMessageId: 'family_chat_remote_001' });
+    await sleep(30);
+    assert.ok(messages.some(x => x.t === 'family_chat_send_ok'), '群聊协议进入远端原子入口并回包');
+    assert.ok(chatInput && chatInput.requestKey === 'family_chat_remote_001'
+      && chatInput.message.from === uid, '群聊请求号和服务端发送者计划交给事务');
+    console.log('结果: 8/8');
   } finally {
     persistence.remoteAuthoritative = originalRemote;
     persistence.atomicFamilySign = originalSign;
     persistence.atomicFamilyTaskTick = originalTask;
+    persistence.atomicFamilyChatSend = originalChat;
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
