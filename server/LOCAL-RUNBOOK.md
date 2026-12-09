@@ -14,6 +14,8 @@
 
 联盟扭蛋在远端模式下走 `atomicFamilySpin`：服务端生成随机奖励计划，锁定联盟任务、成员档案和钱包，校验签到人数、联盟币、奖励白名单和状态版本，提交联盟币扣除、限时钻/免费礼物券/联盟徽章、流水、幂等响应与 `family_spin_completed` outbox；Android 每次请求带客户端请求号。专项 `11/11`，不代表真实 PostgreSQL 已连接；联盟签到和任务本身仍待下一阶段原子化。
 
+联盟签到在远端模式下走 `atomicFamilySign`：服务端生成当天签到计划，锁定联盟任务和用户档案，校验成员资格、重复签到、联盟币增量、个人活跃/每日任务投影和状态版本，提交幂等响应与 `family_signed` outbox；Android 每次请求带 requestId。专项 `7/7`，不代表真实 PostgreSQL 已连接；点赞/聊天/送礼触发的联盟任务进度仍需下一阶段接入。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
