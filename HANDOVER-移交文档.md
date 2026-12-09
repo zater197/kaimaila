@@ -1,6 +1,6 @@
 # 开麦啦 App — 项目移交文档（2026-12-07 更新版）
 
-> **2026-12-10 真机恢复与“我的”页复验**：Android SDK 位于 `C:\Users\sky\AppData\Local\Android\Sdk`；adb 设备 HUAWEI LNA-AL00 `[设备序列号已脱敏]` 在线。已用 `adb reverse tcp:3000 tcp:3000` 让手机连接本机服务，`http://127.0.0.1:3000/health` 返回 `ok`。ARM64 Debug APK 已安装：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA-256 `9CA05E93E9CAEEE018AE1F29EC2F7A2AF761EB896683423C5AF05C95086BC007`。真机首页/游戏页/我的页可打开；修复并复验“我的账户”余额行不再把金币数拆到下一行。尚未完成关系、朋友圈、语音和游戏完整闭环验收。
+> **2026-12-10 真机恢复与“我的”页复验**：Android SDK 位于 `C:\Users\sky\AppData\Local\Android\Sdk`；adb 设备 HUAWEI LNA-AL00 `[设备序列号已脱敏]` 在线。已用 `adb reverse tcp:3000 tcp:3000` 让手机连接本机服务，`http://127.0.0.1:3000/health` 返回 `ok`。ARM64 Debug APK 已安装：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA-256 `9CA05E93E9CAEEE018AE1F29EC2F7A2AF761EB896683423C5AF05C95086BC007`。真机首页、游戏页、房间发现和“我的”页可打开；空房间状态有明确说明和创建入口；修复并复验“我的账户”余额行不再把金币数拆到下一行。尚未完成关系、朋友圈、语音和游戏完整闭环验收。
 
 > **2026-12-10 申诉复核独立性**：`OpsCenter.reviewAppeal` 通过原举报 `reviewedBy` 和案件处置关联识别原处置人；原处置人再次审核同一举报申诉会被服务端拒绝，申诉维持 OPEN，`appeal.review.conflict_blocked` 写入审计后持久化。独立审核员仍可按原权限裁决。专项通过；完整自动化 `1335/1335`、P0 `34/34`，发布分数仍为 `85/100`（真机未验收）。外部证据存储、获批后的业务恢复策略、真实 PostgreSQL 和真机验证仍未完成。
 
