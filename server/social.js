@@ -12,6 +12,7 @@ const PublicId = require('./public_id');
 const Gift = require('./gift');
 const Platform = require('./platform');
 const ContentPolicy = require('./content_policy');
+const persistence = require('./persistence');
 
 /* 写操作频控：按连接维护滑动窗口。
  * 点赞/评论/DM 这类高频动作以前每次都触发 store.saveMoments() 全量云写，
@@ -199,7 +200,7 @@ function validateAvatar(value) {
  * 资料修改的唯一服务端入口。客户端只提交意图，昵称/头像冷却、性别扣款、
  * 生日与青少年模式均在这里计算，生日不会广播给其他用户。
  */
-function applyProfileUpdate(s, message) {
+function applyProfileUpdate(s, message, options = {}) {
   const p = store.getProfile(s.id) || store.touchUser(s.id, s.name) || {};
   const today = dayKey();
   const current = profileState(s.id);
@@ -233,6 +234,16 @@ function applyProfileUpdate(s, message) {
   let genderCost = 0;
   if (hasGender && gender && gender !== current.gender && current.gender
       && (Number(p.genderChangeCount) || 0) >= 2) genderCost = 1000;
+  const plan = {
+    name, avatar, bio, tags, profileStyle, gender,
+    birthDate: birth ? birth.birthDate : String(p.birthDate || ''),
+    nameChangedDay: hasName && name !== current.name && !setup ? today : String(p.nameChangedDay || ''),
+    avatarChangedDay: hasAvatar && avatar !== current.avatar && !setup ? today : String(p.avatarChangedDay || ''),
+    genderChangeCount: (Number(p.genderChangeCount) || 0)
+      + (hasGender && gender && gender !== current.gender ? 1 : 0),
+    updatedAt: Date.now(),
+  };
+  if (options.planOnly === true) return { ok: true, plan, genderCost };
   if (genderCost) {
     const paid = Gift.spendDiamonds(s.id, genderCost);
     if (!paid.ok) return { ok: false, err: paid.err || '钻石不足，无法修改性别' };
@@ -263,6 +274,29 @@ function applyProfileUpdate(s, message) {
   store.saveSoon();
   const state = profileState(s.id);
   return { ok: true, profile: state, genderCost };
+}
+
+async function applyProfileUpdateRemote(s, message) {
+  const planned = applyProfileUpdate(s, message, { planOnly: true });
+  if (!planned.ok) return planned;
+  const requestKey = String(message.clientOrderId || message.requestId || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(requestKey)) return { ok: false, err: '请使用新的资料请求号重试' };
+  const result = await persistence.atomicProfileUpdate({
+    uid: String(s.id), publicId: PublicId.publicIdOf(store, s.id), requestKey,
+    profile: planned.plan, genderCost: planned.genderCost,
+  });
+  if (!result || !result.ok) return result || { ok: false, err: '资料更新失败' };
+  const local = store.getProfile(s.id) || store.touchUser(s.id, s.name) || {};
+  if (result.user && typeof result.user === 'object') {
+    for (const key of ['name', 'avatar', 'bio', 'tags', 'profileStyle', 'gender', 'birthDate',
+      'nameChangedDay', 'avatarChangedDay', 'genderChangeCount', 'updatedAt']) {
+      if (Object.prototype.hasOwnProperty.call(result.user, key)) local[key] = result.user[key];
+    }
+  }
+  s.name = String(local.name || s.name || '玩家');
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(s.id, result.wallet);
+  store.saveSoon();
+  return { ok: true, profile: profileState(s.id), genderCost: planned.genderCost, duplicate: !!result.duplicate };
 }
 
 function onlineUsers(sessions, bots, viewerId) {
@@ -643,39 +677,59 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
           if (!checkedBio) return true;
           profileMessage = { ...m, bio: checkedBio.displayText };
         }
-        const result = applyProfileUpdate(s, profileMessage);
-        if (!result.ok) {
-          ws.send(JSON.stringify({ t: 'profile_error', msg: result.err || '资料更新失败' }));
-          return true;
+        const submit = () => (persistence.remoteAuthoritative === true
+          ? applyProfileUpdateRemote(s, { ...profileMessage, clientOrderId: m.clientOrderId || m.requestId })
+          : Promise.resolve(applyProfileUpdate(s, profileMessage)))
+          .then(result => {
+            if (!result.ok) {
+              ws.send(JSON.stringify({ t: 'profile_error', msg: result.err || '资料更新失败' }));
+              return;
+            }
+            const p = result.profile;
+            broadcastProfile(s.id, p.name, p.avatar);
+            ws.send(JSON.stringify({ t: 'profile_ok', profile: p, genderCost: result.genderCost || 0,
+              wallet: result.genderCost ? Gift.view(s.id) : undefined }));
+          })
+          .catch(() => ws.send(JSON.stringify({ t: 'profile_error', msg: '资料更新失败，请稍后重试' })));
+        if (persistence.remoteAuthoritative === true) {
+          s.profileUpdateTail = (s.profileUpdateTail || Promise.resolve()).then(submit);
+        } else {
+          submit();
         }
-        const p = result.profile;
-        broadcastProfile(s.id, p.name, p.avatar);
-        ws.send(JSON.stringify({ t: 'profile_ok', profile: p, genderCost: result.genderCost || 0,
-          wallet: result.genderCost ? Gift.view(s.id) : undefined }));
         return true;
       }
       case 'avatar_set': {
         if (!rateAllowed(ws, 'avatar_set')) { rateDenied(ws); return true; }
-        const result = applyProfileUpdate(s, { avatar: m.avatar });
-        if (!result.ok) {
-          ws.send(JSON.stringify({ t: 'err', msg: result.err || '头像更新失败' }));
-          return true;
-        }
-        const p = result.profile;
-        broadcastProfile(s.id, p.name, p.avatar);
-        ws.send(JSON.stringify({ t: 'avatar_ok', id: s.id, avatar: p.avatar,
-          profile: p }));
+        const submit = () => (persistence.remoteAuthoritative === true
+          ? applyProfileUpdateRemote(s, { avatar: m.avatar, clientOrderId: m.clientOrderId || m.requestId })
+          : Promise.resolve(applyProfileUpdate(s, { avatar: m.avatar })))
+          .then(result => {
+            if (!result.ok) { ws.send(JSON.stringify({ t: 'err', msg: result.err || '头像更新失败' })); return; }
+            const p = result.profile;
+            broadcastProfile(s.id, p.name, p.avatar);
+            ws.send(JSON.stringify({ t: 'avatar_ok', id: s.id, avatar: p.avatar, profile: p }));
+          })
+          .catch(() => ws.send(JSON.stringify({ t: 'err', msg: '头像更新失败，请稍后重试' })));
+        if (persistence.remoteAuthoritative === true) s.profileUpdateTail = (s.profileUpdateTail || Promise.resolve()).then(submit);
+        else submit();
         return true;
       }
       case 'profile_set': {
         if (!rateAllowed(ws, 'profile_set')) { rateDenied(ws); return true; }
         const checkedName = moderateSocialText(ws, s, m.name, 'profile_name', s.id);
         if (!checkedName) return true;
-        const result = applyProfileUpdate(s, { name: checkedName.displayText });
-        if (!result.ok) { ws.send(JSON.stringify({ t: 'err', msg: result.err || '昵称更新失败' })); return true; }
-        const p = result.profile;
-        broadcastProfile(s.id, p.name, p.avatar);
-        ws.send(JSON.stringify({ t: 'profile_ok', profile: p }));
+        const submit = () => (persistence.remoteAuthoritative === true
+          ? applyProfileUpdateRemote(s, { name: checkedName.displayText, clientOrderId: m.clientOrderId || m.requestId })
+          : Promise.resolve(applyProfileUpdate(s, { name: checkedName.displayText })))
+          .then(result => {
+            if (!result.ok) { ws.send(JSON.stringify({ t: 'err', msg: result.err || '昵称更新失败' })); return; }
+            const p = result.profile;
+            broadcastProfile(s.id, p.name, p.avatar);
+            ws.send(JSON.stringify({ t: 'profile_ok', profile: p }));
+          })
+          .catch(() => ws.send(JSON.stringify({ t: 'err', msg: '昵称更新失败，请稍后重试' })));
+        if (persistence.remoteAuthoritative === true) s.profileUpdateTail = (s.profileUpdateTail || Promise.resolve()).then(submit);
+        else submit();
         return true;
       }
       case 'dm_send': {

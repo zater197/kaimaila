@@ -13,6 +13,21 @@ const srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: {
   ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0', KM_DATA_FILE: DATA,
 }, stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitForPort(port, timeoutMs = 8000) {
+  const net = require('net');
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const ok = await new Promise(resolve => {
+      const socket = net.createConnection({ host: '127.0.0.1', port });
+      socket.once('connect', () => { socket.destroy(); resolve(true); });
+      socket.once('error', () => { socket.destroy(); resolve(false); });
+      socket.setTimeout(250, () => { socket.destroy(); resolve(false); });
+    });
+    if (ok) return true;
+    await sleep(100);
+  }
+  return false;
+}
 let pass = 0, fail = 0;
 const check = (name, ok) => { if (ok) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name); } };
 class Client {
@@ -35,7 +50,7 @@ class Client {
   close() { try { this.ws.close(); } catch (_) {} }
 }
 (async () => {
-  await sleep(600);
+  if (!await waitForPort(PORT)) throw new Error('profile rules server did not start');
   const c = new Client(); const hello = await c.open();
   check('首次 hello 返回未完成资料', hello && hello.profile && !hello.profile.profileComplete);
   c.send({ t: 'profile_update', setup: true, name: '晚风', gender: 'female', birthDate: '2010-01-02', avatar: AVATAR,

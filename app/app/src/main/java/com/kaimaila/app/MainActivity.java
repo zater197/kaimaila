@@ -1511,7 +1511,9 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         if (encoded == null) { toast("图片处理失败，请换一张试试"); return; }
         pendingAvatar = encoded;
         if (!Net.get().isOpen()) { toast("服务器未连接，头像暂未提交"); return; }
-        send("avatar_set", put(new JSONObject(), "avatar", encoded));
+        JSONObject avatarRequest = put(new JSONObject(), "avatar", encoded);
+        try { avatarRequest.put("clientOrderId", java.util.UUID.randomUUID().toString()); } catch (Exception ignored) {}
+        send("avatar_set", avatarRequest);
         toast("正在由服务端校验头像…");
     }
 
@@ -1667,7 +1669,9 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 .putString("server", serverUrl).apply();
         // 昵称走专用协议即时广播，不再为了改个名字就断线丢房间
         if (nameChanged && Net.get().isOpen()) {
-            send("profile_set", put(new JSONObject(), "name", nextName));
+            JSONObject nameRequest = put(new JSONObject(), "name", nextName);
+            try { nameRequest.put("clientOrderId", java.util.UUID.randomUUID().toString()); } catch (Exception ignored) {}
+            send("profile_set", nameRequest);
         }
         findViewById(R.id.settingsPanel).setVisibility(View.GONE);
         // 只有服务器地址真的变了才需要重连

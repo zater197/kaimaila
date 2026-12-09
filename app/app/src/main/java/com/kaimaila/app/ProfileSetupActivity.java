@@ -257,6 +257,7 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
         try {
             JSONObject req = new JSONObject();
             req.put("t", "profile_update");
+            req.put("clientOrderId", java.util.UUID.randomUUID().toString());
             req.put("name", name);
             req.put("gender", gender);
             req.put("birthDate", birthDate);

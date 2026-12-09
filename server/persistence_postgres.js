@@ -46,6 +46,7 @@ function unavailable(reason) {
     atomicNobleOpen: reject,
     atomicAssetBuy: reject,
     atomicExchange: reject,
+    atomicProfileUpdate: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1257,6 +1258,88 @@ function create(pool, options = {}) {
     });
   }
 
+  async function atomicProfileUpdate(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const requested = source.profile && typeof source.profile === 'object' ? source.profile : {};
+    const genderCost = integer(source.genderCost, 0);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !requestKey || ![0, 1000].includes(genderCost)) {
+      return { ok: false, err: 'profile update input invalid' };
+    }
+    const allowed = ['name', 'avatar', 'bio', 'tags', 'profileStyle', 'gender', 'birthDate',
+      'nameChangedDay', 'avatarChangedDay', 'genderChangeCount', 'updatedAt'];
+    const patch = {};
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(requested, key)) patch[key] = clone(requested[key]);
+    }
+    if (typeof patch.name !== 'string' || !patch.name || patch.name.length > 16
+      || typeof patch.gender !== 'string' || (patch.gender && !['male', 'female', 'secret'].includes(patch.gender))
+      || typeof patch.birthDate !== 'string' || (patch.birthDate && !/^\d{4}-\d{2}-\d{2}$/.test(patch.birthDate))
+      || !Array.isArray(patch.tags) || patch.tags.length > 5
+      || typeof patch.profileStyle !== 'string' || !patch.profileStyle) {
+      return { ok: false, err: 'profile update fields invalid' };
+    }
+    const idempotencyKey = `profile_update:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.users || typeof payload.users !== 'object') payload.users = {};
+      const user = payload.users[uid] || (payload.users[uid] = {});
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'profile_update' AND actor_user_id = $1 AND request_key = $2`,
+        [uid, idempotencyKey]);
+      const wallet = await lockedWallet(client, uid);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, user: clone(user), wallet: walletViewRow(wallet), genderCost };
+      }
+      const currentGender = String(user.gender || '');
+      const nextGender = String(patch.gender || '');
+      const currentCount = Math.max(0, integer(user.genderChangeCount));
+      const genderChanged = !!currentGender && nextGender !== currentGender;
+      const expectedCost = genderChanged && currentCount >= 2 ? 1000 : 0;
+      const expectedCount = currentCount + (nextGender && nextGender !== currentGender ? 1 : 0);
+      if (expectedCost !== genderCost || integer(patch.genderChangeCount, -1) !== expectedCount) {
+        return { ok: false, err: '资料状态已变化，请刷新后重试' };
+      }
+      const current = walletViewRow(wallet);
+      if (current.diamonds + current.expirable < genderCost) {
+        return { ok: false, err: '钻石不足，需' + genderCost + '钻石' };
+      }
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('profile_update', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(uid + ':' + requestKey + ':' + genderCost, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, user: clone(user), wallet: walletViewRow(wallet), genderCost };
+      }
+      const useExpirable = Math.min(current.expirable, genderCost);
+      const nextExpirable = current.expirable - useExpirable;
+      const nextDiamonds = current.diamonds - (genderCost - useExpirable);
+      const nextWallet = { ...wallet, diamonds: nextDiamonds,
+        expirable_diamonds: nextExpirable, expire_at: nextExpirable > 0 ? current.expireAt : 0 };
+      Object.assign(user, patch);
+      await saveWallet(client, uid, nextWallet);
+      if (genderCost > 0) {
+        await insertLedger(client, uid, 'wallet', -genderCost, 'gender_change', `profile:${uid}:${requestKey}`,
+          { genderCost, gender: nextGender, genderChangeCount: expectedCount, at });
+      }
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'profile_updated', 'pending', $2::jsonb, 0, now(), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`profile_update:${uid}:${requestKey}`,
+          JSON.stringify({ uid, genderChanged, genderCost, genderChangeCount: expectedCount, at })]);
+      return { ok: true, duplicate: false, user: clone(user), wallet: walletViewRow(nextWallet), genderCost };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -1680,7 +1763,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
