@@ -52,6 +52,8 @@ const REQUIRED_METHODS = [
   'atomicRoomLikeChestClaim',
   'atomicRedPacketOpen',
   'atomicMentorComplete',
+  'atomicFamilyCreate',
+  'atomicFamilyJoin',
   'atomicFamilySign',
   'atomicFamilyTaskTick',
   'atomicFamilyChatSend',

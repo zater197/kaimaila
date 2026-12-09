@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'familyChatRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2212,6 +2212,80 @@ function familyJoin(familyId, uid) {
   return { ok: true, id: f.id, name: f.name, members: f.members.length };
 }
 
+function familyMembershipRequestKey(kind, uid, familyId, name, requestId) {
+  const raw = String(requestId || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return (kind === 'create' ? 'fcr_' : 'fjn_') + crypto.createHash('sha256')
+    .update(`${kind}|${String(uid)}|${String(familyId || '')}|${String(name || '')}`).digest('hex').slice(0, 40);
+}
+
+function familyCreatePlan(hostId, name, requestId, at = Date.now()) {
+  const uid = String(hostId || ''), nm = String(name || '').trim();
+  if (nm.length < 2 || nm.length > 8) return { err: '家族名需2-8字' };
+  if (familyOf(uid)) return { err: '你已经加入联盟，不能重复创建' };
+  if (!profile(uid).noble) return { err: '需要开通贵族才能创建家族' };
+  const requestKey = familyMembershipRequestKey('create', uid, '', nm, requestId);
+  const id = 'f' + crypto.createHash('sha256').update(`family_create:${requestKey}`).digest('hex').slice(0, 24);
+  return {
+    ok: true, uid, requestKey, familyId: id, name: nm, at,
+    response: { ok: true, id, name: nm },
+    expectedProfile: cloneValue(profile(uid)),
+    nextFamily: { id, name: nm, host: uid, members: [uid], gold: 0, coins: 0, active: 0 },
+  };
+}
+
+async function familyCreateRemote(hostId, name, requestId) {
+  const plan = familyCreatePlan(hostId, name, requestId);
+  if (!plan || !plan.ok) return plan || { err: '联盟创建失败' };
+  const result = await persistence.atomicFamilyCreate({
+    uid: plan.uid, publicId: PublicId.publicIdOf(store, plan.uid), familyId: plan.familyId,
+    name: plan.name, requestKey: plan.requestKey, expectedProfile: plan.expectedProfile,
+    nextFamily: plan.nextFamily,
+    response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '联盟创建失败' };
+  const family = result.family || plan.nextFamily;
+  if (family && family.id) P().families[String(family.id)] = cloneValue(family);
+  if (result.familyTask) P().familyTasks[plan.familyId] = cloneValue(result.familyTask);
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  if (!P().familyMembershipRequests || typeof P().familyMembershipRequests !== 'object') P().familyMembershipRequests = {};
+  P().familyMembershipRequests[plan.requestKey] = cloneValue(base);
+  return { ...base, duplicate: !!result.duplicate };
+}
+
+function familyJoinPlan(familyId, uid, requestId, at = Date.now()) {
+  const id = String(familyId || ''), user = String(uid || ''), f = P().families[id];
+  if (!f) return { err: '家族不存在' };
+  if (familyOf(user)) return { err: '你已经加入其他联盟' };
+  if (f.members.includes(user)) return { err: '已在家族中' };
+  if (f.members.length >= 20) return { err: '家族已满' };
+  const requestKey = familyMembershipRequestKey('join', user, id, '', requestId);
+  const nextFamily = cloneValue(f);
+  nextFamily.members.push(user);
+  return { ok: true, uid: user, familyId: id, requestKey, at,
+    response: { ok: true, id, name: f.name, members: nextFamily.members.length },
+    expectedFamily: cloneValue(f), nextFamily };
+}
+
+async function familyJoinRemote(familyId, uid, requestId) {
+  const plan = familyJoinPlan(familyId, uid, requestId);
+  if (!plan || !plan.ok) return plan || { err: '加入联盟失败' };
+  const result = await persistence.atomicFamilyJoin({
+    uid: plan.uid, publicId: PublicId.publicIdOf(store, plan.uid), familyId: plan.familyId,
+    requestKey: plan.requestKey, expectedFamily: plan.expectedFamily, nextFamily: plan.nextFamily,
+    response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '加入联盟失败' };
+  if (result.family && result.family.id) P().families[plan.familyId] = cloneValue(result.family);
+  if (result.familyTask) P().familyTasks[plan.familyId] = cloneValue(result.familyTask);
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  if (!P().familyMembershipRequests || typeof P().familyMembershipRequests !== 'object') P().familyMembershipRequests = {};
+  P().familyMembershipRequests[plan.requestKey] = cloneValue(base);
+  return { ...base, duplicate: !!result.duplicate };
+}
+
 function familyMessageView(message) {
   const from = String(message && message.from || '');
   const p = store.getProfile(from) || {};
@@ -3229,13 +3303,27 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'family_create': {
-        const r = familyCreate(s.id, m.name);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_create_ok', ...r });
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyCreate === 'function') {
+          const work = () => familyCreateRemote(s.id, m.name, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'family_create_failed', msg: r.err } : { t: 'family_create_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'family_create_failed', msg: '联盟创建失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = familyCreate(s.id, m.name);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'family_create_ok', ...r });
+        }
         return true;
       }
       case 'family_join': {
-        const r = familyJoin(String(m.familyId || ''), s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_join_ok', ...r });
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyJoin === 'function') {
+          const work = () => familyJoinRemote(String(m.familyId || ''), s.id, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'family_join_failed', msg: r.err } : { t: 'family_join_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'family_join_failed', msg: '加入联盟失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = familyJoin(String(m.familyId || ''), s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'family_join_ok', ...r });
+        }
         return true;
       }
       case 'guard_set': {

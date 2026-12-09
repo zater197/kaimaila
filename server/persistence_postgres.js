@@ -36,6 +36,11 @@ function familyStateForExpectedDay(current, expected) {
   return clone(expected);
 }
 
+function taskDayForAt(at) {
+  const t = Number(at || Date.now()) + 8 * 3600 * 1000 - 5 * 3600 * 1000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
 // 与 platform.js 的公开奖池保持同一白名单；随机结果只能由服务端计划传入，
 // 持久化层仍会重新校验 SKU、类型和数量，拒绝客户端伪造奖励。
 const FAMILY_SPIN_REWARD_RULES = Object.freeze({
@@ -78,6 +83,8 @@ function unavailable(reason) {
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
     atomicMentorComplete: reject,
+    atomicFamilyCreate: reject,
+    atomicFamilyJoin: reject,
     atomicFamilySign: reject,
     atomicFamilyTaskTick: reject,
     atomicFamilyChatSend: reject,
@@ -1968,6 +1975,150 @@ function create(pool, options = {}) {
     });
   }
 
+  // 联盟创建：成员资格、家族投影、任务种子、幂等和 outbox 一次提交。
+  async function atomicFamilyCreate(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const name = text(source.name, 8);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true, id: familyId, name };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !familyId || !name || !requestKey
+      || name.length < 2 || !/^f[A-Za-z0-9_-]{8,95}$/.test(familyId)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '联盟创建事务参数无效' };
+    }
+    const scope = 'family_create';
+    const idempotencyKey = `${scope}:${uid}:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyTasks || typeof payload.platform.familyTasks !== 'object') payload.platform.familyTasks = {};
+      if (!payload.platform.familyMembershipRequests || typeof payload.platform.familyMembershipRequests !== 'object') {
+        payload.platform.familyMembershipRequests = {};
+      }
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          family: clone(payload.platform.families[familyId]),
+          familyTask: clone(payload.platform.familyTasks[familyId]) };
+      }
+      const currentProfile = payload.platform.profiles && payload.platform.profiles[uid]
+        && typeof payload.platform.profiles[uid] === 'object' ? payload.platform.profiles[uid] : {};
+      const alreadyMember = Object.values(payload.platform.families).some(f => f && Array.isArray(f.members)
+        && f.members.includes(uid));
+      if (!currentProfile.noble || alreadyMember) return { ok: false, err: '联盟创建资格已变化，请刷新后重试' };
+      if (payload.platform.families[familyId]) return { ok: false, err: '联盟编号冲突，请重试' };
+      const family = { id: familyId, name, host: uid, members: [uid], gold: 0, coins: 0, active: 0 };
+      const familyTask = { day: taskDayForAt(at), coins: 0, signins: {}, members: {}, spins: 0 };
+      const responsePayload = { ...responseBase, ok: true, id: familyId, name };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '联盟创建幂等状态冲突，请稍后重试' };
+      payload.platform.families[familyId] = family;
+      payload.platform.familyTasks[familyId] = familyTask;
+      payload.platform.familyMembershipRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familyMembershipRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familyMembershipRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_created', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_create:${uid}:${requestKey}`, JSON.stringify({ publicId, familyId, name }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, family: clone(family), familyTask: clone(familyTask) };
+    });
+  }
+
+  // 联盟加入：锁定联盟投影，防止满员/跨联盟竞态，成员变更与幂等/outbox 同事务提交。
+  async function atomicFamilyJoin(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedFamily = source.expectedFamily && typeof source.expectedFamily === 'object' ? source.expectedFamily : null;
+    const nextFamily = source.nextFamily && typeof source.nextFamily === 'object' ? clone(source.nextFamily) : null;
+    const responseBase = source.response && typeof source.response === 'object' ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !familyId || !requestKey || !expectedFamily || !nextFamily
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { ok: false, err: '加入联盟事务参数无效' };
+    const scope = 'family_join';
+    const idempotencyKey = `${scope}:${familyId}:${uid}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyTasks || typeof payload.platform.familyTasks !== 'object') payload.platform.familyTasks = {};
+      if (!payload.platform.familyMembershipRequests || typeof payload.platform.familyMembershipRequests !== 'object') {
+        payload.platform.familyMembershipRequests = {};
+      }
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          family: clone(payload.platform.families[familyId]),
+          familyTask: clone(payload.platform.familyTasks[familyId]) };
+      }
+      const family = payload.platform.families[familyId];
+      const alreadyMember = Object.values(payload.platform.families).some(f => f && Array.isArray(f.members)
+        && f.members.includes(uid));
+      if (!family || !Array.isArray(family.members) || family.members.length >= 20 || alreadyMember
+        || digest(family) !== digest(expectedFamily)) return { ok: false, err: '联盟状态已变化，请刷新后重试' };
+      const members = Array.isArray(nextFamily.members) ? nextFamily.members : [];
+      if (nextFamily.id !== familyId || nextFamily.name !== family.name || nextFamily.host !== family.host
+        || members.length !== family.members.length + 1 || members[members.length - 1] !== uid
+        || new Set(members).size !== members.length || members.some(member => !family.members.includes(member) && member !== uid)) {
+        return { ok: false, err: '加入联盟计划已失效，请刷新后重试' };
+      }
+      const responsePayload = { ...responseBase, ok: true, id: familyId, name: family.name, members: members.length };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '加入联盟幂等状态冲突，请稍后重试' };
+      payload.platform.families[familyId] = nextFamily;
+      if (!payload.platform.familyTasks[familyId] || typeof payload.platform.familyTasks[familyId] !== 'object') {
+        payload.platform.familyTasks[familyId] = { day: taskDayForAt(at), coins: 0, signins: {}, members: {}, spins: 0 };
+      }
+      payload.platform.familyMembershipRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familyMembershipRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familyMembershipRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_joined', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_join:${familyId}:${uid}:${requestKey}`, JSON.stringify({ publicId, familyId }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        family: clone(nextFamily), familyTask: clone(payload.platform.familyTasks[familyId]) };
+    });
+  }
+
   // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
   async function atomicFamilySign(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -2824,7 +2975,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

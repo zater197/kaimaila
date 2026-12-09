@@ -17,7 +17,10 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const originalSign = persistence.atomicFamilySign;
   const originalTask = persistence.atomicFamilyTaskTick;
   const originalChat = persistence.atomicFamilyChatSend;
+  const originalCreate = persistence.atomicFamilyCreate;
+  const originalJoin = persistence.atomicFamilyJoin;
   let signInput = null, taskInput = null, chatInput = null;
+  let createInput = null, joinInput = null;
   try {
     persistence.remoteAuthoritative = true;
     persistence.atomicFamilySign = async input => {
@@ -35,6 +38,16 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       return { ok: true, duplicate: false, responsePayload: input.response,
         family: input.nextFamily };
     };
+    persistence.atomicFamilyCreate = async input => {
+      createInput = input;
+      return { ok: true, duplicate: false, responsePayload: input.response,
+        family: input.nextFamily, familyTask: { day: '2099-01-01', coins: 0, signins: {}, members: {}, spins: 0 } };
+    };
+    persistence.atomicFamilyJoin = async input => {
+      joinInput = input;
+      return { ok: true, duplicate: false, responsePayload: input.response,
+        family: input.nextFamily, familyTask: { day: '2099-01-01', coins: 0, signins: {}, members: {}, spins: 0 } };
+    };
     const uid = 'familyRemoteHost';
     store.touchUser(uid, '远端联盟房主');
     Platform.profile(uid).noble = true;
@@ -46,6 +59,29 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const room = { members: new Set([uid]), broadcast() {}, memberName() { return session.name; } };
     const handler = Platform.makeHandler(new Map([['family-remote-room', room]]), new Map());
 
+    const remoteCreateHost = 'familyRemoteCreateHost';
+    const remoteJoinMember = 'familyRemoteJoinMember';
+    store.touchUser(remoteCreateHost, '远端创建人');
+    store.touchUser(remoteJoinMember, '远端加入人');
+    Platform.profile(remoteCreateHost).noble = true;
+    session.id = remoteCreateHost;
+    session.name = '远端创建人';
+    handler(ws, session, { t: 'family_create', name: '远端创建联盟', requestId: 'family_create_remote_001' });
+    await sleep(30);
+    assert.ok(messages.some(x => x.t === 'family_create_ok'), '创建联盟协议进入远端原子入口并回包');
+    assert.ok(createInput && createInput.requestKey === 'family_create_remote_001'
+      && createInput.nextFamily.host === remoteCreateHost, '创建请求号和服务端联盟计划交给事务');
+    const createdFamilyId = createInput.familyId;
+    session.id = remoteJoinMember;
+    session.name = '远端加入人';
+    handler(ws, session, { t: 'family_join', familyId: createdFamilyId, requestId: 'family_join_remote_001' });
+    await sleep(30);
+    assert.ok(messages.some(x => x.t === 'family_join_ok'), '加入联盟协议进入远端原子入口并回包');
+    assert.ok(joinInput && joinInput.requestKey === 'family_join_remote_001'
+      && joinInput.nextFamily.members.includes(remoteJoinMember), '加入请求号和成员计划交给事务');
+
+    session.id = uid;
+    session.name = '远端联盟房主';
     handler(ws, session, { t: 'family_sign', requestId: 'family_sign_remote_001' });
     await sleep(20);
     assert.ok(messages.some(x => x.t === 'family_sign_ok'), '签到协议进入远端原子入口并回包');
@@ -64,11 +100,13 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.ok(messages.some(x => x.t === 'family_chat_send_ok'), '群聊协议进入远端原子入口并回包');
     assert.ok(chatInput && chatInput.requestKey === 'family_chat_remote_001'
       && chatInput.message.from === uid, '群聊请求号和服务端发送者计划交给事务');
-    console.log('结果: 8/8');
+    console.log('结果: 12/12');
   } finally {
     persistence.remoteAuthoritative = originalRemote;
     persistence.atomicFamilySign = originalSign;
     persistence.atomicFamilyTaskTick = originalTask;
     persistence.atomicFamilyChatSend = originalChat;
+    persistence.atomicFamilyCreate = originalCreate;
+    persistence.atomicFamilyJoin = originalJoin;
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

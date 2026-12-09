@@ -55,6 +55,8 @@ function atomicCompanionReward() { return Promise.resolve({ ok: false, err: 'loc
 function atomicRoomLikeChestClaim() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database room chest flow' }); }
 function atomicRedPacketOpen() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database red packet flow' }); }
 function atomicMentorComplete() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database mentor flow' }); }
+function atomicFamilyCreate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family create flow' }); }
+function atomicFamilyJoin() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family join flow' }); }
 function atomicFamilySign() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family sign flow' }); }
 function atomicFamilyTaskTick() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family task flow' }); }
 function atomicFamilyChatSend() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family chat flow' }); }
@@ -174,6 +176,8 @@ const localAdapter = {
   atomicRoomLikeChestClaim,
   atomicRedPacketOpen,
   atomicMentorComplete,
+  atomicFamilyCreate,
+  atomicFamilyJoin,
   atomicFamilySign,
   atomicFamilyTaskTick,
   atomicFamilyChatSend,

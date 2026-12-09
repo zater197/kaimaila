@@ -226,8 +226,8 @@ public final class PlatformManager {
     public void mentorApply(String publicId) { try { send("mentor_apply", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
     public void mentorAccept(String publicId) { try { send("mentor_accept", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
     public void mentorComplete(String publicId) { try { send("mentor_complete", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
-    public void familyCreate(String name) { try { send("family_create", new JSONObject().put("name", name)); } catch (Exception ignored) {} }
-    public void familyJoin(String id) { try { send("family_join", new JSONObject().put("familyId", id)); } catch (Exception ignored) {} }
+    public void familyCreate(String name) { try { send("family_create", new JSONObject().put("name", name).put("requestId", java.util.UUID.randomUUID().toString())); } catch (Exception ignored) {} }
+    public void familyJoin(String id) { try { send("family_join", new JSONObject().put("familyId", id).put("requestId", java.util.UUID.randomUUID().toString())); } catch (Exception ignored) {} }
     public void claimFreeGift() { send("free_gift_claim", null); }
     public void familyHome() { send("family_home", null); }
     public void familySign() {
