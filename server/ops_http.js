@@ -143,6 +143,20 @@ function createHandler({ ops, roomList, roomSnapshot }) {
           status: query.get('status') || '', category: query.get('category') || '',
         }) });
       }
+      if (method === 'GET' && pathname === '/ops/cases') {
+        const query = new URL(req.url, 'http://localhost').searchParams;
+        return send(res, 200, { ok: true, data: ops.listCases(actor, {
+          status: query.get('status') || '', sourceType: query.get('sourceType') || '',
+        }) });
+      }
+      if (method === 'POST' && pathname === '/ops/cases/claim') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.claimCase(actor, body.caseId) });
+      }
+      if (method === 'POST' && pathname === '/ops/cases/update') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.updateCase(actor, body.caseId, body) });
+      }
       if (method === 'POST' && pathname === '/ops/tickets/claim') {
         const body = await readBody(req);
         return send(res, 200, { ok: true, data: ops.claimTicket(actor, body.ticketId) });

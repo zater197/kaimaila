@@ -19,6 +19,7 @@ const Account = require('./account');
 const RelationAuction = require('./relation_auction');
 const PublicId = require('./public_id');
 const Approval = require('./approval_engine');
+const { CaseManager } = require('./case_manager');
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -59,6 +60,7 @@ function ensureState(store) {
   if (!Array.isArray(ops.supportTickets)) ops.supportTickets = [];
   if (!Array.isArray(ops.accountDeletionRequests)) ops.accountDeletionRequests = [];
   if (!Array.isArray(ops.auditEvents)) ops.auditEvents = [];
+  if (!Array.isArray(ops.cases)) ops.cases = [];
   return ops;
 }
 
@@ -84,6 +86,7 @@ class OpsCenter {
     this.approvals = Approval.makeApprovalEngine(this.state.approvals);
     this.commission = makeCommission(this.state.commissions);
     this.tickets = new SupportTickets({ state: store.state, audit: this.audit });
+    this.cases = new CaseManager({ state: store.state, audit: this.audit });
   }
 
   persist() {
@@ -91,6 +94,7 @@ class OpsCenter {
     this.state.catalog.releases = [...this.catalog.releases.values()].map(clone);
     this.state.auditEvents = this.audit.all().slice(-5000);
     this.state.approvals = this.approvals.state;
+    this.state.cases = this.cases.all();
     this.store.saveSoon();
   }
 
@@ -206,6 +210,35 @@ class OpsCenter {
 
   listTickets(actor, filter) {
     return this.tickets.list(actor, filter);
+  }
+
+  _syncCases() {
+    return this.cases.sync({
+      reports: Array.isArray(this.store.state.reports) ? this.store.state.reports.map((row, index) => ({
+        ...row, reportId: row && row.reportId || 'legacy_' + index, risk: reportRisk(row),
+      })) : [],
+      tickets: this.tickets.rows,
+      alerts: Security.listAlerts(1000),
+    });
+  }
+
+  listCases(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'case_queue' });
+    const synced = this._syncCases();
+    if (synced.created) this.persist();
+    return this.cases.list(actor, filter);
+  }
+
+  claimCase(actor, caseId) {
+    const result = this.cases.claim(actor, caseId);
+    this.persist();
+    return result;
+  }
+
+  updateCase(actor, caseId, patch) {
+    const result = this.cases.update(actor, caseId, patch);
+    this.persist();
+    return result;
   }
 
   lookupUser(actor, publicId, ticketId = '') {

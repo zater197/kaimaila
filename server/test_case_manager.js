@@ -1,0 +1,41 @@
+/* 统一安全案件：来源同步、RBAC、领取、升级、解决和跨角色可见性。 */
+'use strict';
+
+const assert = require('assert');
+const { CaseManager, caseId } = require('./case_manager');
+
+const state = { platform: { ops: { cases: [] } } };
+const auditRows = [];
+const manager = new CaseManager({ state, audit: { append(row) { auditRows.push(row); } }, clock: (() => { let n = 1000; return () => ++n; })() });
+const cs = { adminId: 'cs-1', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+const cs2 = { adminId: 'cs-2', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+const mod = { adminId: 'mod-1', roles: ['content_moderator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+
+let pass = 0;
+function ok(value, message) { assert.ok(value, message); pass += 1; console.log('  ✓ ' + message); }
+
+console.log('==== 统一安全案件 ===');
+const synced = manager.sync({
+  reports: [{ reportId: 'r1', orgId: 'kaimaila', reason: '涉黄', risk: 'high', status: 'open' }],
+  tickets: [{ ticketId: 't1', orgId: 'kaimaila', category: 'payment', priority: 'HIGH', status: 'OPEN', createdAt: 10 }],
+  alerts: [{ id: 'a1', type: 'payment_invalid_signature', level: 'critical', at: 11 }],
+});
+ok(synced.created === 3, '举报、客服工单、安全告警各生成一个案件');
+const csCases = manager.list(cs);
+ok(csCases.length === 2 && csCases.every(row => row.sourceType !== 'security_alert'), '客服看不到安全告警案件，只看组织内业务队列');
+const reportCaseId = caseId('report', 'r1');
+manager.claim(cs, reportCaseId);
+ok(manager.list(cs).find(row => row.caseId === reportCaseId).status === 'IN_PROGRESS', '案件领取后进入处理中');
+assert.throws(() => manager.claim(cs2, reportCaseId), error => error && error.code === 'CASE_SCOPE_FORBIDDEN');
+const resolved = manager.update(cs, reportCaseId, { status: 'RESOLVED', resolutionCode: 'CONTENT_REVIEWED', note: '已转内容审核' });
+ok(resolved.status === 'RESOLVED' && resolved.events.length >= 3, '案件解决必须带解决码并留下事件链');
+
+const modCases = manager.list(mod);
+const alertCase = modCases.find(row => row.sourceType === 'security_alert');
+ok(!!alertCase, '内容审核员可以看到安全告警案件');
+assert.throws(() => manager.claim(cs, alertCase.caseId), error => error && error.code === 'CASE_SCOPE_FORBIDDEN');
+manager.claim(mod, alertCase.caseId);
+const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
+ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
+ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
+console.log(`\n结果: ${pass}/7`);

@@ -1,0 +1,208 @@
+/*
+ * 统一安全案件：把举报、客服工单和安全告警接成一条可追踪的处置链。
+ *
+ * 案件只保存来源引用、风险摘要和工作人员处置事件，不复制动态正文、私聊
+ * 原文、语音或支付凭证。原始业务仍由 reports/supportTickets/security_log 各自
+ * 保留；这里提供跨部门领取、升级、解决和复核所需的最小协调层。
+ */
+'use strict';
+
+const crypto = require('crypto');
+const RBAC = require('./admin_rbac');
+
+const STATUS = Object.freeze({
+  OPEN: 'OPEN', IN_PROGRESS: 'IN_PROGRESS', ESCALATED: 'ESCALATED',
+  RESOLVED: 'RESOLVED', CLOSED: 'CLOSED',
+});
+const PRIORITY = Object.freeze({ LOW: 'LOW', NORMAL: 'NORMAL', HIGH: 'HIGH', URGENT: 'URGENT' });
+const SOURCES = new Set(['report', 'ticket', 'security_alert']);
+
+function text(value, max = 256) {
+  return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function clone(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function enumValue(value, values, fallback) {
+  const next = text(value, 32).toUpperCase();
+  return Object.values(values).includes(next) ? next : fallback;
+}
+
+function caseId(sourceType, sourceId) {
+  const digest = crypto.createHash('sha256')
+    .update(String(sourceType) + '\u0000' + String(sourceId), 'utf8')
+    .digest('hex').slice(0, 24);
+  return 'case_' + digest;
+}
+
+function riskPriority(risk) {
+  return risk === 'high' ? PRIORITY.URGENT : risk === 'medium' ? PRIORITY.HIGH : PRIORITY.NORMAL;
+}
+
+function ensureState(state) {
+  if (!state.platform || typeof state.platform !== 'object') state.platform = {};
+  if (!state.platform.ops || typeof state.platform.ops !== 'object') state.platform.ops = {};
+  if (!Array.isArray(state.platform.ops.cases)) state.platform.ops.cases = [];
+  return state.platform.ops.cases;
+}
+
+function orgOf(actor) {
+  return text(actor && (actor.orgId || actor.orgIds && actor.orgIds[0]), 128) || 'kaimaila';
+}
+
+function canSee(actor, row) {
+  if (actor.global) return true;
+  if (row.orgId && row.orgId !== orgOf(actor)) return false;
+  if (row.sourceType === 'security_alert'
+    && !actor.roles.some(role => ['auditor', 'content_moderator'].includes(role))) return false;
+  if (actor.roles.includes('customer_service') || actor.roles.includes('room_moderator')) {
+    return !row.assignedTo || row.assignedTo === actor.adminId;
+  }
+  return true;
+}
+
+function resource(row) {
+  return { id: row.caseId, orgId: row.orgId, assignedTo: row.assignedTo, type: 'case' };
+}
+
+function eventRow(action, actor, note, at) {
+  return {
+    action: text(action, 48), actorId: text(actor && actor.adminId, 128),
+    note: text(note, 500), at: Number(at) || Date.now(),
+  };
+}
+
+class CaseManager {
+  constructor(options = {}) {
+    this.rows = ensureState(options.state || {});
+    this.audit = options.audit && typeof options.audit.append === 'function' ? options.audit : null;
+    this.clock = typeof options.clock === 'function' ? options.clock : () => Date.now();
+  }
+
+  _must(actor, permission, row) { return RBAC.assertPermission(actor, permission, resource(row)); }
+
+  _audit(action, actor, row, metadata = {}) {
+    if (!this.audit) return;
+    this.audit.append({ action, actor, target: { type: 'case', id: row.caseId }, metadata });
+  }
+
+  _find(id) { return this.rows.find(row => row && row.caseId === text(id, 128)) || null; }
+
+  _upsert(source, now) {
+    if (!source || !SOURCES.has(source.sourceType) || !text(source.sourceId, 192)) return false;
+    const id = caseId(source.sourceType, source.sourceId);
+    let row = this._find(id);
+    const risk = text(source.risk, 16).toLowerCase() || 'normal';
+    if (!row) {
+      row = {
+        caseId: id, sourceType: source.sourceType, sourceId: text(source.sourceId, 192),
+        orgId: text(source.orgId, 128) || 'kaimaila',
+        title: text(source.title, 160) || '安全案件', risk,
+        priority: enumValue(source.priority, PRIORITY, riskPriority(risk)),
+        status: STATUS.OPEN, sourceStatus: text(source.sourceStatus, 32),
+        assignedTo: '', escalatedTo: '', resolutionCode: '',
+        createdAt: Number(source.createdAt) || now, updatedAt: now,
+        resolvedAt: 0, closedAt: 0, events: [eventRow('created', { adminId: 'system' }, '', now)],
+      };
+      this.rows.push(row);
+      return true;
+    }
+    row.sourceStatus = text(source.sourceStatus, 32) || row.sourceStatus;
+    row.risk = risk || row.risk;
+    row.updatedAt = Math.max(Number(row.updatedAt) || 0, now);
+    return false;
+  }
+
+  sync({ reports = [], tickets = [], alerts = [] } = {}) {
+    const now = this.clock();
+    let created = 0;
+    const reportRows = Array.isArray(reports) ? reports : [];
+    reportRows.forEach((row, index) => {
+      const id = text(row && row.reportId, 128) || 'legacy_' + index;
+      if (this._upsert({ sourceType: 'report', sourceId: id,
+        orgId: row && row.orgId, title: '举报案件 · ' + (text(row && row.risk, 16).toLowerCase() === 'high' ? '高风险' : '人工核查'),
+        risk: text(row && row.risk, 16), sourceStatus: row && row.status,
+        createdAt: row && row.createdAt }, now)) created += 1;
+    });
+    (Array.isArray(tickets) ? tickets : []).forEach(row => {
+      if (this._upsert({ sourceType: 'ticket', sourceId: row && row.ticketId,
+        orgId: row && row.orgId, title: '客服案件 · ' + text(row && row.category, 32),
+        priority: row && row.priority, sourceStatus: row && row.status,
+        createdAt: row && row.createdAt }, now)) created += 1;
+    });
+    (Array.isArray(alerts) ? alerts : []).forEach(row => {
+      if (this._upsert({ sourceType: 'security_alert', sourceId: row && row.id,
+        orgId: 'kaimaila', title: '安全告警 · ' + text(row && row.type, 64),
+        priority: row && row.level === 'critical' ? PRIORITY.URGENT : PRIORITY.HIGH,
+        risk: row && row.level === 'critical' ? 'high' : 'medium',
+        sourceStatus: 'ALERT', createdAt: row && row.at }, now)) created += 1;
+    });
+    if (this.rows.length > 5000) this.rows.splice(0, this.rows.length - 5000);
+    return { created, total: this.rows.length };
+  }
+
+  list(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: orgOf(actor), assignedTo: actor.adminId, type: 'case_queue' });
+    const wantedStatus = enumValue(filter.status, STATUS, '');
+    const wantedSource = text(filter.sourceType, 32);
+    return this.rows.filter(row => row && canSee(actor, row)
+      && (!wantedStatus || row.status === wantedStatus)
+      && (!wantedSource || row.sourceType === wantedSource))
+      .slice(-1000).reverse().map(clone);
+  }
+
+  claim(actor, id) {
+    const row = this._find(id);
+    if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
+    if (!canSee(actor, row)) throw Object.assign(new Error('案件不属于当前工作人员可见范围'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    this._must(actor, RBAC.PERMISSIONS.CASE_CLAIM, row);
+    if (row.assignedTo && row.assignedTo !== actor.adminId && !actor.global) {
+      throw Object.assign(new Error('该案件已被其他工作人员领取'), { code: 'CASE_ASSIGNED' });
+    }
+    row.assignedTo = text(actor.adminId, 128);
+    if (row.status === STATUS.OPEN) row.status = STATUS.IN_PROGRESS;
+    row.updatedAt = this.clock();
+    if (!Array.isArray(row.events)) row.events = [];
+    row.events.push(eventRow('claimed', actor, '', row.updatedAt));
+    this._audit('case.claimed', actor, row, { sourceType: row.sourceType, status: row.status });
+    return clone(row);
+  }
+
+  update(actor, id, patch = {}) {
+    const row = this._find(id);
+    if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
+    if (!canSee(actor, row)) throw Object.assign(new Error('案件不属于当前工作人员可见范围'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    const nextStatus = enumValue(patch.status, STATUS, row.status);
+    this._must(actor, nextStatus === STATUS.ESCALATED
+      ? RBAC.PERMISSIONS.CASE_ESCALATE : RBAC.PERMISSIONS.CASE_WRITE, row);
+    if (!actor.global && row.assignedTo && row.assignedTo !== actor.adminId) {
+      throw Object.assign(new Error('案件不属于当前工作人员'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    }
+    if ((nextStatus === STATUS.RESOLVED || nextStatus === STATUS.CLOSED)
+      && text(patch.resolutionCode, 64).length < 2) {
+      throw Object.assign(new Error('解决或关闭案件必须填写解决码'), { code: 'CASE_RESOLUTION_REQUIRED' });
+    }
+    const now = this.clock();
+    row.status = nextStatus;
+    row.priority = enumValue(patch.priority, PRIORITY, row.priority);
+    row.resolutionCode = text(patch.resolutionCode, 64) || row.resolutionCode;
+    row.escalatedTo = text(patch.escalatedTo, 128) || row.escalatedTo;
+    row.updatedAt = now;
+    if (nextStatus === STATUS.ESCALATED) row.priority = PRIORITY.URGENT;
+    if (nextStatus === STATUS.RESOLVED) row.resolvedAt = now;
+    if (nextStatus === STATUS.CLOSED) row.closedAt = now;
+    if (!Array.isArray(row.events)) row.events = [];
+    row.events.push(eventRow(nextStatus.toLowerCase(), actor, patch.note, now));
+    if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
+    this._audit('case.updated', actor, row, {
+      status: row.status, priority: row.priority, resolutionCode: row.resolutionCode,
+    });
+    return clone(row);
+  }
+
+  all() { return this.rows.map(clone); }
+}
+
+module.exports = { STATUS, PRIORITY, SOURCES, CaseManager, ensureState, caseId };
