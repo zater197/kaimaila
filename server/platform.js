@@ -1233,6 +1233,27 @@ function exchange(id, diamonds) {
   return { ok: true, diamonds: w.diamonds, gold: p.gold, gained: n * 100 };
 }
 
+async function exchangeAsync(id, diamonds, requestKey) {
+  if (persistence.remoteAuthoritative !== true || typeof persistence.atomicExchange !== 'function') {
+    return exchange(id, diamonds);
+  }
+  const uid = String(id || ''), key = String(requestKey || '').trim();
+  if (!uid) return { err: '用户身份无效' };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的兑换请求号重试' };
+  const n = Math.trunc(Number(diamonds));
+  if (!Number.isInteger(n) || n < 1 || n > 100000) return { err: '兑换数量无效' };
+  const result = await persistence.atomicExchange({
+    uid, publicId: PublicId.publicIdOf(store, uid), diamonds: n, requestKey: key,
+  });
+  if (!result || !result.ok) return result || { err: '兑换失败' };
+  const p = profile(uid);
+  p.gold = Math.max(Number(p.gold) || 0, Number(result.gold) || 0);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(uid, result.wallet);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, diamonds: Gift.view(uid).diamonds,
+    gold: p.gold, gained: Number(result.gained) || n * 100 };
+}
+
 // ---------------------------------------------------------------- 亲密值
 function intimacy(a, b) {
   if (!a || !b || String(a) === String(b)) return null;
@@ -1977,7 +1998,7 @@ module.exports = {
   NOBILITY_LEVELS,
   TITLES, levelOf, nextOf, dayKey, key2,
   // 档案/经济
-  profile, viewProfile, publicProfile, touchActivity, exchange,
+  profile, viewProfile, publicProfile, touchActivity, exchange, exchangeAsync,
   // 亲密
   intimacy, addIntimacy, relationView, relationshipView, relationshipLinks, signinRoom,
   relationshipApplication, relationshipAccept, relationshipReject,
@@ -2091,8 +2112,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'wallet_exchange': {
-        const r = exchange(s.id, m.diamonds);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'wallet_exchange_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => exchangeAsync(s.id, m.diamonds, m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'wallet_exchange_failed', msg: r.err } : { t: 'wallet_exchange_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'wallet_exchange_failed', msg: '兑换失败' }));
+          s.exchangeTail = (s.exchangeTail || Promise.resolve()).then(work);
+        } else {
+          const r = exchange(s.id, m.diamonds);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'wallet_exchange_ok', ...r });
+        }
         return true;
       }
       case 'intimacy_get': {

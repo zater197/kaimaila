@@ -30,7 +30,7 @@ try {
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
     atomicRechargeCreate() {}, atomicRechargeCredit() {}, atomicRechargeRefund() {}, getRechargeOrder() {},
     atomicRingBind() {}, atomicRingUpgrade() {},
-    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {},
+    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {}, atomicExchange() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);

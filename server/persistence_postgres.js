@@ -45,6 +45,7 @@ function unavailable(reason) {
     atomicGuardSet: reject,
     atomicNobleOpen: reject,
     atomicAssetBuy: reject,
+    atomicExchange: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1201,6 +1202,61 @@ function create(pool, options = {}) {
     });
   }
 
+  async function atomicExchange(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const diamonds = integer(source.diamonds, 0);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !requestKey || diamonds < 1 || diamonds > 100000) {
+      return { ok: false, err: 'exchange input invalid' };
+    }
+    const idempotencyKey = `exchange:${diamonds}:${requestKey}`;
+    const reference = `exchange:${uid}:${diamonds}:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.profiles || typeof platform.profiles !== 'object') platform.profiles = {};
+      const p = platform.profiles[uid] || (platform.profiles[uid] = {});
+      const wallet = await lockedWallet(client, uid);
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'wallet_exchange' AND actor_user_id = $1 AND request_key = $2`,
+        [uid, idempotencyKey]);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, diamonds: Math.max(0, integer(wallet.diamonds)),
+          gold: Math.max(0, integer(p.gold)), gained: diamonds * 100, wallet: walletViewRow(wallet) };
+      }
+      if (integer(wallet.diamonds) < diamonds) return { ok: false, err: '钻石不足' };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('wallet_exchange', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(reference + ':' + at, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, diamonds: Math.max(0, integer(wallet.diamonds)),
+          gold: Math.max(0, integer(p.gold)), gained: diamonds * 100, wallet: walletViewRow(wallet) };
+      }
+      p.gold = Math.min(9007199254740991, Math.max(0, integer(p.gold)) + diamonds * 100);
+      const nextWallet = { ...wallet, diamonds: integer(wallet.diamonds) - diamonds };
+      await saveWallet(client, uid, nextWallet);
+      await insertLedger(client, uid, 'wallet', -diamonds, 'diamond_exchange', reference,
+        { diamonds, gained: diamonds * 100, at });
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'wallet_exchanged', 'pending', $2::jsonb, 0, now(), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`wallet_exchange:${uid}:${requestKey}`,
+          JSON.stringify({ uid, diamonds, gained: diamonds * 100, at })]);
+      return { ok: true, duplicate: false, diamonds: nextWallet.diamonds, gold: p.gold,
+        gained: diamonds * 100, wallet: walletViewRow(nextWallet) };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -1624,7 +1680,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

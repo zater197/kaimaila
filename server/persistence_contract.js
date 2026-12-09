@@ -44,6 +44,7 @@ const REQUIRED_METHODS = [
   'atomicGuardSet',
   'atomicNobleOpen',
   'atomicAssetBuy',
+  'atomicExchange',
   'drainOutbox',
 ];
 

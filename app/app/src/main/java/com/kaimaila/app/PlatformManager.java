@@ -200,7 +200,11 @@ public final class PlatformManager {
     // ---- 协议快捷方法（全部触屏按钮调用） ----
     public void sign() { send("sign_do", null); }
     public void signReSign(int streak) { try { send("sign_resign", new JSONObject().put("streak", streak)); } catch (Exception ignored) {} }
-    public void exchange(int diamonds) { try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)); } catch (Exception ignored) {} }
+    public void exchange(int diamonds) {
+        try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)
+                .put("clientOrderId", java.util.UUID.randomUUID().toString())); }
+        catch (Exception ignored) {}
+    }
     public void fansJoin() { send("fans_join", null); }
     public void fansSign() { send("fans_sign", null); }
     public void intimacyGet(String publicId) { try { send("intimacy_get", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
