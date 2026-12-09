@@ -810,19 +810,6 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         click(R.id.btnAccount, () -> startActivityForResult(
                 new Intent(this, LoginActivity.class), REQ_ACCOUNT));
         click(R.id.btnSupport, this::showSupportDialog);
-        click(R.id.btnSaveZego, () -> {
-            String idStr = ((EditText) findViewById(R.id.zegoAppId)).getText().toString().trim();
-            String sign = ((EditText) findViewById(R.id.zegoAppSign)).getText().toString().trim();
-            long id;
-            try { id = Long.parseLong(idStr); }
-            catch (NumberFormatException e) { toast("AppID 必须是数字"); return; }
-            if (id == 0 || sign.isEmpty()) { toast("请填写 AppID 和 AppSign"); return; }
-            ZegoAudio.saveCredentials(this, id, sign);
-            ((TextView) findViewById(R.id.zegoStatus)).setText(
-                    "已配置（AppID " + id + "，AppSign " + sign.length() + " 位）· 下次进房生效");
-            ((EditText) findViewById(R.id.zegoAppSign)).setText("");
-            toast("ZEGO 凭证已保存到本机，下次进房生效");
-        });
         click(R.id.btnServer, this::showServerDialog);
         click(R.id.btnThemeNight, () -> switchTheme(false));
         click(R.id.btnThemeDay, () -> switchTheme(true));
@@ -1555,14 +1542,6 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             updateThemeButtons();
             ((EditText) findViewById(R.id.dlgName)).setText(myName);
             ((EditText) findViewById(R.id.dlgServer)).setText(serverUrl);
-            // ZEGO 凭证：仅显示本机已保存状态，AppSign 不回显明文
-            long zid = ZegoAudio.getAppId(this);
-            String zsign = ZegoAudio.getAppSign(this);
-            ((EditText) findViewById(R.id.zegoAppId)).setText(zid == 0 ? "" : String.valueOf(zid));
-            ((TextView) findViewById(R.id.zegoStatus)).setText(
-                    ZegoAudio.isConfigured(this)
-                            ? "已配置（AppID " + zid + "，AppSign " + zsign.length() + " 位）\n引擎：" + ZegoAudio.getLastStatus()
-                            : "未配置 · 当前使用内置 WebRTC 语音");
         }
     }
 

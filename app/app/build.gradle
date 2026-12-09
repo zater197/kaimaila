@@ -52,9 +52,7 @@ android {
 }
 
 dependencies {
-    // 本地 ZEGO Express SDK（从官方 demo 提取的 aar，凭证运行时配置，不写死）
-    implementation files('libs/ZegoExpressEngine.aar')
-    // WebRTC 语音（谷歌开源内核的维护分支，无需任何第三方账号）
+    // WebRTC 语音（服务端负责房间信令与临时 TURN 配置，客户端不持有厂商密钥）
     implementation 'io.getstream:stream-webrtc-android:1.1.3'
     // WebSocket 长连接
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'

@@ -11,6 +11,7 @@ const path = require('path');
 
 const PORT = 3209;
 const URL = 'ws://127.0.0.1:' + PORT;
+const TEST_FILE = path.join(__dirname, 'data', 'test-3209-' + process.pid + '.json');
 let pass = 0, fail = 0;
 const failures = [];
 function check(name, cond, detail) {
@@ -106,12 +107,17 @@ function waitPrompt(b, act, ms = 4000) { return b.wait(m => m.t === 'ww_prompt' 
     check('开麦只发生在用户点击麦克风按钮处',
       micClickIdx >= 0
       && /voice\.setMicEnabled\(micOn\)/.test(micClickBlock)
-      && /ZegoAudio\.get\(this\)\.setMicEnabled\(micOn\)/.test(micClickBlock)
       && !/setMicEnabled\(true\)/.test(wolf));
+    const zego = fs.readFileSync(path.join(base, 'ZegoAudio.java'), 'utf8');
+    const gradle = fs.readFileSync(path.join(__dirname, '..', 'app', 'app', 'build.gradle'), 'utf8');
+    const meLayout = fs.readFileSync(path.join(__dirname, '..', 'app', 'app', 'src', 'main', 'res', 'layout', 'tab_me.xml'), 'utf8');
+    check('客户端不持有或持久化厂商 AppSign',
+      !/SharedPreferences|zego_app_sign|appSign|ZegoExpressEngine|implementation\s+files\(['"]libs\/ZegoExpressEngine\.aar/i.test(zego + '\n' + gradle)
+      && !/zegoAppSign|btnSaveZego|AppSign/.test(meLayout));
   }
 
   const srv = spawn('node', ['server.js'], {
-    cwd: __dirname, env: { ...process.env, PORT: String(PORT), WW_FAST: '1', SOCIAL_BOTS: '0', KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-' + PORT + '.json') }, stdio: 'ignore',
+    cwd: __dirname, env: { ...process.env, PORT: String(PORT), WW_FAST: '1', SOCIAL_BOTS: '0', KM_DATA_FILE: TEST_FILE }, stdio: 'ignore',
   });
   try {
     if (!await waitHealth()) throw new Error('测试服务器启动失败');
@@ -221,5 +227,10 @@ function waitPrompt(b, act, ms = 4000) { return b.wait(m => m.t === 'ww_prompt' 
     console.log('\n=== 汇总：通过 ' + pass + ' / 失败 ' + fail + ' ===');
     if (failures.length) { console.log('失败项：'); failures.forEach(f => console.log(' - ' + f)); }
   } catch (e) { console.error('测试异常:', e); fail++; }
-  finally { srv.kill(); await sleep(150); process.exitCode = fail ? 1 : 0; }
+  finally {
+    srv.kill();
+    await sleep(150);
+    try { fs.unlinkSync(TEST_FILE); } catch (_) { }
+    process.exitCode = fail ? 1 : 0;
+  }
 })();

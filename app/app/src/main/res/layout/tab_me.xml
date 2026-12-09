@@ -761,67 +761,6 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <!-- ZEGO 实时语音（可选，凭证仅保存在本机，不写入代码） -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/line"
-                android:layout_marginTop="14dp"
-                android:layout_marginBottom="10dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="ZEGO 实时语音（可选）"
-                android:textColor="@color/txt"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/zegoStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="未配置"
-                android:textColor="@color/txt2"
-                android:textSize="12sp"
-                android:layout_marginTop="4dp" />
-
-            <EditText
-                android:id="@+id/zegoAppId"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:hint="AppID（数字，从 ZEGO 控制台获取）"
-                android:background="@drawable/bg_seat_no"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:textColor="@color/txt"
-                android:textColorHint="@color/txt2"
-                android:inputType="number"
-                android:textSize="13sp"
-                android:layout_marginTop="8dp" />
-
-            <EditText
-                android:id="@+id/zegoAppSign"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:hint="AppSign（从 ZEGO 控制台获取）"
-                android:background="@drawable/bg_seat_no"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:textColor="@color/txt"
-                android:textColorHint="@color/txt2"
-                android:textSize="13sp"
-                android:layout_marginTop="8dp" />
-
-            <Button
-                android:id="@+id/btnSaveZego"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_glass_card"
-                android:text="保存 ZEGO 凭证"
-                android:textColor="@color/green"
-                android:textSize="13sp" />
         </LinearLayout>
 
     </LinearLayout>
