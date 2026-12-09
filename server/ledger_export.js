@@ -8,6 +8,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const LedgerTransaction = require('./ledger_transaction');
 
 const SCHEMA_VERSION = 1;
 const CURRENCY = 'diamonds';
@@ -145,6 +146,8 @@ function exportLedger(store, options = {}) {
     if (!hasEntries && wallets[uid]) warnings.push({ type: 'wallet_without_ledger', uid });
   }
 
+  const transactions = LedgerTransaction.buildTransactions(journalEntries);
+
   const rechargeOrders = Object.values(object(platform.rechargeOrders))
     .filter(row => row && (!requestedUid || String(row.uid || '') === requestedUid))
     .map(row => ({
@@ -188,6 +191,8 @@ function exportLedger(store, options = {}) {
     accounts,
     openingBalances,
     journalEntries,
+    transactionSchemaVersion: 1,
+    transactions,
     rechargeOrders,
     giftOrders,
     warnings,
@@ -195,6 +200,7 @@ function exportLedger(store, options = {}) {
       accountCount: accounts.length,
       openingBalanceCount: openingBalances.length,
       journalEntryCount: journalEntries.length,
+      transactionCount: transactions.length,
       rechargeOrderCount: rechargeOrders.length,
       giftOrderCount: giftOrders.length,
       warningCount: warnings.length,
@@ -221,6 +227,11 @@ function validateExport(snapshot) {
     if (!Number.isSafeInteger(Number(row && row.delta)) || Number(row.delta) === 0) errors.push('invalid_entry_delta');
     if (!row.accountId || !row.reference) errors.push('entry_missing_identity');
   }
+  if (source.transactionSchemaVersion !== 1) errors.push('unsupported_transaction_schema_version');
+  const transactionValidation = LedgerTransaction.validateTransactions(
+    source.transactions, source.journalEntries,
+  );
+  errors.push(...transactionValidation.errors);
   return { ok: errors.length === 0, errors: [...new Set(errors)] };
 }
 

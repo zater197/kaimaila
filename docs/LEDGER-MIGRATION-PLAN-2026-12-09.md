@@ -6,6 +6,8 @@
 
 本轮已落地数据库无关迁移契约：`server/ledger_export.js`。它只读当前快照，输出账户、分录、充值订单和送礼订单，并在写入目标库前校验版本、币种、余额、分录 ID 和业务引用。
 
+本轮补充了 `server/ledger_transaction.js`：导出中的 `transactions` 将同一业务引用的分录稳定归并，并为每笔事务生成确定性的 `txId/idempotencyKey`，校验事务与分录是一对多且不重叠。它只是迁移契约，不是生产数据库事务；目标库仍必须在锁定账户的 SQL 事务中真正提交。
+
 ## 目标表（SQL 中立）
 
 | 表 | 必要字段 | 约束 |
@@ -28,7 +30,7 @@
 
 1. 停止写入或进入只读维护窗口，复制 `store.json` 和备份目录，计算 SHA-256。
 2. `node server/ledger_migration_check.js` 生成结构预检摘要；出现重复引用、孤立流水或损坏分录时停止迁移。再准备不入库、不提交仓库的人工审批基线文件，执行 `node server/ledger_migration_check.js --strict --approved-opening <file>`；没有审批基线时严格模式必须失败，不能把从快照倒推的数值当作开户事实。
-3. 导出 `ledger_export.exportLedger(store)`，先导入账户和订单，再按 `occurredAt/createdAt` 导入分录。
+3. 导出 `ledger_export.exportLedger(store)`，先导入账户和订单，再按 `transactions` 的事务顺序和 `occurredAt/createdAt` 导入分录；任何事务关联缺失或幂等键冲突都必须停止迁移。
 4. 在目标数据库事务中用经过审批的开户分录回放每个账户余额，与快照 `diamonds + expirable` 逐账户比对；差异必须为 0。`server/ledger_replay.js` 只证明回放关系，不替代财务审批。
 5. 以只读影子模式运行至少一个完整结算周期，比较充值、送礼、任务、关系拍卖、退款和提成的事件数/金额/幂等命中数。
 6. 通过人工审批后切换写入，保留 JSON 快照为只读回滚证据；禁止双写时让客户端选择数据源。

@@ -22,9 +22,14 @@ console.log('==== 账本迁移契约 ===');
 ok(exported.schemaVersion === 1 && exported.currency === 'diamonds', '导出包含稳定版本与币种');
 ok(exported.accounts.length === 2 && exported.journalEntries.length === 2, '钱包和分录按账户/桶拆分');
 ok(exported.rechargeOrders[0].status === 'CREDITED' && exported.giftOrders[0].receiverIncomeDiamonds === 5, '充值与送礼订单进入独立迁移表');
+ok(exported.transactionSchemaVersion === 1 && exported.transactions.length === 2, '分录归并为稳定的迁移事务');
+ok(exported.transactions.every(row => row.idempotencyKey && row.entryIds.length > 0), '每笔迁移事务都有幂等键并关联分录');
 ok(validateExport(exported).ok, '正常导出可通过目标库前校验');
 ok(exported.journalEntries[1].direction === 'debit' && exported.journalEntries[1].counterpartAccountId, '分录保留方向与对手账户');
 
 const broken = { ...exported, journalEntries: [...exported.journalEntries, { ...exported.journalEntries[0] }] };
 ok(!validateExport(broken).ok && validateExport(broken).errors.includes('invalid_or_duplicate_entry'), '重复分录在迁移前被阻断');
-console.log(`\n结果: ${pass}/6`);
+const brokenLink = { ...exported, transactions: exported.transactions.map((row, index) =>
+  index === 0 ? { ...row, entryIds: [] } : row) };
+ok(!validateExport(brokenLink).ok && validateExport(brokenLink).errors.includes('transaction_missing_entries'), '事务缺少分录关联时被阻断');
+console.log(`\n结果: ${pass}/9`);
