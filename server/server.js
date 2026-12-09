@@ -394,7 +394,7 @@ const PERSISTENCE_WRITE_TYPES = new Set([
   // 平台变现系统：全部会改持久化状态（钱包/等级/关系/签到），必须等云恢复完成。
   'platform_home', 'wallet_exchange', 'intimacy_get', 'intimacy_signin', 'room_level',
   'sign_do', 'sign_resign', 'fans_join', 'fans_sign', 'fans_rank', 'mentor_apply',
-  'mentor_accept', 'mentor_complete', 'family_create', 'family_join', 'guard_set', 'title_wear', 'noble_open',
+  'mentor_accept', 'mentor_complete', 'family_create', 'family_join', 'family_member_action', 'guard_set', 'title_wear', 'noble_open',
   'relationship_apply', 'relationship_accept', 'relationship_reject',
   'auction_list', 'auction_get', 'auction_bid', 'auction_claim', 'auction_offer_respond',
   'wedding_create', 'wedding_invite', 'wedding_respond', 'wedding_start',

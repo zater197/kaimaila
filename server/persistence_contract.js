@@ -54,6 +54,7 @@ const REQUIRED_METHODS = [
   'atomicMentorComplete',
   'atomicFamilyCreate',
   'atomicFamilyJoin',
+  'atomicFamilyMemberAction',
   'atomicFamilySign',
   'atomicFamilyTaskTick',
   'atomicFamilyChatSend',

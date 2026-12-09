@@ -85,6 +85,7 @@ function unavailable(reason) {
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
+    atomicFamilyMemberAction: reject,
     atomicFamilySign: reject,
     atomicFamilyTaskTick: reject,
     atomicFamilyChatSend: reject,
@@ -2018,7 +2019,7 @@ function create(pool, options = {}) {
         && f.members.includes(uid));
       if (!currentProfile.noble || alreadyMember) return { ok: false, err: '联盟创建资格已变化，请刷新后重试' };
       if (payload.platform.families[familyId]) return { ok: false, err: '联盟编号冲突，请重试' };
-      const family = { id: familyId, name, host: uid, members: [uid], gold: 0, coins: 0, active: 0 };
+      const family = { id: familyId, name, host: uid, members: [uid], admins: [], gold: 0, coins: 0, active: 0 };
       const familyTask = { day: taskDayForAt(at), coins: 0, signins: {}, members: {}, spins: 0 };
       const responsePayload = { ...responseBase, ok: true, id: familyId, name };
       const inserted = await client.query(
@@ -2118,6 +2119,97 @@ function create(pool, options = {}) {
       await saveLockedAppProjection(client, payload);
       return { ok: true, duplicate: false, responsePayload,
         family: clone(nextFamily), familyTask: clone(payload.platform.familyTasks[familyId]) };
+    });
+  }
+
+  // 联盟成员治理：权限、目标成员、成员投影、幂等和 outbox 一次提交。
+  async function atomicFamilyMemberAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const targetUid = text(source.targetUid, 128);
+    const targetPublicId = text(source.targetPublicId, 128);
+    const action = text(source.action, 32);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedFamily = source.expectedFamily && typeof source.expectedFamily === 'object' ? source.expectedFamily : null;
+    const nextFamily = source.nextFamily && typeof source.nextFamily === 'object' ? clone(source.nextFamily) : null;
+    const responseBase = source.response && typeof source.response === 'object' ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !familyId || !targetUid || !targetPublicId || !requestKey || !expectedFamily || !nextFamily
+      || !['admin_add', 'admin_remove', 'kick', 'leave'].includes(action)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { ok: false, err: '联盟成员事务参数无效' };
+    const scope = 'family_member_action';
+    const idempotencyKey = `${scope}:${familyId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyMembershipRequests || typeof payload.platform.familyMembershipRequests !== 'object') {
+        payload.platform.familyMembershipRequests = {};
+      }
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored), family: clone(payload.platform.families[familyId]) };
+      }
+      const family = payload.platform.families[familyId];
+      const admins = Array.isArray(family && family.admins) ? family.admins.map(String).filter(x => family.members.includes(x)) : [];
+      const isHost = family && String(family.host) === uid;
+      const isAdmin = admins.includes(uid);
+      const targetKnownPublicId = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[targetUid], 128) : '';
+      const targetProfile = payload.platform.profiles && payload.platform.profiles[targetUid];
+      const profilePublicId = targetProfile && typeof targetProfile === 'object' ? text(targetProfile.publicId, 128) : '';
+      if (!family || !Array.isArray(family.members) || !family.members.includes(uid) || !family.members.includes(targetUid)
+        || (targetKnownPublicId && targetKnownPublicId !== targetPublicId)
+        || (profilePublicId && profilePublicId !== targetPublicId)) return { ok: false, err: '联盟成员状态已变化，请刷新后重试' };
+      if (action === 'leave' && (targetUid !== uid || isHost)) return { ok: false, err: '房主不能直接退出，请先移交联盟' };
+      if ((action === 'admin_add' || action === 'admin_remove') && (!isHost || targetUid === String(family.host))) {
+        return { ok: false, err: '只有联盟房主可以设置管理员' };
+      }
+      if (action === 'kick' && ((!isHost && !isAdmin) || (admins.includes(targetUid) && !isHost)
+        || targetUid === String(family.host) || targetUid === uid)) {
+        return { ok: false, err: '联盟成员没有执行该踢出操作的权限' };
+      }
+      if (action === 'admin_add' && (admins.includes(targetUid) || admins.length >= 3)) return { ok: false, err: '管理员名额或状态无效' };
+      if (action === 'admin_remove' && !admins.includes(targetUid)) return { ok: false, err: '该成员不是管理员' };
+      if (digest(family) !== digest(expectedFamily)) return { ok: false, err: '联盟状态已变化，请刷新后重试' };
+      const expectedNext = clone(family);
+      expectedNext.admins = admins.slice();
+      if (action === 'admin_add') expectedNext.admins.push(targetUid);
+      if (action === 'admin_remove' || action === 'kick' || action === 'leave') {
+        expectedNext.admins = expectedNext.admins.filter(x => x !== targetUid);
+      }
+      if (action === 'kick' || action === 'leave') expectedNext.members = family.members.filter(x => x !== targetUid);
+      if (digest(expectedNext) !== digest(nextFamily)) return { ok: false, err: '联盟成员操作计划已失效，请刷新后重试' };
+      const responsePayload = { ...responseBase, ok: true, familyId, action, targetPublicId,
+        members: nextFamily.members.length, admin: action === 'admin_add' };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '联盟成员操作幂等状态冲突，请稍后重试' };
+      payload.platform.families[familyId] = nextFamily;
+      payload.platform.familyMembershipRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familyMembershipRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familyMembershipRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_member_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_member:${familyId}:${requestKey}`, JSON.stringify({ publicId, targetPublicId, familyId, action }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, family: clone(nextFamily) };
     });
   }
 
@@ -2977,7 +3069,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

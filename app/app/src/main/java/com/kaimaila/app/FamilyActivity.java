@@ -29,6 +29,7 @@ public class FamilyActivity extends AppCompatActivity implements Net.Listener {
     private final HashSet<String> seen = new HashSet<>();
     private MessageAdapter adapter;
     private String familyId = "";
+    private JSONObject currentFamily;
     private TextView title, meta, members;
     private ListView list;
 
@@ -45,6 +46,7 @@ public class FamilyActivity extends AppCompatActivity implements Net.Listener {
         findViewById(R.id.familyBack).setOnClickListener(v -> finish());
         findViewById(R.id.familyRefresh).setOnClickListener(v -> requestHistory());
         findViewById(R.id.familyChatSend).setOnClickListener(v -> sendMessage());
+        members.setOnClickListener(v -> openMemberManager());
     }
 
     @Override protected void onResume() {
@@ -106,6 +108,17 @@ public class FamilyActivity extends AppCompatActivity implements Net.Listener {
         }
         if ("err".equals(t) && m.optString("code").startsWith("family_chat")) {
             runOnUiThread(() -> toast(m.optString("msg", "联盟消息发送失败")));
+            return;
+        }
+        if ("family_member_action_ok".equals(t)) {
+            runOnUiThread(() -> {
+                toast("联盟成员状态已更新");
+                requestHistory();
+            });
+            return;
+        }
+        if ("err".equals(t) && m.optString("code").startsWith("family_member_action")) {
+            runOnUiThread(() -> toast(m.optString("msg", "联盟成员操作失败")));
         }
     }
 
@@ -119,6 +132,7 @@ public class FamilyActivity extends AppCompatActivity implements Net.Listener {
 
     private void renderFamily(JSONObject family) {
         if (family == null) return;
+        currentFamily = family;
         title.setText(family.optString("name", "联盟群聊"));
         meta.setText(family.optInt("members", 0) + " 人 · 联盟币 " + family.optInt("coins", 0)
                 + " · 签到 " + family.optInt("signedCount", 0) + "/" + family.optInt("requiredSignins", 0));
@@ -130,11 +144,81 @@ public class FamilyActivity extends AppCompatActivity implements Net.Listener {
                 if (x == null) continue;
                 if (i > 0) sb.append("  ");
                 if (x.optBoolean("isHost")) sb.append("👑");
+                else if (x.optBoolean("isAdmin")) sb.append("🛡");
                 sb.append(x.optString("name", "玩家"));
             }
             if (arr.length() > 6) sb.append("  +").append(arr.length() - 6);
         }
         members.setText(sb.toString());
+        members.setClickable(family.optBoolean("canManage") || hasCurrentMember(family));
+        members.setContentDescription(family.optBoolean("canManage") ? "点击管理联盟成员" : "联盟成员列表");
+    }
+
+    private boolean hasCurrentMember(JSONObject family) {
+        String me = PlatformManager.get().profile.optString("publicId", "");
+        JSONArray arr = family == null ? null : family.optJSONArray("memberList");
+        if (me.isEmpty() || arr == null) return false;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject row = arr.optJSONObject(i);
+            if (row != null && me.equals(row.optString("publicId", ""))) return true;
+        }
+        return false;
+    }
+
+    /** 成员卡是联盟治理入口：服务端再次校验房主/管理员权限，客户端只提交公开开麦号。 */
+    private void openMemberManager() {
+        if (currentFamily == null) return;
+        JSONArray arr = currentFamily.optJSONArray("memberList");
+        if (arr == null || arr.length() == 0) return;
+        String me = PlatformManager.get().profile.optString("publicId", "");
+        ArrayList<JSONObject> rows = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        boolean canManage = currentFamily.optBoolean("canManage");
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject row = arr.optJSONObject(i);
+            if (row == null) continue;
+            String prefix = row.optBoolean("isHost") ? "👑 " : row.optBoolean("isAdmin") ? "🛡 " : "";
+            rows.add(row);
+            labels.add(prefix + row.optString("name", "玩家") + " · " + row.optString("publicId", ""));
+        }
+        if (!canManage) {
+            toast("你可以点击自己的成员卡退出联盟");
+            int mine = -1;
+            for (int i = 0; i < rows.size(); i++) if (me.equals(rows.get(i).optString("publicId", ""))) { mine = i; break; }
+            if (mine >= 0) openMemberActions(rows.get(mine), true);
+            return;
+        }
+        final ArrayList<JSONObject> safeRows = rows;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("联盟成员")
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> openMemberActions(safeRows.get(which), false))
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void openMemberActions(JSONObject row, boolean selfOnly) {
+        if (row == null) return;
+        String publicId = row.optString("publicId", "");
+        if (publicId.isEmpty()) return;
+        if (row.optBoolean("isHost") && !selfOnly) { toast("房主不能被踢出"); return; }
+        String me = PlatformManager.get().profile.optString("publicId", "");
+        ArrayList<String> actions = new ArrayList<>();
+        ArrayList<String> keys = new ArrayList<>();
+        if (selfOnly || me.equals(publicId)) { actions.add("退出联盟"); keys.add("leave"); }
+        if (!selfOnly && !row.optBoolean("isHost")) {
+            actions.add(row.optBoolean("isAdmin") ? "取消管理员" : "设置管理员");
+            keys.add(row.optBoolean("isAdmin") ? "admin_remove" : "admin_add");
+            actions.add("踢出联盟"); keys.add("kick");
+        }
+        if (actions.isEmpty()) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(row.optString("name", "成员"))
+                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                    PlatformManager.get().familyMemberAction(familyId, keys.get(which), publicId);
+                    toast("已提交联盟成员操作");
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private int dp(int n) { return (int) (n * getResources().getDisplayMetrics().density + 0.5f); }

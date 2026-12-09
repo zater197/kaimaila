@@ -2195,7 +2195,7 @@ function familyCreate(hostId, name) {
   if (familyOf(hostId)) return { err: '你已经加入联盟，不能重复创建' };
   if (!profile(hostId).noble) return { err: '需要开通贵族才能创建家族' };
   const id = 'f' + Date.now().toString(36);
-  P().families[id] = { id, name: nm, host: String(hostId), members: [String(hostId)], gold: 0, coins: 0, active: 0 };
+  P().families[id] = { id, name: nm, host: String(hostId), members: [String(hostId)], admins: [], gold: 0, coins: 0, active: 0 };
   familyTaskState(id);
   store.saveSoon();
   return { ok: true, id, name: nm };
@@ -2231,7 +2231,7 @@ function familyCreatePlan(hostId, name, requestId, at = Date.now()) {
     ok: true, uid, requestKey, familyId: id, name: nm, at,
     response: { ok: true, id, name: nm },
     expectedProfile: cloneValue(profile(uid)),
-    nextFamily: { id, name: nm, host: uid, members: [uid], gold: 0, coins: 0, active: 0 },
+    nextFamily: { id, name: nm, host: uid, members: [uid], admins: [], gold: 0, coins: 0, active: 0 },
   };
 }
 
@@ -2280,6 +2280,88 @@ async function familyJoinRemote(familyId, uid, requestId) {
   if (!result || !result.ok) return result || { err: '加入联盟失败' };
   if (result.family && result.family.id) P().families[plan.familyId] = cloneValue(result.family);
   if (result.familyTask) P().familyTasks[plan.familyId] = cloneValue(result.familyTask);
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  if (!P().familyMembershipRequests || typeof P().familyMembershipRequests !== 'object') P().familyMembershipRequests = {};
+  P().familyMembershipRequests[plan.requestKey] = cloneValue(base);
+  return { ...base, duplicate: !!result.duplicate };
+}
+
+function familyActionRequestKey(familyId, uid, action, targetPublicId, requestId) {
+  const raw = String(requestId || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'fma_' + crypto.createHash('sha256')
+    .update(`${String(familyId)}|${String(uid)}|${String(action)}|${String(targetPublicId || '')}`).digest('hex').slice(0, 40);
+}
+
+function familyActionPlan(actorId, familyId, action, targetPublicId, requestId, at = Date.now()) {
+  const user = String(actorId || ''), id = String(familyId || ''), op = String(action || '').trim();
+  const f = P().families[id];
+  if (!f || !Array.isArray(f.members)) return { err: '联盟不存在' };
+  if (!['admin_add', 'admin_remove', 'kick', 'leave'].includes(op)) return { err: '联盟操作无效' };
+  if (!f.members.includes(user)) return { err: '你不在这个联盟中' };
+  const admins = Array.isArray(f.admins) ? f.admins.filter(x => f.members.includes(String(x))) : [];
+  const host = String(f.host || ''), isHost = host === user, isAdmin = admins.includes(user);
+  const targetUid = op === 'leave' ? user : PublicId.lookup(store, targetPublicId);
+  if (!targetUid || !f.members.includes(String(targetUid))) return { err: '目标成员不存在' };
+  if (op === 'leave' && isHost) return { err: '房主不能直接退出，请先移交联盟' };
+  if (op === 'admin_add' || op === 'admin_remove') {
+    if (!isHost) return { err: '只有联盟房主可以设置管理员' };
+    if (String(targetUid) === host) return { err: '房主无需设置为管理员' };
+  }
+  if (op === 'kick') {
+    if (!isHost && !isAdmin) return { err: '只有房主或联盟管理员可以踢出成员' };
+    if (String(targetUid) === host) return { err: '不能踢出联盟房主' };
+    if (!isHost && admins.includes(String(targetUid))) return { err: '管理员不能踢出其他管理员' };
+    if (String(targetUid) === user) return { err: '请使用退出联盟' };
+  }
+  if (op === 'admin_add' && admins.includes(String(targetUid))) return { err: '该成员已经是管理员' };
+  if (op === 'admin_remove' && !admins.includes(String(targetUid))) return { err: '该成员不是管理员' };
+  if (op === 'admin_add' && admins.length >= 3) return { err: '联盟管理员名额已满' };
+  const nextFamily = cloneValue(f);
+  nextFamily.admins = admins.slice();
+  if (op === 'admin_add') nextFamily.admins.push(String(targetUid));
+  if (op === 'admin_remove' || op === 'kick' || op === 'leave') {
+    nextFamily.admins = nextFamily.admins.filter(x => String(x) !== String(targetUid));
+  }
+  if (op === 'kick' || op === 'leave') {
+    nextFamily.members = nextFamily.members.filter(x => String(x) !== String(targetUid));
+  }
+  const key = familyActionRequestKey(id, user, op, targetPublicId, requestId);
+  const publicTarget = PublicId.publicIdOf(store, targetUid);
+  return { ok: true, uid: user, familyId: id, action: op, targetUid: String(targetUid), targetPublicId: publicTarget,
+    requestKey: key, at, expectedFamily: cloneValue(f), nextFamily,
+    response: { ok: true, familyId: id, action: op, targetPublicId: publicTarget, members: nextFamily.members.length,
+      admin: op === 'admin_add' } };
+}
+
+function familyMemberAction(actorId, familyId, action, targetPublicId, requestId) {
+  const replayKey = familyActionRequestKey(familyId, actorId, action, targetPublicId, requestId);
+  const replay = P().familyMembershipRequests && P().familyMembershipRequests[replayKey];
+  if (replay) return { ...cloneValue(replay), duplicate: true };
+  const plan = familyActionPlan(actorId, familyId, action, targetPublicId, requestId);
+  if (!plan || !plan.ok) return plan || { err: '联盟成员操作失败' };
+  P().families[plan.familyId] = plan.nextFamily;
+  if (!P().familyMembershipRequests || typeof P().familyMembershipRequests !== 'object') P().familyMembershipRequests = {};
+  P().familyMembershipRequests[plan.requestKey] = cloneValue(plan.response);
+  store.saveSoon();
+  return { ...plan.response, duplicate: false };
+}
+
+async function familyMemberActionRemote(actorId, familyId, action, targetPublicId, requestId) {
+  const replayKey = familyActionRequestKey(familyId, actorId, action, targetPublicId, requestId);
+  const replay = P().familyMembershipRequests && P().familyMembershipRequests[replayKey];
+  if (replay) return { ...cloneValue(replay), duplicate: true };
+  const plan = familyActionPlan(actorId, familyId, action, targetPublicId, requestId);
+  if (!plan || !plan.ok) return plan || { err: '联盟成员操作失败' };
+  const result = await persistence.atomicFamilyMemberAction({
+    uid: plan.uid, publicId: PublicId.publicIdOf(store, plan.uid), familyId: plan.familyId,
+    action: plan.action, targetUid: plan.targetUid, targetPublicId: plan.targetPublicId,
+    requestKey: plan.requestKey, expectedFamily: plan.expectedFamily, nextFamily: plan.nextFamily,
+    response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '联盟成员操作失败' };
+  if (result.family && result.family.id) P().families[plan.familyId] = cloneValue(result.family);
   const base = result.responsePayload && typeof result.responsePayload === 'object'
     ? result.responsePayload : plan.response;
   if (!P().familyMembershipRequests || typeof P().familyMembershipRequests !== 'object') P().familyMembershipRequests = {};
@@ -2501,6 +2583,7 @@ function familyView(familyId, uid) {
   const signedCount = f.members.filter(x => !!s.signins[x]).length;
   // 联盟是关系网的一部分，但终端不需要知道内部 UID。只返回公开开麦号、昵称、
   // 头像和今日签到状态；host/memberIds 永远不出服务端边界。
+  const admins = Array.isArray(f.admins) ? f.admins.map(String) : [];
   const memberList = f.members.slice(0, 20).map(memberId => {
     const p = store.getProfile(memberId) || {};
     return {
@@ -2508,13 +2591,14 @@ function familyView(familyId, uid) {
       name: String(p.name || '玩家').slice(0, 16),
       avatar: String(p.avatar || ''),
       isHost: String(memberId) === String(f.host),
+      isAdmin: admins.includes(String(memberId)),
       signedToday: !!s.signins[memberId],
     };
   });
   return { id: f.id, name: f.name, hostPublicId: PublicId.publicIdOf(store, f.host),
     members: f.members.length, memberList,
     coins: s.coins, signedCount, requiredSignins: Math.max(1, Math.ceil(f.members.length * 0.5)),
-    signedToday: !!s.signins[user],
+    signedToday: !!s.signins[user], canManage: String(f.host) === user || admins.includes(user),
     tasks: FAMILY_TASKS.map(t => ({ ...t, progress: Math.min(t.target, Number(member.done[t.id]) || 0),
       claimed: !!member.claimed[t.id], done: (Number(member.done[t.id]) || 0) >= t.target })),
     spin: { cost: FAMILY_SPIN_COST, eligible: signedCount >= Math.max(1, Math.ceil(f.members.length * 0.5)) && s.coins >= FAMILY_SPIN_COST,
@@ -2746,7 +2830,7 @@ module.exports = {
   // 师徒
   mentorApply, mentorComplete, mentorLevel,
   // 家族
-  familyCreate, familyJoin, familyOf, familyHome, familySign, familySpin,
+  familyCreate, familyJoin, familyMemberAction, familyOf, familyHome, familySign, familySpin,
   familyChatHistory, familyChatSend, familyChatSendRemote,
   familyTaskTick, FAMILY_TASKS, FAMILY_SPIN_REWARDS,
   grantActivityReward,
@@ -3324,6 +3408,19 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         } else {
           const r = familyJoin(String(m.familyId || ''), s.id);
           send(r.err ? { t: 'err', msg: r.err } : { t: 'family_join_ok', ...r });
+        }
+        return true;
+      }
+      case 'family_member_action': {
+        const familyId = String(m.familyId || ''), action = String(m.action || ''), targetPublicId = String(m.targetPublicId || '');
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyMemberAction === 'function') {
+          const work = () => familyMemberActionRemote(s.id, familyId, action, targetPublicId, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'family_member_action_failed', msg: r.err } : { t: 'family_member_action_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'family_member_action_failed', msg: '联盟成员操作失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = familyMemberAction(s.id, familyId, action, targetPublicId, m.requestId || m.clientOrderId);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'family_member_action_ok', ...r });
         }
         return true;
       }

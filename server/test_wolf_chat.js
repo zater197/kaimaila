@@ -9,9 +9,11 @@ const WebSocket = require('ws');
 const http = require('http');
 const { spawn } = require('child_process');
 const path = require('path');
+const os = require('os');
 
 const PORT = 3212;
 const URL = 'ws://127.0.0.1:' + PORT;
+const DATA_FILE = path.join(os.tmpdir(), 'kaimaila-test-wolf-chat-' + process.pid + '-' + Date.now() + '.json');
 let pass = 0, fail = 0;
 const failures = [];
 function check(name, cond, detail) {
@@ -64,7 +66,7 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
   const srv = spawn('node', ['server.js'], {
     cwd: __dirname,
     env: { ...process.env, PORT: String(PORT), WW_FAST: '1', SOCIAL_BOTS: '0',
-      KM_DATA_FILE: path.join(__dirname, 'data', 'test-' + PORT + '.json') },
+      KM_DATA_FILE: DATA_FILE },
     stdio: 'ignore',
   });
   try {
