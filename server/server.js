@@ -1652,7 +1652,8 @@ function handle(ws, s, m) {
       const text = moderateText(ws, s, room, m.text, 'room');
       if (!text) break;
       room.broadcast({ t: 'chat', from: s.name, text: text.displayText });
-      events.emit('chat', { from: s.id, roomId: room.id });
+      events.emit('chat', { from: s.id, roomId: room.id,
+        eventRef: `room_chat:${s.id}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}` });
       break;
     }
     case 'voice_state': {

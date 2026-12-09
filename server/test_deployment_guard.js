@@ -30,7 +30,7 @@ try {
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
     atomicRechargeCreate() {}, atomicRechargeCredit() {}, atomicRechargeRefund() {}, getRechargeOrder() {},
     atomicRingBind() {}, atomicRingUpgrade() {},
-    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {}, atomicExchange() {}, atomicProfileUpdate() {}, atomicActivityReward() {}, atomicDailyReward() {}, atomicCompanionReward() {}, atomicRoomLikeChestClaim() {}, atomicRedPacketOpen() {}, atomicMentorComplete() {}, atomicFamilySign() {}, atomicFamilySpin() {},
+    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {}, atomicExchange() {}, atomicProfileUpdate() {}, atomicActivityReward() {}, atomicDailyReward() {}, atomicCompanionReward() {}, atomicRoomLikeChestClaim() {}, atomicRedPacketOpen() {}, atomicMentorComplete() {}, atomicFamilySign() {}, atomicFamilyTaskTick() {}, atomicFamilySpin() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);

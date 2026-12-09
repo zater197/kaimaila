@@ -56,6 +56,7 @@ function atomicRoomLikeChestClaim() { return Promise.resolve({ ok: false, err: '
 function atomicRedPacketOpen() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database red packet flow' }); }
 function atomicMentorComplete() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database mentor flow' }); }
 function atomicFamilySign() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family sign flow' }); }
+function atomicFamilyTaskTick() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family task flow' }); }
 function atomicFamilySpin() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family spin flow' }); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
@@ -173,6 +174,7 @@ const localAdapter = {
   atomicRedPacketOpen,
   atomicMentorComplete,
   atomicFamilySign,
+  atomicFamilyTaskTick,
   atomicFamilySpin,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,

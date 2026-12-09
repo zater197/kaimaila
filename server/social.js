@@ -5,6 +5,7 @@
  */
 'use strict';
 
+const crypto = require('crypto');
 const store = require('./store');
 const events = require('./events');
 const security = require('./security_log');
@@ -750,7 +751,8 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         }
         const at = Date.now();
         // 每日任务 chat3：私聊事件带真实接收方，客户端无法自报完成
-        events.emit('chat', { from: s.id, to, text: safeText, private: true });
+        events.emit('chat', { from: s.id, to, text: safeText, private: true,
+          eventRef: `dm_chat:${s.id}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}` });
         const payload = { t: 'dm', fromPublicId: publicActorId(s.id), fromName: s.name,
            fromAvatar: avatarOf(s.id), text: safeText, time: at };
         // 发送方回执走独立 dm_sent：会话 id 取 to（对方），不再是 from（我自己）。

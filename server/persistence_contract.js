@@ -53,6 +53,7 @@ const REQUIRED_METHODS = [
   'atomicRedPacketOpen',
   'atomicMentorComplete',
   'atomicFamilySign',
+  'atomicFamilyTaskTick',
   'atomicFamilySpin',
   'drainOutbox',
 ];

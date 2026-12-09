@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -1003,7 +1003,8 @@ function roomLike(roomId, uid) {
   }
   const roomProgress = addRoomExp(id, 1);
   touchActivity(user, 1); missionTick(user, 'like3', 1); missionTick(user, 'roomLike5', 1);
-  familyTaskTick(user, 'like', 1); store.saveSoon();
+  if (persistence.remoteAuthoritative !== true) familyTaskTick(user, 'like', 1);
+  store.saveSoon();
   return { ok: true, roomId: id, likes: r.likes, room: roomLevelView(id),
     levelUp: !!(roomProgress && roomProgress.levelUp), chest: roomLikeChestView(id) };
 }
@@ -1851,7 +1852,7 @@ function companionStatus(uid, roomId, durationSec, peerIds) {
   };
 }
 
-function planFamilyTaskTick(uid, action, n) {
+function planFamilyTaskTick(uid, action, n, at = Date.now()) {
   const f = familyOf(uid);
   if (!f) return null;
   const expectedFamilyState = cloneValue(familyTaskState(f.id));
@@ -1872,12 +1873,44 @@ function planFamilyTaskTick(uid, action, n) {
   if (!task) return null;
   member.done[task.id] = Math.min(task.target, (Number(member.done[task.id]) || 0) + delta);
   if (member.done[task.id] >= task.target && !member.claimed[task.id]) {
-    member.claimed[task.id] = Date.now();
+    member.claimed[task.id] = at;
     nextFamilyState.coins = Math.min(999999, nextFamilyState.coins + task.coins);
   }
-  return { familyId: f.id, expectedFamilyState, nextFamilyState,
+  return { familyId: f.id, at, expectedFamilyState, nextFamilyState,
     taskId: task.id, progress: member.done[task.id], target: task.target,
     coins: nextFamilyState.coins };
+}
+
+function familyTaskRequestKey(uid, action, requestId) {
+  const raw = String(requestId || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'ft_' + crypto.createHash('sha256')
+    .update(`${String(uid)}|${String(action)}|${taskDayKey()}|${raw}`).digest('hex').slice(0, 40);
+}
+
+async function familyTaskTickRemote(uid, action, n, requestId) {
+  const user = String(uid || ''), taskId = String(action || ''), family = familyOf(user);
+  if (!family) return null;
+  const key = familyTaskRequestKey(user, taskId, requestId);
+  const replay = P().familyTaskRequests && P().familyTaskRequests[key];
+  if (replay && typeof replay === 'object') return { ...cloneValue(replay), duplicate: true };
+  const plan = planFamilyTaskTick(user, taskId, n, Date.now());
+  if (!plan) return { err: '联盟任务不存在' };
+  const result = await persistence.atomicFamilyTaskTick({
+    uid: user, publicId: PublicId.publicIdOf(store, user), familyId: family.id, requestKey: key,
+    taskId: plan.taskId, delta: Math.max(0, Math.min(20, Math.floor(Number(n) || 1))),
+    expectedFamilyState: plan.expectedFamilyState, nextFamilyState: plan.nextFamilyState,
+    response: { ok: true, requestId: key, taskId: plan.taskId, progress: plan.progress, target: plan.target }, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '联盟任务更新失败' };
+  if (!P().familyTasks || typeof P().familyTasks !== 'object') P().familyTasks = {};
+  if (result.familyState) P().familyTasks[family.id] = cloneValue(result.familyState);
+  if (!P().familyTaskRequests || typeof P().familyTaskRequests !== 'object') P().familyTaskRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : { ok: true, requestId: key };
+  P().familyTaskRequests[key] = cloneValue(base);
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate };
 }
 
 function planCompanionSessionEnd(uid, roomId, durationSec, peerIds, at = Date.now(), requestId = '') {
@@ -1915,7 +1948,7 @@ function planCompanionSessionEnd(uid, roomId, durationSec, peerIds, at = Date.no
       (state.done[milestone.id] || 0) + 1);
     touchActivityProfile(nextProfile, milestone.id === 'companion5' ? 5 : 2);
   }
-  const familyPlan = rewards.length ? planFamilyTaskTick(id, 'companion', 1) : null;
+  const familyPlan = rewards.length ? planFamilyTaskTick(id, 'companion', 1, at) : null;
   if (rewards.length) nextProfile.companionDays = (Number(nextProfile.companionDays) || 0) + 1;
   const rewardDiamonds = rewards.reduce((sum, item) => sum + Math.max(0, Number(item.diamonds) || 0), 0);
   return { ok: true, status, expectedProfile, nextProfile, familyPlan, rewards,
@@ -2912,6 +2945,10 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         }
         const r = roomLike(rid, s.id);
         if (r.err) { send({ t: 'err', msg: r.err }); return true; }
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyTaskTick === 'function') {
+          enqueueActivityMutation(s.id, () => familyTaskTickRemote(s.id, 'like', 1,
+            `room_like:${rid}:${s.id}:${r.likes}`)).catch(() => {});
+        }
         const room = roomCheck;
         if (room) {
           room.broadcast({ t: 'room_likes', roomId: rid, likes: r.likes, room: r.room });
@@ -3235,7 +3272,12 @@ events.on(async (type, p) => {
       // ④ 关系资产：亲密值 + 活跃
       if (from && to && to !== from) addIntimacy(from, to, Math.ceil(cost / 10), 'gift');
       touchActivity(from, Math.max(1, Math.floor(count / 2)));
-      familyTaskTick(from, 'gift', 1);
+      if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyTaskTick === 'function') {
+        const task = await familyTaskTickRemote(from, 'gift', 1, `gift_task:${eventRef || Date.now()}`);
+        if (task && task.err) throw new Error('remote family gift task rejected');
+      } else {
+        familyTaskTick(from, 'gift', 1);
+      }
       if (from && to && to !== from) missionTick(from, 'gift3', 1); // 送礼任务
       if (activityEngine && from) activityEngine.progressEvent(from, 'gift', p);
       // ⑤ 特殊戒指/碎片：远端权威模式由 PostgreSQL 投影锁、幂等和碎片流水推进；
@@ -3256,7 +3298,13 @@ events.on(async (type, p) => {
         addIntimacy(p.from, p.to, 1, 'chat');
         missionTick(p.from, 'chat3', 1);
         missionTick(p.from, 'chat5', 1);
-        familyTaskTick(p.from, 'chat', 1);
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyTaskTick === 'function') {
+          const task = await familyTaskTickRemote(p.from, 'chat', 1,
+            p.eventRef || `chat_task:${p.from}:${p.to || ''}:${Date.now()}`);
+          if (task && task.err) console.error('[platform] remote family chat task rejected');
+        } else {
+          familyTaskTick(p.from, 'chat', 1);
+        }
         if (activityEngine) activityEngine.progressEvent(p.from, 'chat', p);
       }
     } else if (type === 'like') {
