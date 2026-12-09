@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'families', 'guards', 'roomLevels', 'familyTasks', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2347,6 +2347,63 @@ function familySpin(familyId, uid) {
   return { ok: true, reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, ...granted, family: familyView(f.id, user) };
 }
 
+function familySpinRequestKey(familyId, uid) {
+  return 'fs_' + crypto.createHash('sha256')
+    .update(`${String(familyId)}|${String(uid)}`).digest('hex').slice(0, 40);
+}
+
+function familySpinPlan(familyId, uid, requestKey, at = Date.now()) {
+  const id = String(familyId || ''), user = String(uid || ''), key = String(requestKey || '');
+  const platform = P(), replay = platform.familySpinRequests && platform.familySpinRequests[key];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const f = platform.families[id];
+  if (!f || !Array.isArray(f.members) || !f.members.includes(user)) return { err: '你不在这个联盟中' };
+  const s = familyTaskState(id), required = Math.max(1, Math.ceil(f.members.length * 0.5));
+  const signedCount = f.members.filter(memberId => !!s.signins[memberId]).length;
+  if (signedCount < required) return { err: `今日签到人数不足，需要${required}人` };
+  if (s.coins < FAMILY_SPIN_COST) return { err: '联盟币不足，请先完成联盟任务' };
+  const expectedFamilyState = cloneValue(s), nextFamilyState = cloneValue(s);
+  nextFamilyState.coins -= FAMILY_SPIN_COST;
+  nextFamilyState.spins = (Number(nextFamilyState.spins) || 0) + 1;
+  const roll = crypto.randomInt(10000);
+  let cursor = 0, reward = FAMILY_SPIN_REWARDS[FAMILY_SPIN_REWARDS.length - 1];
+  for (const item of FAMILY_SPIN_REWARDS) { cursor += item.bps; if (roll < cursor) { reward = item; break; } }
+  const expectedProfile = cloneValue(profile(user)), nextProfile = cloneValue(expectedProfile);
+  if (!nextProfile.temporaryAssets || typeof nextProfile.temporaryAssets !== 'object') nextProfile.temporaryAssets = {};
+  if (reward.kind === 'tickets') {
+    nextProfile.freeGiftTickets = Math.min(20, (Number(nextProfile.freeGiftTickets) || 0) + reward.amount);
+  } else if (reward.kind === 'badge') {
+    nextProfile.temporaryAssets.family_badge = { id: 'family_badge', name: '联盟徽章', type: 'badge', expiresAt: at + reward.amount };
+  }
+  return { ok: true, at, expectedFamilyState, nextFamilyState, expectedProfile, nextProfile, reward,
+    response: { ok: true, reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, requestId: key } };
+}
+
+async function familySpinRemote(familyId, uid, requestId) {
+  const id = String(familyId || ''), user = String(uid || ''), key = String(requestId || '').trim() || familySpinRequestKey(id, user);
+  const plan = familySpinPlan(id, user, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '联盟扭蛋失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true, family: familyView(id, user) };
+  const result = await persistence.atomicFamilySpin({
+    uid: user, publicId: PublicId.publicIdOf(store, user), familyId: id, requestKey: key,
+    expectedFamilyState: plan.expectedFamilyState, nextFamilyState: plan.nextFamilyState,
+    expectedProfile: plan.expectedProfile, nextProfile: plan.nextProfile,
+    reward: plan.reward, response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '联盟扭蛋失败' };
+  if (!P().familyTasks || typeof P().familyTasks !== 'object') P().familyTasks = {};
+  if (result.familyState) P().familyTasks[id] = cloneValue(result.familyState);
+  if (result.profile) P().profiles[user] = cloneValue(result.profile);
+  if (!P().familySpinRequests || typeof P().familySpinRequests !== 'object') P().familySpinRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().familySpinRequests[key] = cloneValue(base);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(user, result.wallet);
+  syncWalletProjection(user, result.wallet, { persist: false });
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate, family: familyView(id, user), wallet: result.wallet || Gift.view(user) };
+}
+
 // ---------------------------------------------------------------- 守护
 function guardSet(from, to, days) {
   if (!from || !to || String(from) === String(to)) return { err: '守护对象无效' };
@@ -2971,8 +3028,16 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'family_spin': {
-        const r = familySpin(String(m.familyId || (familyOf(s.id) || {}).id || ''), s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_spin_ok', ...r });
+        const familyId = String(m.familyId || (familyOf(s.id) || {}).id || '');
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilySpin === 'function') {
+          const work = () => familySpinRemote(familyId, s.id, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'family_spin_failed', msg: r.err } : { t: 'family_spin_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'family_spin_failed', msg: '联盟扭蛋失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = familySpin(familyId, s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'family_spin_ok', ...r });
+        }
         return true;
       }
       case 'family_chat_history': {

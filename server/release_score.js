@@ -78,6 +78,7 @@ const SUITES = [
   ['PostgreSQL 点赞宝箱事务', 'test_room_chest_postgres.js'],
   ['PostgreSQL 火箭红包事务', 'test_red_packet_postgres.js'],
   ['PostgreSQL 师徒出师事务', 'test_mentor_postgres.js'],
+  ['PostgreSQL 联盟扭蛋事务', 'test_family_spin_postgres.js'],
   ['资料同步', 'test_profile_sync.js'],
   ['客服工单', 'test_ops_support.js'],
   ['管理员审核', 'test_admin_moderation.js'],

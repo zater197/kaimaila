@@ -231,5 +231,8 @@ public final class PlatformManager {
     public void claimFreeGift() { send("free_gift_claim", null); }
     public void familyHome() { send("family_home", null); }
     public void familySign() { send("family_sign", null); }
-    public void familySpin() { send("family_spin", null); }
+    public void familySpin() {
+        try { send("family_spin", new JSONObject().put("clientOrderId", java.util.UUID.randomUUID().toString())); }
+        catch (Exception ignored) {}
+    }
 }

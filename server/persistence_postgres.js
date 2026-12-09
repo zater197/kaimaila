@@ -27,6 +27,15 @@ function clone(value) {
   try { return JSON.parse(JSON.stringify(value == null ? null : value)); } catch (_) { return null; }
 }
 
+// 与 platform.js 的公开奖池保持同一白名单；随机结果只能由服务端计划传入，
+// 持久化层仍会重新校验 SKU、类型和数量，拒绝客户端伪造奖励。
+const FAMILY_SPIN_REWARD_RULES = Object.freeze({
+  diamonds20: Object.freeze({ kind: 'diamonds', amount: 20, oddsBps: 5000 }),
+  diamonds60: Object.freeze({ kind: 'diamonds', amount: 60, oddsBps: 2500 }),
+  freeGift2: Object.freeze({ kind: 'tickets', amount: 2, oddsBps: 2000 }),
+  familyBadge: Object.freeze({ kind: 'badge', amount: 24 * 3600 * 1000, oddsBps: 500 }),
+});
+
 function unavailable(reason) {
   const err = String(reason || 'postgres adapter unavailable').slice(0, 240);
   const reject = async () => { throw new Error(err); };
@@ -53,6 +62,7 @@ function unavailable(reason) {
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
     atomicMentorComplete: reject,
+    atomicFamilySpin: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1939,6 +1949,156 @@ function create(pool, options = {}) {
     });
   }
 
+  // 联盟扭蛋：联盟币、随机奖品投影、钱包/礼物券、幂等、流水和 outbox 一次提交。
+  async function atomicFamilySpin(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedFamilyState = source.expectedFamilyState && typeof source.expectedFamilyState === 'object'
+      ? source.expectedFamilyState : null;
+    const nextFamilyState = source.nextFamilyState && typeof source.nextFamilyState === 'object'
+      ? clone(source.nextFamilyState) : null;
+    const expectedProfile = source.expectedProfile && typeof source.expectedProfile === 'object'
+      ? source.expectedProfile : null;
+    const nextProfile = source.nextProfile && typeof source.nextProfile === 'object'
+      ? clone(source.nextProfile) : null;
+    const reward = source.reward && typeof source.reward === 'object' ? source.reward : {};
+    const rewardId = text(reward.id, 64);
+    const rule = FAMILY_SPIN_REWARD_RULES[rewardId];
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !familyId || !requestKey || !expectedFamilyState || !nextFamilyState
+      || !expectedProfile || !nextProfile || !rule || reward.kind !== rule.kind
+      || integer(reward.amount) !== rule.amount || integer(reward.oddsBps) !== rule.oddsBps
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '联盟扭蛋事务参数无效' };
+    }
+    const scope = 'family_spin';
+    const idempotencyKey = `${scope}:${familyId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyTasks || typeof payload.platform.familyTasks !== 'object') payload.platform.familyTasks = {};
+      if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') payload.platform.profiles = {};
+      if (!payload.platform.familySpinRequests || typeof payload.platform.familySpinRequests !== 'object') {
+        payload.platform.familySpinRequests = {};
+      }
+      const family = payload.platform.families[familyId];
+      const currentFamilyState = payload.platform.familyTasks[familyId]
+        && typeof payload.platform.familyTasks[familyId] === 'object'
+        ? payload.platform.familyTasks[familyId] : null;
+      const currentProfile = payload.platform.profiles[uid]
+        && typeof payload.platform.profiles[uid] === 'object'
+        ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      const wallet = await lockedWallet(client, uid);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          familyState: clone(currentFamilyState), profile: clone(currentProfile), wallet: walletViewRow(wallet) };
+      }
+      if (!family || !Array.isArray(family.members) || !family.members.includes(uid)
+        || !currentFamilyState || digest(currentFamilyState) !== digest(expectedFamilyState)
+        || digest(currentProfile) !== digest(expectedProfile)) {
+        return { ok: false, err: '联盟状态已变化，请刷新后重试' };
+      }
+      const required = Math.max(1, Math.ceil(family.members.length * 0.5));
+      const signedCount = family.members.filter(memberId => !!currentFamilyState.signins?.[memberId]).length;
+      if (signedCount < required) return { ok: false, err: `今日签到人数不足，需要${required}人` };
+      if (integer(currentFamilyState.coins) < 20) return { ok: false, err: '联盟币不足，请先完成联盟任务' };
+      if (integer(nextFamilyState.coins) !== integer(currentFamilyState.coins) - 20
+        || integer(nextFamilyState.spins) !== integer(currentFamilyState.spins) + 1) {
+        return { ok: false, err: '联盟扭蛋计划已失效，请刷新后重试' };
+      }
+      const current = walletViewRow(wallet);
+      const nextWallet = { ...wallet };
+      const nextExpireAt = rule.kind === 'diamonds'
+        ? (current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000)
+        : current.expireAt;
+      if (rule.kind === 'diamonds') {
+        nextWallet.expirable_diamonds = current.expirable + rule.amount;
+        nextWallet.expire_at = nextExpireAt;
+      } else if (rule.kind === 'tickets') {
+        const expectedTickets = Math.min(20, current.freeGiftTickets + rule.amount);
+        if (integer(nextProfile.freeGiftTickets) !== expectedTickets
+          || integer(currentProfile.freeGiftTickets) !== current.freeGiftTickets) {
+          return { ok: false, err: '联盟扭蛋礼物券状态已变化，请刷新后重试' };
+        }
+        nextWallet.free_gift_tickets = expectedTickets;
+      } else if (rule.kind === 'badge') {
+        const badge = nextProfile.temporaryAssets && nextProfile.temporaryAssets.family_badge;
+        if (!badge || badge.id !== 'family_badge' || Number(badge.expiresAt) !== at + rule.amount) {
+          return { ok: false, err: '联盟徽章奖励计划已失效，请刷新后重试' };
+        }
+      }
+      const responsePayload = { ...responseBase, ok: true,
+        reward: { id: rewardId, name: text(reward.name, 64), oddsBps: rule.oddsBps },
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + (rule.kind === 'diamonds' ? rule.amount : 0) } };
+      if (rule.kind === 'diamonds') {
+        responsePayload.expirable = rule.amount; responsePayload.expireAt = nextExpireAt;
+      } else if (rule.kind === 'tickets') {
+        responsePayload.tickets = nextWallet.free_gift_tickets;
+      } else {
+        responsePayload.asset = clone(nextProfile.temporaryAssets.family_badge);
+      }
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '联盟扭蛋幂等状态冲突，请稍后重试' };
+      }
+      payload.platform.familyTasks[familyId] = nextFamilyState;
+      payload.platform.profiles[uid] = nextProfile;
+      payload.platform.familySpinRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familySpinRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familySpinRequests[key]);
+      await saveWallet(client, uid, nextWallet);
+      const txId = 'tx_' + hash(idempotencyKey);
+      const ledgerRows = rule.kind === 'diamonds'
+        ? [['expirable', rule.amount]] : rule.kind === 'tickets' ? [['free_gift_ticket', rule.amount]] : [];
+      for (const [bucket, delta] of ledgerRows) {
+        const reference = `${idempotencyKey}:${bucket}`;
+        await client.query(
+          `INSERT INTO km_wallet_transactions
+             (tx_id, idempotency_key, kind, source, status, occurred_at)
+           VALUES ($1, $2, 'family_spin', 'family', 'posted', to_timestamp($3 / 1000.0))
+           ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
+        await client.query(
+          `INSERT INTO km_wallet_entries
+             (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, to_timestamp($8 / 1000.0))
+           ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
+          ['wl_' + hash(reference), txId, uid, bucket, delta, reference,
+            JSON.stringify({ familyId, rewardId, amount: rule.amount, at }), at]);
+      }
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_spin_completed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_spin:${familyId}:${requestKey}`,
+          JSON.stringify({ uid, publicId, familyId, requestKey, rewardId }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        familyState: clone(nextFamilyState), profile: clone(nextProfile),
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + (rule.kind === 'diamonds' ? rule.amount : 0) } };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、订单、流水、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -2362,7 +2522,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
