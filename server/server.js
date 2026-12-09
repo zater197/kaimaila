@@ -380,6 +380,7 @@ const PERSISTENCE_WRITE_TYPES = new Set([
   'activity_home', 'activity_get', 'activity_claim', 'activity_draw',
   'promotion_home', 'promotion_event',
   'support_ticket_create',
+  'appeal_create',
 ]);
 
 // ---------------------------------------------------------------- 俄罗斯方块裁判
@@ -1217,6 +1218,36 @@ function handle(ws, s, m) {
       s.lastSupportTicketAt = now;
       ws.send(JSON.stringify({ t: 'support_ticket_ok', ticketId: ticket.ticketId,
         status: ticket.status, duplicate: !!ticket.duplicate, msg: '已提交，客服会在后台跟进' }));
+      break;
+    }
+    case 'appeal_create': {
+      if (!s.accountId) {
+        ws.send(JSON.stringify({ t: 'err', code: 'appeal_login_required', msg: '请先登录账号，再提交申诉' }));
+        break;
+      }
+      const now = Date.now();
+      if (now - Number(s.lastAppealAt || 0) < 60000) {
+        ws.send(JSON.stringify({ t: 'err', code: 'appeal_rate_limited', msg: '申诉提交太频繁，请稍后再试' }));
+        break;
+      }
+      try {
+        const appeal = opsCenter.openAppeal({
+          userId: s.id,
+          tenantId: process.env.KM_TENANT_ID || 'kaimaila',
+          orgId: process.env.KM_ORG_ID || 'kaimaila',
+          targetType: m.targetType,
+          targetId: m.targetId,
+          reason: m.reason,
+          requestId: m.requestId,
+          now,
+        });
+        s.lastAppealAt = now;
+        ws.send(JSON.stringify({ t: 'appeal_create_ok', appealId: appeal.appealId,
+          targetType: appeal.targetType, targetId: appeal.targetId,
+          status: appeal.status, duplicate: !!appeal.duplicate, msg: '申诉已提交，平台会进行复核' }));
+      } catch (error) {
+        ws.send(JSON.stringify({ t: 'err', code: error.code || 'appeal_invalid', msg: error.message || '申诉提交失败' }));
+      }
       break;
     }
     case 'hello': {

@@ -16,7 +16,7 @@ const STATUS = Object.freeze({
 });
 const PRIORITY = Object.freeze({ LOW: 'LOW', NORMAL: 'NORMAL', HIGH: 'HIGH', URGENT: 'URGENT' });
 const SLA_STATE = Object.freeze({ ON_TRACK: 'ON_TRACK', DUE_SOON: 'DUE_SOON', BREACHED: 'BREACHED', RESOLVED: 'RESOLVED', UNKNOWN: 'UNKNOWN' });
-const SOURCES = new Set(['report', 'ticket', 'security_alert']);
+const SOURCES = new Set(['report', 'ticket', 'security_alert', 'appeal']);
 const LINK_KINDS = new Set(['evidence', 'action', 'appeal', 'review']);
 const LINK_STATUSES = new Set(['ATTACHED', 'REQUESTED', 'EXECUTED', 'FAILED', 'OPEN', 'PENDING', 'APPROVED', 'REJECTED']);
 const LINK_REF_TYPES = new Set(['report', 'ticket', 'security_alert', 'content', 'user', 'room', 'audit', 'appeal', 'review']);
@@ -189,7 +189,7 @@ class CaseManager {
     return false;
   }
 
-  sync({ reports = [], tickets = [], alerts = [] } = {}) {
+  sync({ reports = [], tickets = [], alerts = [], appeals = [] } = {}) {
     const now = this.clock();
     let created = 0;
     const reportRows = Array.isArray(reports) ? reports : [];
@@ -212,6 +212,12 @@ class CaseManager {
         priority: row && row.level === 'critical' ? PRIORITY.URGENT : PRIORITY.HIGH,
         risk: row && row.level === 'critical' ? 'high' : 'medium',
         sourceStatus: 'ALERT', createdAt: row && row.at }, now)) created += 1;
+    });
+    (Array.isArray(appeals) ? appeals : []).forEach(row => {
+      if (this._upsert({ sourceType: 'appeal', sourceId: row && row.appealId,
+        orgId: row && row.orgId, title: '用户申诉 · ' + text(row && row.targetType, 24),
+        priority: PRIORITY.HIGH, risk: 'medium', sourceStatus: row && row.status,
+        createdAt: row && row.createdAt }, now)) created += 1;
     });
     if (this.rows.length > 5000) this.rows.splice(0, this.rows.length - 5000);
     return { created, total: this.rows.length };

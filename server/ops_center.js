@@ -20,6 +20,7 @@ const RelationAuction = require('./relation_auction');
 const PublicId = require('./public_id');
 const Approval = require('./approval_engine');
 const { CaseManager } = require('./case_manager');
+const { AppealManager } = require('./appeal_manager');
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -61,6 +62,7 @@ function ensureState(store) {
   if (!Array.isArray(ops.accountDeletionRequests)) ops.accountDeletionRequests = [];
   if (!Array.isArray(ops.auditEvents)) ops.auditEvents = [];
   if (!Array.isArray(ops.cases)) ops.cases = [];
+  if (!Array.isArray(ops.appeals)) ops.appeals = [];
   return ops;
 }
 
@@ -87,6 +89,7 @@ class OpsCenter {
     this.commission = makeCommission(this.state.commissions);
     this.tickets = new SupportTickets({ state: store.state, audit: this.audit });
     this.cases = new CaseManager({ state: store.state, audit: this.audit });
+    this.appeals = new AppealManager({ state: store.state, audit: this.audit });
   }
 
   persist() {
@@ -95,6 +98,7 @@ class OpsCenter {
     this.state.auditEvents = this.audit.all().slice(-5000);
     this.state.approvals = this.approvals.state;
     this.state.cases = this.cases.all();
+    this.state.appeals = this.appeals.all();
     this.store.saveSoon();
   }
 
@@ -224,6 +228,7 @@ class OpsCenter {
       })) : [],
       tickets: this.tickets.rows,
       alerts: Security.listAlerts(1000),
+      appeals: this.appeals.rows,
     });
   }
 
@@ -264,6 +269,39 @@ class OpsCenter {
     const result = this.cases.addLink(actor, caseId, input);
     this.persist();
     return result;
+  }
+
+  openAppeal(input) {
+    const result = this.appeals.create(input);
+    this.persist();
+    return result;
+  }
+
+  listAppeals(actor, filter = {}) {
+    return this.appeals.list(actor, filter, uid => PublicId.publicIdOf(this.store, uid));
+  }
+
+  claimAppeal(actor, appealId) {
+    const row = this.appeals.claim(actor, appealId);
+    this.persist();
+    return this._appealPublic(row);
+  }
+
+  reviewAppeal(actor, appealId, decision, code, note) {
+    const row = this.appeals.review(actor, appealId, decision, code, note);
+    this.persist();
+    return this._appealPublic(row);
+  }
+
+  _appealPublic(row) {
+    return {
+      appealId: row.appealId, tenantId: row.tenantId, orgId: row.orgId,
+      userPublicId: PublicId.publicIdOf(this.store, row.userId),
+      targetType: row.targetType, targetId: row.targetId, status: row.status,
+      assignedTo: row.assignedTo, decisionCode: row.decisionCode,
+      reviewerId: row.reviewerId, createdAt: row.createdAt, updatedAt: row.updatedAt,
+      reviewedAt: row.reviewedAt, reason: row.reason,
+    };
   }
 
   lookupUser(actor, publicId, ticketId = '') {

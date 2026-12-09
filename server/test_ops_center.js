@@ -9,6 +9,14 @@ const root = { adminId: 'root', roles: ['super_admin'], global: true };
 const ops = new OpsCenter(store);
 const u2PublicId = PublicId.ensure(store, 'u2', 1);
 
+const appeal = ops.openAppeal({ userId: 'u2', targetType: 'report', targetId: 'r_ops_1',
+  reason: '请人工复核这条举报处理', requestId: 'appeal_ops_1', now: 10 });
+assert.strictEqual(appeal.status, 'OPEN');
+const appealView = ops.listAppeals(root).find(row => row.appealId === appeal.appealId);
+assert.strictEqual(appealView.userPublicId, u2PublicId);
+assert.strictEqual(Object.prototype.hasOwnProperty.call(appealView, 'userId'), false);
+assert.ok(ops.listCases(root).some(row => row.sourceType === 'appeal' && row.sourceId === appeal.appealId));
+
 const sku = ops.createSku(root, {
   tenantId: 'kaimaila', orgId: 'product', type: 'gift', name: '星河礼物',
   price: { currency: 'DIAMOND', amount: 99 }, assets: { icon: 'asset://gift/star' },

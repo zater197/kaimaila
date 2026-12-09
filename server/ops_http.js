@@ -165,6 +165,19 @@ function createHandler({ ops, roomList, roomSnapshot }) {
         const body = await readBody(req);
         return send(res, 200, { ok: true, data: ops.addCaseLink(actor, body.caseId, body) });
       }
+      if (method === 'GET' && pathname === '/ops/appeals') {
+        const query = new URL(req.url, 'http://localhost').searchParams;
+        return send(res, 200, { ok: true, data: ops.listAppeals(actor, { status: query.get('status') || '' }) });
+      }
+      if (method === 'POST' && pathname === '/ops/appeals/claim') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.claimAppeal(actor, body.appealId) });
+      }
+      if (method === 'POST' && pathname === '/ops/appeals/review') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.reviewAppeal(actor, body.appealId,
+          body.decision, body.decisionCode, body.note) });
+      }
       if (method === 'POST' && pathname === '/ops/tickets/claim') {
         const body = await readBody(req);
         return send(res, 200, { ok: true, data: ops.claimTicket(actor, body.ticketId) });

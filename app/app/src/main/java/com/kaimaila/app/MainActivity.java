@@ -1120,6 +1120,9 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 case "support_ticket_ok":
                     toast(m.optString("msg", "客服工单已提交"));
                     break;
+                case "appeal_create_ok":
+                    toast(m.optString("msg", "申诉已提交，平台会进行复核"));
+                    break;
                 case "room_list": parseRooms(m.optJSONArray("rooms")); break;
                 case "user_list": {
                     users.clear();
@@ -1578,6 +1581,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 .setTitle("联系客服")
                 .setView(box)
                 .setNegativeButton("取消", null)
+                .setNeutralButton("申诉复核", (d, which) -> showAppealDialog())
                 .setPositiveButton("提交", null)
                 .create();
         dialog.setOnShowListener(x -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -1592,6 +1596,51 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 o.put("description", body);
                 o.put("requestId", "support_" + java.util.UUID.randomUUID().toString().replace("-", ""));
                 if (Net.get().send(o)) { dialog.dismiss(); toast("正在提交工单…"); }
+                else toast("服务器未连接");
+            } catch (Exception ignored) { toast("提交失败，请稍后再试"); }
+        }));
+        dialog.show();
+    }
+
+    /** 用户申诉入口：只提交受控目标 ID 和说明，服务端要求已登录并负责复核状态。 */
+    private void showAppealDialog() {
+        if (!Net.get().isOpen()) { toast("请先连接服务器"); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * getResources().getDisplayMetrics().density + 0.5f);
+        box.setPadding(pad, 0, pad, 0);
+        Spinner targetType = new Spinner(this);
+        String[] labels = {"举报记录", "内容处理", "房间处置", "账号处置", "客服工单"};
+        String[] values = {"report", "content", "room", "account", "ticket"};
+        targetType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        EditText targetId = new EditText(this);
+        targetId.setHint("目标编号，例如 reportId / 工单号");
+        targetId.setSingleLine(true);
+        EditText reason = new EditText(this);
+        reason.setHint("请说明申诉理由，不要填写密码、验证码或支付凭证");
+        reason.setMinLines(4);
+        reason.setGravity(Gravity.TOP);
+        box.addView(targetType, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(targetId, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(reason, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("申请复核")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("提交申诉", null)
+                .create();
+        dialog.setOnShowListener(x -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String id = targetId.getText().toString().trim();
+            String body = reason.getText().toString().trim();
+            if (id.isEmpty() || body.length() < 4) { toast("请填写目标编号和申诉理由"); return; }
+            try {
+                JSONObject o = new JSONObject();
+                o.put("t", "appeal_create");
+                o.put("targetType", values[Math.max(0, targetType.getSelectedItemPosition())]);
+                o.put("targetId", id);
+                o.put("reason", body);
+                o.put("requestId", "appeal_" + UUID.randomUUID().toString().replace("-", ""));
+                if (Net.get().send(o)) { dialog.dismiss(); toast("正在提交申诉…"); }
                 else toast("服务器未连接");
             } catch (Exception ignored) { toast("提交失败，请稍后再试"); }
         }));

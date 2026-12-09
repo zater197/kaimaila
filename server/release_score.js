@@ -70,6 +70,8 @@ const SUITES = [
   ['账本迁移契约', 'test_ledger_export.js'],
   ['账本离线回放', 'test_ledger_replay.js'],
   ['统一安全案件', 'test_case_manager.js'],
+  ['用户申诉闭环', 'test_appeal_manager.js'],
+  ['申诉协议', 'test_appeal_protocol.js'],
   ['运营中心', 'test_ops_center.js'],
   ['商品目录', 'test_admin_catalog.js'],
   ['装扮资产与服务端穿戴', 'test_asset_wardrobe.js'],

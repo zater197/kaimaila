@@ -37,6 +37,9 @@ const ops = {
   updateCase(actor, caseId, patch) { return { actor: actor.adminId, caseId, status: patch.status }; },
   listCaseLinks(actor, caseId) { return [{ actor: actor.adminId, caseId, kind: 'evidence' }]; },
   addCaseLink(actor, caseId, input) { return { actor: actor.adminId, caseId, kind: input.kind, status: input.status }; },
+  listAppeals(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
+  claimAppeal(actor, appealId) { return { actor: actor.adminId, appealId, status: 'IN_REVIEW' }; },
+  reviewAppeal(actor, appealId, decision) { return { actor: actor.adminId, appealId, status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' }; },
   moderateRoom(actor, roomId, action) {
     if (!actor.roles.includes('room_moderator')) {
       const e = new Error('缺少后台权限'); e.code = 'FORBIDDEN'; throw e;
@@ -138,6 +141,21 @@ function request(port, path, token, options = {}) {
     });
     assert.strictEqual(linkedCase.status, 200);
     assert.strictEqual(linkedCase.json.data.status, 'ATTACHED');
+    const appeals = await request(port, '/ops/appeals', 'cs-secret');
+    assert.strictEqual(appeals.status, 200);
+    assert.strictEqual(appeals.json.data[0].status, 'OPEN');
+    const claimedAppeal = await request(port, '/ops/appeals/claim', 'cs-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appealId: 'appeal-1' }),
+    });
+    assert.strictEqual(claimedAppeal.status, 200);
+    assert.strictEqual(claimedAppeal.json.data.status, 'IN_REVIEW');
+    const reviewedAppeal = await request(port, '/ops/appeals/review', 'cs-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appealId: 'appeal-1', decision: 'REJECT', decisionCode: 'REVIEWED', note: '已复核' }),
+    });
+    assert.strictEqual(reviewedAppeal.status, 200);
+    assert.strictEqual(reviewedAppeal.json.data.status, 'REJECTED');
     const published = await request(port, '/ops/promotion/publish', 'activity-secret', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: 'promo-1' }),
