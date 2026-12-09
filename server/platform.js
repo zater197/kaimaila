@@ -473,6 +473,39 @@ function assetBuy(uid, assetId) {
   return { ok: true, asset: assetItemView(item, inv), wallet: Gift.view(uid), ...assetInventoryView(uid) };
 }
 
+async function assetBuyAsync(uid, assetId, requestKey) {
+  if (persistence.remoteAuthoritative !== true || typeof persistence.atomicAssetBuy !== 'function') {
+    return assetBuy(uid, assetId);
+  }
+  const id = String(uid || ''), key = String(requestKey || '').trim();
+  const item = assetById(assetId);
+  if (!item) return { err: '装扮不存在或已下架' };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的装扮购买请求号重试' };
+  const result = await persistence.atomicAssetBuy({
+    uid: id, publicId: PublicId.publicIdOf(store, id), requestKey: key,
+    assetId: item.id, slot: item.slot, name: item.name, icon: item.icon,
+    price: item.price, description: item.description, source: item.source,
+    activityDay: dayKey(), activityDelta: 1,
+  });
+  if (!result || !result.ok) return result || { err: '装扮购买失败' };
+  const inv = assetInventoryOf(id);
+  if (result.inventory) {
+    inv.owned = Array.isArray(result.inventory.owned) ? result.inventory.owned.slice() : inv.owned;
+    inv.wearing = result.inventory.wearing && typeof result.inventory.wearing === 'object'
+      ? { ...result.inventory.wearing } : inv.wearing;
+  }
+  const p = profile(id);
+  if (result.profile) {
+    for (const field of ['vipExp', 'nobleExp', 'activity', 'activityPoints', 'gloryExp', 'chestTier']) {
+      if (Number.isFinite(Number(result.profile[field]))) p[field] = Number(result.profile[field]);
+    }
+  }
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(id, result.wallet);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, asset: assetItemView(item, inv),
+    wallet: Gift.view(id), ...assetInventoryView(id) };
+}
+
 function assetWear(uid, slot, assetId) {
   const targetSlot = String(slot || '');
   if (!ASSET_SLOTS.includes(targetSlot)) return { err: '装扮位置无效' };
@@ -1952,7 +1985,7 @@ module.exports = {
   // 关系资产
   ringCatalogView, ringBuy, ringBind, ringUpgrade, ringInventoryView, giftRingDrop, relationshipSummary,
   // 装扮资产
-  assetCatalogView, assetInventoryView, assetBuy, assetWear,
+  assetCatalogView, assetInventoryView, assetBuy, assetBuyAsync, assetWear,
   roomLike, roomLikeView,
   roomStatsView, roomGiftEvent, roomRedPacketsView, redPacketOpen,
   roomActivityPush, roomActivityView,
@@ -2225,8 +2258,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         send({ t: 'asset_inventory', ...assetInventoryView(s.id) });
         return true;
       case 'asset_buy': {
-        const r = assetBuy(s.id, m.assetId);
-        send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => assetBuyAsync(s.id, m.assetId, m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'asset_buy_failed', msg: '装扮购买失败' }));
+          s.assetBuyTail = (s.assetBuyTail || Promise.resolve()).then(work);
+        } else {
+          const r = assetBuy(s.id, m.assetId);
+          send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r });
+        }
         return true;
       }
       case 'asset_wear': {

@@ -168,7 +168,8 @@ public class WardrobeActivity extends AppCompatActivity implements Net.Listener 
     }
 
     private void sendBuy(String id) {
-        try { Net.get().send(new JSONObject().put("t", "asset_buy").put("assetId", id)); }
+        try { Net.get().send(new JSONObject().put("t", "asset_buy").put("assetId", id)
+                .put("clientOrderId", java.util.UUID.randomUUID().toString())); }
         catch (Exception ignored) { }
     }
 

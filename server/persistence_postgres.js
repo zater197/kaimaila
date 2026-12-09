@@ -44,6 +44,7 @@ function unavailable(reason) {
     atomicAuctionBid: reject, atomicAuctionCancel: reject, atomicAuctionSettle: reject,
     atomicGuardSet: reject,
     atomicNobleOpen: reject,
+    atomicAssetBuy: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1088,6 +1089,118 @@ function create(pool, options = {}) {
     });
   }
 
+  async function atomicAssetBuy(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const assetId = text(source.assetId, 160);
+    const slot = text(source.slot, 32);
+    const name = text(source.name, 64);
+    const icon = text(source.icon, 32);
+    const description = text(source.description, 160);
+    const assetSource = text(source.source, 32) || 'shop';
+    const price = integer(source.price, -1);
+    const activityDay = text(source.activityDay, 16);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !requestKey || !assetId || !name
+      || !['frame', 'banner', 'mount', 'aura'].includes(slot) || price < 0 || price > 100000000) {
+      return { ok: false, err: 'asset purchase input invalid' };
+    }
+    const idempotencyKey = `asset_buy:${assetId}:${requestKey}`;
+    const reference = `asset:${uid}:${assetId}:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.assetInventories || typeof platform.assetInventories !== 'object') platform.assetInventories = {};
+      if (!platform.profiles || typeof platform.profiles !== 'object') platform.profiles = {};
+      const inventory = platform.assetInventories[uid]
+        || (platform.assetInventories[uid] = { owned: ['frame_basic'], wearing: {} });
+      if (!Array.isArray(inventory.owned)) inventory.owned = [];
+      if (!inventory.owned.includes('frame_basic')) inventory.owned.unshift('frame_basic');
+      if (!inventory.wearing || typeof inventory.wearing !== 'object') inventory.wearing = {};
+      for (const currentSlot of ['frame', 'banner', 'mount', 'aura']) {
+        if (inventory.wearing[currentSlot] == null) inventory.wearing[currentSlot] = currentSlot === 'frame' ? 'frame_basic' : '';
+      }
+      const p = platform.profiles[uid] || (platform.profiles[uid] = {});
+      const wallet = await lockedWallet(client, uid);
+      const alreadyOwned = inventory.owned.includes(assetId);
+      if (alreadyOwned) {
+        return { ok: true, duplicate: true, asset: { id: assetId, slot, name, icon, price, description, source: assetSource },
+          inventory: clone(inventory), wallet: walletViewRow(wallet), profile: {
+            vipExp: Math.max(0, integer(p.vipExp)), nobleExp: Math.max(0, integer(p.nobleExp)),
+            activity: Math.max(0, integer(p.activity)), activityPoints: Math.max(0, integer(p.activityPoints)),
+            gloryExp: Math.max(0, integer(p.gloryExp)), chestTier: Math.max(0, integer(p.chestTier)),
+          } };
+      }
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'asset_buy' AND actor_user_id = $1 AND request_key = $2`,
+        [uid, idempotencyKey]);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, asset: { id: assetId, slot, name, icon, price, description, source: assetSource },
+          inventory: clone(inventory), wallet: walletViewRow(wallet), profile: {
+            vipExp: Math.max(0, integer(p.vipExp)), nobleExp: Math.max(0, integer(p.nobleExp)),
+            activity: Math.max(0, integer(p.activity)), activityPoints: Math.max(0, integer(p.activityPoints)),
+            gloryExp: Math.max(0, integer(p.gloryExp)), chestTier: Math.max(0, integer(p.chestTier)),
+          } };
+      }
+      const current = walletViewRow(wallet);
+      if (current.diamonds + current.expirable < price) return { ok: false, err: '钻石不足，需' + price + '钻石' };
+      const useExpirable = Math.min(current.expirable, price);
+      const nextExpirable = current.expirable - useExpirable;
+      const nextDiamonds = current.diamonds - (price - useExpirable);
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('asset_buy', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(reference + ':' + price, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, asset: { id: assetId, slot, name, icon, price, description, source: assetSource },
+          inventory: clone(inventory), wallet: walletViewRow(wallet), profile: {
+            vipExp: Math.max(0, integer(p.vipExp)), nobleExp: Math.max(0, integer(p.nobleExp)),
+            activity: Math.max(0, integer(p.activity)), activityPoints: Math.max(0, integer(p.activityPoints)),
+            gloryExp: Math.max(0, integer(p.gloryExp)), chestTier: Math.max(0, integer(p.chestTier)),
+          } };
+      }
+      if (price > 0) {
+        const nextWallet = { ...wallet, diamonds: nextDiamonds,
+          expirable_diamonds: nextExpirable, expire_at: nextExpirable > 0 ? current.expireAt : 0 };
+        await saveWallet(client, uid, nextWallet);
+        await insertLedger(client, uid, 'wallet', -price, 'asset_purchase', reference,
+          { assetId, slot, price, usedExpirable: useExpirable, at });
+      }
+      p.vipExp = Math.min(999999999999, Math.max(0, integer(p.vipExp)) + price);
+      if (p.noble) p.nobleExp = Math.min(999999999999, Math.max(0, integer(p.nobleExp)) + price);
+      if (activityDay && p.activityDay !== activityDay) { p.activityDay = activityDay; p.activity = 0; }
+      const activity = Math.max(0, Math.min(100, integer(source.activityDelta, 1)));
+      p.activity = Math.min(9999, Math.max(0, integer(p.activity)) + activity);
+      p.activityPoints = Math.min(999999999, Math.max(0, integer(p.activityPoints)) + activity);
+      p.gloryExp = Math.min(999999999999, Math.max(0, integer(p.gloryExp)) + activity);
+      const tiers = [20, 50, 100, 200];
+      let tier = 0;
+      for (let i = 0; i < tiers.length; i++) if (p.activity >= tiers[i]) tier = i + 1;
+      p.chestTier = Math.max(0, integer(p.chestTier), tier);
+      inventory.owned.push(assetId);
+      const nextWallet = { ...wallet, diamonds: nextDiamonds,
+        expirable_diamonds: nextExpirable, expire_at: nextExpirable > 0 ? current.expireAt : 0 };
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'asset_bought', 'pending', $2::jsonb, 0, now(), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`asset_buy:${uid}:${assetId}:${requestKey}`,
+          JSON.stringify({ uid, assetId, slot, price, at })]);
+      return { ok: true, duplicate: false,
+        asset: { id: assetId, slot, name, icon, price, description, source: assetSource },
+        inventory: clone(inventory), wallet: { ...walletViewRow(nextWallet), available: nextDiamonds + nextExpirable },
+        profile: { vipExp: p.vipExp, nobleExp: Math.max(0, integer(p.nobleExp)), activity: p.activity,
+          activityPoints: p.activityPoints, gloryExp: p.gloryExp, chestTier: p.chestTier } };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -1511,7 +1624,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
