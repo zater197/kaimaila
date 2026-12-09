@@ -117,7 +117,13 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         // 本机 USB 联调默认走 adb reverse；局域网测试可在设置中改为 ws://电脑IP:3000。
         // 旧安装若还留有历史远程托管地址，自动迁移到本机，避免客户端继续访问旧服务。
         String savedServer = sp.getString("server", "");
-        if (savedServer.isEmpty() || savedServer.toLowerCase(java.util.Locale.ROOT).startsWith("wss://")) {
+        // 旧版本机联调曾使用 3100；当前自有服务端统一监听 3000。
+        // 迁移旧地址，避免 APK 安装后悄悄反复重连一个不存在的端口，
+        // 导致房间/关系等页面看起来能点、实际请求却没有到达服务端。
+        boolean legacyLocalPort = "ws://127.0.0.1:3100".equalsIgnoreCase(savedServer.trim());
+        if (savedServer.isEmpty()
+                || savedServer.toLowerCase(java.util.Locale.ROOT).startsWith("wss://")
+                || legacyLocalPort) {
             savedServer = "ws://127.0.0.1:3000";
             sp.edit().putString("server", savedServer).apply();
         }
