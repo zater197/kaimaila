@@ -44,6 +44,7 @@ function atomicRingDrop() { return Promise.resolve({ ok: false, err: 'local adap
 function atomicAuctionBid() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database auction bid flow' }); }
 function atomicAuctionCancel() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database auction cancel flow' }); }
 function atomicAuctionSettle() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database auction settle flow' }); }
+function atomicGuardSet() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database guard flow' }); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
@@ -148,6 +149,7 @@ const localAdapter = {
   atomicRingBind, atomicRingUpgrade, drainOutbox,
   atomicRingDrop,
   atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
+  atomicGuardSet,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };

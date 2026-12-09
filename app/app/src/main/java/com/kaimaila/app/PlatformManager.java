@@ -210,7 +210,8 @@ public final class PlatformManager {
     }
     public void nobleOpen() { send("noble_open", null); }
     public void guardSet(String publicId, int days) {
-        try { send("guard_set", new JSONObject().put("publicId", publicId).put("days", days)); } catch (Exception ignored) {}
+        try { send("guard_set", new JSONObject().put("publicId", publicId).put("days", days)
+                .put("clientOrderId", java.util.UUID.randomUUID().toString())); } catch (Exception ignored) {}
     }
     public void mentorApply(String publicId) { try { send("mentor_apply", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
     public void mentorAccept(String publicId) { try { send("mentor_accept", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }

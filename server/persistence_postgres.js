@@ -42,6 +42,7 @@ function unavailable(reason) {
     atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
     getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, atomicRingDrop: reject,
     atomicAuctionBid: reject, atomicAuctionCancel: reject, atomicAuctionSettle: reject,
+    atomicGuardSet: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -966,6 +967,66 @@ function create(pool, options = {}) {
     });
   }
 
+  async function atomicGuardSet(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const fromUid = text(source.fromUid || source.uid, 128);
+    const toUid = text(source.toUid || source.targetUid, 128);
+    const fromPublicId = text(source.fromPublicId || source.publicId, 128);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const days = integer(source.days, 0);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!fromUid || !toUid || fromUid === toUid || !requestKey || ![1, 7, 30].includes(days)) {
+      return { ok: false, err: 'guard input invalid' };
+    }
+    const relationKey = pairKey(fromUid, toUid);
+    const cost = days * 100;
+    return transaction(async client => {
+      await ensureUser(client, fromUid, fromPublicId || fromUid);
+      await ensureUser(client, toUid, text(source.toPublicId, 128) || toUid);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.guards || typeof platform.guards !== 'object') platform.guards = {};
+      const existing = platform.guards[relationKey];
+      const idempotencyKey = `guard_set:${relationKey}:${requestKey}`;
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'guard_set' AND actor_user_id = $1 AND request_key = $2`,
+        [fromUid, idempotencyKey]);
+      const wallet = await lockedWallet(client, fromUid);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, guard: existing ? clone(existing) : null, wallet: walletViewRow(wallet) };
+      }
+      const currentUntil = existing ? Math.max(0, Number(existing.until) || 0) : 0;
+      const guard = existing || (platform.guards[relationKey] = {
+        from: fromUid, to: toUid, until: 0,
+      });
+      if (integer(wallet.diamonds) < cost) return { ok: false, err: '钻石不足' };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('guard_set', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [fromUid, idempotencyKey, hash(relationKey + ':' + days + ':' + currentUntil, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, guard: clone(guard), wallet: walletViewRow(wallet) };
+      }
+      const nextUntil = Math.max(currentUntil, at) + days * 86400000;
+      guard.until = nextUntil;
+      const nextWallet = { ...wallet, diamonds: integer(wallet.diamonds) - cost };
+      await saveWallet(client, fromUid, nextWallet);
+      const reference = `guard:${fromUid}:${toUid}:${requestKey}`;
+      await insertLedger(client, fromUid, 'diamonds', -cost, 'guard_purchase', reference,
+        { fromUid, toUid, days, until: nextUntil });
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'guard_set', 'pending', $2::jsonb, 0, now(), now())`,
+        [`guard_set:${relationKey}:${requestKey}`,
+          JSON.stringify({ fromUid, toUid, relationKey, days, cost, until: nextUntil })]);
+      return { ok: true, duplicate: false, guard: clone(guard), wallet: walletViewRow(nextWallet), cost, until: nextUntil };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -1389,6 +1450,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
+    atomicGuardSet,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

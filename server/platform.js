@@ -1851,6 +1851,27 @@ function guardSet(from, to, days) {
   store.saveSoon();
   return { ok: true, until: g.until, cost };
 }
+
+async function guardSetAsync(from, to, days, requestKey) {
+  if (persistence.remoteAuthoritative !== true || typeof persistence.atomicGuardSet !== 'function') {
+    return guardSet(from, to, days);
+  }
+  const a = String(from || ''), b = String(to || ''), key = String(requestKey || '').trim();
+  if (!a || !b || a === b) return { err: '守护对象无效' };
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的守护请求号重试' };
+  const result = await persistence.atomicGuardSet({
+    fromUid: a, toUid: b, fromPublicId: PublicId.publicIdOf(store, a),
+    toPublicId: PublicId.publicIdOf(store, b), days, requestKey: key,
+  });
+  if (!result || !result.ok) return result || { err: '守护设置失败' };
+  if (result.guard) P().guards[key2(a, b)] = result.guard;
+  if (result.wallet) syncWalletProjection(a, result.wallet);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, until: Number(result.until || (result.guard && result.guard.until)) || 0,
+    cost: Number(result.cost) || Math.trunc(Number(days) || 0) * 100, wallet: Gift.view(a) };
+}
 function guardView(uid) {
   const list = [];
   for (const g of Object.values(P().guards)) {
@@ -1933,7 +1954,7 @@ module.exports = {
   familyTaskTick, FAMILY_TASKS, FAMILY_SPIN_REWARDS,
   grantActivityReward,
   // 守护
-  guardSet, guardView,
+  guardSet, guardSetAsync, guardView,
   // 称号
   titleWear, titleGrant,
   // 贵族
@@ -2394,8 +2415,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'guard_set': {
-        const r = guardSet(s.id, targetUser(), m.days);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'guard_set_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => guardSetAsync(s.id, targetUser(), m.days, m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'guard_set_failed', msg: r.err } : { t: 'guard_set_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'guard_set_failed', msg: '守护设置失败' }));
+          s.guardSetTail = (s.guardSetTail || Promise.resolve()).then(work);
+        } else {
+          const r = guardSet(s.id, targetUser(), m.days);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'guard_set_ok', ...r });
+        }
         return true;
       }
       case 'title_wear': {
