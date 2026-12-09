@@ -759,12 +759,19 @@ function leaveRoom(ws, silent = false) {
   if (!room || !s) return;
   const leavingMember = room.members.get(s.id);
   const joinedAt = leavingMember && Number(leavingMember.joinedAt) || Date.now();
+  const leftAt = Date.now();
   // 关系链只从真实房间事件生成：不信任客户端自报“玩过/时长”。
   for (const [peerId, peer] of room.members) {
     if (peerId === s.id || String(peerId).startsWith('bot_')) continue;
+    const peerJoinedAt = Number(peer && peer.joinedAt) || leftAt;
+    const overlapSeconds = Math.max(0, Math.floor((leftAt - Math.max(joinedAt, peerJoinedAt)) / 1000));
     try {
-      store.recordPlay(s.id, peerId, room.kind, room.name,
-        Math.max(0, Math.floor((Date.now() - joinedAt) / 1000)));
+      store.recordPlay(s.id, peerId, room.kind, room.name, overlapSeconds);
+      // 同房至少 5 分钟才进入亲密成长；拉黑任一方向后不再生成新的关系增长。
+      if (overlapSeconds >= 5 * 60
+          && !store.isBlocked(s.id, peerId) && !store.isBlocked(peerId, s.id)) {
+        Platform.addIntimacy(s.id, peerId, Math.min(12, Math.floor(overlapSeconds / (5 * 60))), 'room_time');
+      }
     } catch (_) {}
   }
   // 陪伴房奖励只在离房结算，时长来自服务端 joinedAt。

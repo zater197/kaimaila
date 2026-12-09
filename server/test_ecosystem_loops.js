@@ -43,6 +43,12 @@ ok(P.viewProfile('loopCompA').temporaryAssets.some(x => x.id === 'companion_nigh
 const compDup = P.companionSessionEnd('loopCompA', 'compRoom', 3600, ['loopCompB']);
 ok(compDup.rewards.length === 0, '同一任务日陪伴奖励不可重复领取');
 
+// 关系成长来自真实同房时长，并有每日上限，避免反复进出房间刷亲密值。
+const roomRelation = P.addIntimacy('loopRoomA', 'loopRoomB', 12, 'room_time');
+P.addIntimacy('loopRoomA', 'loopRoomB', 12, 'room_time');
+ok(roomRelation && P.relationView('loopRoomA', 'loopRoomB').score === 12,
+  '同房亲密值按服务端计时且每日封顶');
+
 // 2. 房间升级后才能发点赞宝箱；贡献满额后按参与者领取且不可重复。
 const roomId = 'loopLikeRoom';
 P.addRoomExp(roomId, 1500);

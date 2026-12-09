@@ -1131,11 +1131,21 @@ function addIntimacy(a, b, delta, reason) {
   const k = key2(a, b);
   let r = P().relations[k];
   if (!r) r = P().relations[k] = { a: String(a), b: String(b), score: 0, days: 0, last: '', signedIn: '', giftSent: 0, giftRecv: 0 };
-  r.score += Math.trunc(delta);
+  let applied = Math.trunc(delta);
+  // 同房时长是关系增长的自然来源，但必须有每日上限，避免反复进出房间刷亲密值。
+  if (reason === 'room_time') {
+    const d = dayKey();
+    if (r.roomTimeDay !== d) { r.roomTimeDay = d; r.roomTimePoints = 0; }
+    const roomCap = 12;
+    applied = Math.max(0, Math.min(applied, roomCap - (Number(r.roomTimePoints) || 0)));
+    r.roomTimePoints = (Number(r.roomTimePoints) || 0) + applied;
+  }
+  if (applied <= 0) return r;
+  r.score += applied;
   // 同日只算一次「天数」，防刷
   const d = dayKey();
   if (r.last !== d) { r.days += 1; r.last = d; }
-  if (reason === 'gift') r.giftSent += Math.trunc(delta);
+  if (reason === 'gift') r.giftSent += applied;
   store.saveSoon();
   return r;
 }
