@@ -1743,6 +1743,118 @@ function companionStatus(uid, roomId, durationSec, peerIds) {
   };
 }
 
+function planFamilyTaskTick(uid, action, n) {
+  const f = familyOf(uid);
+  if (!f) return null;
+  const expectedFamilyState = cloneValue(familyTaskState(f.id));
+  const nextFamilyState = cloneValue(expectedFamilyState);
+  const day = taskDayKey();
+  if (nextFamilyState.day !== day) {
+    nextFamilyState.day = day; nextFamilyState.signins = {}; nextFamilyState.members = {};
+  }
+  if (!nextFamilyState.signins || typeof nextFamilyState.signins !== 'object') nextFamilyState.signins = {};
+  if (!nextFamilyState.members || typeof nextFamilyState.members !== 'object') nextFamilyState.members = {};
+  nextFamilyState.coins = Math.max(0, Number(nextFamilyState.coins || 0));
+  nextFamilyState.spins = Math.max(0, Number(nextFamilyState.spins || 0));
+  const user = String(uid), delta = Math.max(0, Math.min(20, Math.floor(Number(n) || 1)));
+  const member = nextFamilyState.members[user] || (nextFamilyState.members[user] = { done: {}, claimed: {} });
+  if (!member.done || typeof member.done !== 'object') member.done = {};
+  if (!member.claimed || typeof member.claimed !== 'object') member.claimed = {};
+  const task = FAMILY_TASKS.find(x => x.id === String(action));
+  if (!task) return null;
+  member.done[task.id] = Math.min(task.target, (Number(member.done[task.id]) || 0) + delta);
+  if (member.done[task.id] >= task.target && !member.claimed[task.id]) {
+    member.claimed[task.id] = Date.now();
+    nextFamilyState.coins = Math.min(999999, nextFamilyState.coins + task.coins);
+  }
+  return { familyId: f.id, expectedFamilyState, nextFamilyState,
+    taskId: task.id, progress: member.done[task.id], target: task.target,
+    coins: nextFamilyState.coins };
+}
+
+function planCompanionSessionEnd(uid, roomId, durationSec, peerIds, at = Date.now(), requestId = '') {
+  const id = String(uid || ''), peers = Array.isArray(peerIds)
+    ? peerIds.map(String).filter(x => x && x !== id && !x.startsWith('bot_')) : [];
+  const replay = dailyRewardReplay(id, requestId);
+  if (replay) return { ok: true, replay: true, response: replay };
+  const seconds = Math.max(0, Math.min(24 * 3600, Math.floor(Number(durationSec) || 0)));
+  const status = companionStatus(id, roomId, seconds, peers);
+  if (!status.ok || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds) {
+    return { ...status, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
+  }
+  const expectedProfile = cloneValue(profile(id));
+  const nextProfile = cloneValue(expectedProfile);
+  if (!nextProfile.companionRewards || typeof nextProfile.companionRewards !== 'object') nextProfile.companionRewards = {};
+  if (!nextProfile.temporaryAssets || typeof nextProfile.temporaryAssets !== 'object') nextProfile.temporaryAssets = {};
+  const day = taskDayKey();
+  const claimed = nextProfile.companionRewards[day] || (nextProfile.companionRewards[day] = {});
+  const rewards = [];
+  for (const milestone of COMPANION_MILESTONES) {
+    if (seconds < milestone.seconds || claimed[milestone.id]) continue;
+    claimed[milestone.id] = { at, roomId: String(roomId), partner: peers[0] };
+    const reward = { id: milestone.id, name: milestone.name, item: milestone.item,
+      diamonds: milestone.reward };
+    if (milestone.frame) {
+      const frame = { id: milestone.frame, name: milestone.item, type: 'frame',
+        expiresAt: at + COMPANION_FRAME_TTL_MS };
+      nextProfile.temporaryAssets[milestone.frame] = frame;
+      reward.asset = frame;
+    }
+    rewards.push(reward);
+    const state = missionState(nextProfile);
+    const mission = missionCatalog(id, nextProfile).find(x => x.id === milestone.id);
+    if (mission) state.done[milestone.id] = Math.min(mission.target,
+      (state.done[milestone.id] || 0) + 1);
+    touchActivityProfile(nextProfile, milestone.id === 'companion5' ? 5 : 2);
+  }
+  const familyPlan = rewards.length ? planFamilyTaskTick(id, 'companion', 1) : null;
+  if (rewards.length) nextProfile.companionDays = (Number(nextProfile.companionDays) || 0) + 1;
+  const rewardDiamonds = rewards.reduce((sum, item) => sum + Math.max(0, Number(item.diamonds) || 0), 0);
+  return { ok: true, status, expectedProfile, nextProfile, familyPlan, rewards,
+    reward: { diamonds: rewardDiamonds },
+    response: { ...status, rewards, requestId: String(requestId || '') } };
+}
+
+async function companionRewardRemote(uid, roomId, durationSec, peerIds) {
+  const firstPlan = planCompanionSessionEnd(uid, roomId, durationSec, peerIds, Date.now(), '');
+  if (!firstPlan || !firstPlan.ok || !firstPlan.rewards || !firstPlan.rewards.length) return firstPlan;
+  const milestoneKey = firstPlan.rewards.map(item => item.id).join('_');
+  const digest = crypto.createHash('sha256').update(`${uid}|${roomId}|${taskDayKey()}|${milestoneKey}`).digest('hex').slice(0, 32);
+  const requestId = `companion_${digest}`;
+  const plan = planCompanionSessionEnd(uid, roomId, durationSec, peerIds, Date.now(), requestId);
+  if (!plan || !plan.ok) return plan || { err: '陪伴奖励计划失败' };
+  if (plan.replay) {
+    return { ...companionStatus(uid, roomId, durationSec, peerIds),
+      rewards: Array.isArray(plan.response && plan.response.rewards) ? plan.response.rewards : [], duplicate: true };
+  }
+  const familyPlan = plan.familyPlan;
+  const result = await persistence.atomicCompanionReward({
+    uid: String(uid), publicId: PublicId.publicIdOf(store, uid), requestKey: requestId,
+    expectedProfile: plan.expectedProfile, nextProfile: plan.nextProfile,
+    reward: plan.reward, response: plan.response, at: Date.now(),
+    familyId: familyPlan && familyPlan.familyId,
+    expectedFamilyState: familyPlan && familyPlan.expectedFamilyState,
+    nextFamilyState: familyPlan && familyPlan.nextFamilyState,
+    metadata: { roomId: String(roomId), partnerPublicId: PublicId.publicIdOf(store, plan.rewards[0] && plan.rewards[0].partner || peerIds[0]) },
+  });
+  if (!result || !result.ok) return result || { err: '陪伴奖励失败' };
+  P().profiles[String(uid)] = cloneValue(result.profile || plan.nextProfile);
+  if (familyPlan && result.familyState) {
+    if (!P().familyTasks || typeof P().familyTasks !== 'object') P().familyTasks = {};
+    P().familyTasks[String(familyPlan.familyId)] = cloneValue(result.familyState);
+  }
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(uid, result.wallet);
+  syncWalletProjection(uid, result.wallet, { persist: false });
+  store.saveSoon();
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  const wallet = result.wallet || Gift.view(uid);
+  const rewards = Array.isArray(base.rewards) ? base.rewards.map(item => ({ ...item,
+    expirable: wallet.expirable, expireAt: wallet.expireAt })) : [];
+  const refreshed = companionStatus(uid, roomId, durationSec, peerIds);
+  return { ...refreshed, rewards, duplicate: !!result.duplicate };
+}
+
 // 陪伴房离开/在线结算时调用：joinedAt 在 server.js 计算，客户端没有可控的计时入口。
 function companionSessionEnd(uid, roomId, durationSec, peerIds) {
   const status = companionStatus(uid, roomId, durationSec, peerIds);
@@ -1751,6 +1863,13 @@ function companionSessionEnd(uid, roomId, durationSec, peerIds) {
   const seconds = status.seconds;
   if (!status.ok || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds)
     return { ...status, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
+  if (persistence.remoteAuthoritative === true && typeof persistence.atomicCompanionReward === 'function') {
+    return enqueueActivityMutation(id, () => companionRewardRemote(id, roomId, seconds, peers));
+  }
+  return companionSessionEndLocal(id, roomId, seconds, peers);
+}
+
+function companionSessionEndLocal(id, roomId, seconds, peers) {
   const p = profile(id), day = taskDayKey();
   const claimed = p.companionRewards[day] || (p.companionRewards[day] = {});
   const rewards = [];

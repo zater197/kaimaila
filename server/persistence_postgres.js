@@ -49,6 +49,7 @@ function unavailable(reason) {
     atomicProfileUpdate: reject,
     atomicActivityReward: reject,
     atomicDailyReward: reject,
+    atomicCompanionReward: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1487,13 +1488,22 @@ function create(pool, options = {}) {
     const diamonds = integer(reward.diamonds, 0);
     const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
     if (!uid || !publicId || !requestKey || !nextProfile
-      || !['sign', 'mission', 'chest'].includes(operation)
+      || !['sign', 'mission', 'chest', 'companion'].includes(operation)
       || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)
       || diamonds <= 0 || diamonds > 1000000) {
       return { ok: false, err: '每日奖励事务参数无效' };
     }
     const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
-    const idempotencyKey = `daily_reward:${operation}:${requestKey}`;
+    const scope = operation === 'companion' ? 'companion_reward' : 'daily_reward';
+    const idempotencyKey = `${scope}:${operation}:${requestKey}`;
+    const eventType = operation === 'companion' ? 'companion_rewarded' : 'daily_rewarded';
+    const eventRef = `${scope}:${uid}:${requestKey}`;
+    const metadata = source.metadata && typeof source.metadata === 'object' ? clone(source.metadata) : {};
+    const familyId = text(source.familyId, 128);
+    const expectedFamilyState = source.expectedFamilyState && typeof source.expectedFamilyState === 'object'
+      ? source.expectedFamilyState : null;
+    const nextFamilyState = source.nextFamilyState && typeof source.nextFamilyState === 'object'
+      ? clone(source.nextFamilyState) : null;
     return transaction(async client => {
       await ensureUser(client, uid, publicId);
       const payload = await lockedAppProjection(client);
@@ -1501,22 +1511,35 @@ function create(pool, options = {}) {
       if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') {
         payload.platform.profiles = {};
       }
+      if (familyId) {
+        if (!payload.platform.familyTasks || typeof payload.platform.familyTasks !== 'object') {
+          payload.platform.familyTasks = {};
+        }
+        if (!nextFamilyState || !expectedFamilyState) {
+          return { ok: false, err: '联盟任务状态缺失，请刷新后重试' };
+        }
+      }
       const currentProfile = payload.platform.profiles[uid]
         && typeof payload.platform.profiles[uid] === 'object'
         ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const currentFamilyState = familyId ? (payload.platform.familyTasks[familyId] || {}) : null;
       const already = await client.query(
         `SELECT response_payload FROM km_idempotency_keys
-          WHERE scope = 'daily_reward' AND actor_user_id = $1 AND request_key = $2
+          WHERE scope = '${scope}' AND actor_user_id = $1 AND request_key = $2
           FOR UPDATE`, [uid, requestKey]);
       const wallet = await lockedWallet(client, uid);
       if (already.rows && already.rows[0]) {
         const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
           ? already.rows[0].response_payload : responseBase;
         return { ok: true, duplicate: true, responsePayload: clone(stored),
-          profile: clone(currentProfile), wallet: walletViewRow(wallet) };
+          profile: clone(currentProfile), familyState: familyId ? clone(currentFamilyState) : null,
+          wallet: walletViewRow(wallet) };
       }
       if (digest(currentProfile) !== digest(expectedProfile)) {
         return { ok: false, err: '每日奖励状态已变化，请刷新后重试' };
+      }
+      if (familyId && digest(currentFamilyState) !== digest(expectedFamilyState)) {
+        return { ok: false, err: '联盟任务状态已变化，请刷新后重试' };
       }
       const current = walletViewRow(wallet);
       const nextExpireAt = current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000;
@@ -1534,7 +1557,7 @@ function create(pool, options = {}) {
       const inserted = await client.query(
         `INSERT INTO km_idempotency_keys
            (scope, actor_user_id, request_key, response_digest, response_payload)
-         VALUES ('daily_reward', $1, $2, $3, $4::jsonb)
+         VALUES ('${scope}', $1, $2, $3, $4::jsonb)
          ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
          RETURNING request_key`, [uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
           JSON.stringify(responsePayload)]);
@@ -1549,13 +1572,14 @@ function create(pool, options = {}) {
       if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
         .forEach(key => delete nextProfile.dailyRewardRequests[key]);
       payload.platform.profiles[uid] = nextProfile;
+      if (familyId) payload.platform.familyTasks[familyId] = nextFamilyState;
       await saveWallet(client, uid, nextWallet);
       const txId = 'tx_' + hash(idempotencyKey);
       const reference = `${idempotencyKey}:expirable`;
       await client.query(
         `INSERT INTO km_wallet_transactions
            (tx_id, idempotency_key, kind, source, status, occurred_at)
-         VALUES ($1, $2, 'daily_reward', 'platform', 'posted', to_timestamp($3 / 1000.0))
+         VALUES ($1, $2, '${operation === 'companion' ? 'companion_reward' : 'daily_reward'}', 'platform', 'posted', to_timestamp($3 / 1000.0))
          ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
       await client.query(
         `INSERT INTO km_wallet_entries
@@ -1563,18 +1587,23 @@ function create(pool, options = {}) {
          VALUES ($1, $2, $3, 'expirable', $4, $5, $6::jsonb, to_timestamp($7 / 1000.0))
          ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
         ['wl_' + hash(reference), txId, uid, diamonds, reference,
-          JSON.stringify({ operation, requestKey, at }), at]);
+          JSON.stringify({ operation, requestKey, at, ...metadata }), at]);
       await client.query(
         `INSERT INTO km_event_outbox
            (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
-         VALUES ($1, 'daily_rewarded', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         VALUES ($1, '${eventType}', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
          ON CONFLICT (event_ref) DO NOTHING`,
-        [`daily_reward:${uid}:${requestKey}`,
-          JSON.stringify({ uid, publicId, operation, requestKey, diamonds }), at]);
+        [eventRef,
+          JSON.stringify({ uid, publicId, operation, requestKey, diamonds, ...metadata }), at]);
       await saveLockedAppProjection(client, payload);
       return { ok: true, duplicate: false, responsePayload,
-        profile: clone(nextProfile), wallet: granted.wallet };
+        profile: clone(nextProfile), familyState: familyId ? clone(nextFamilyState) : null,
+        wallet: granted.wallet };
     });
+  }
+
+  async function atomicCompanionReward(input = {}) {
+    return atomicDailyReward({ ...input, operation: 'companion' });
   }
 
   /**
@@ -2000,7 +2029,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

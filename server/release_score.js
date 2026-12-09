@@ -74,6 +74,7 @@ const SUITES = [
   ['资料规则', 'test_profile_rules.js'],
   ['PostgreSQL 活动奖励事务', 'test_activity_postgres.js'],
   ['PostgreSQL 每日奖励事务', 'test_daily_rewards_postgres.js'],
+  ['PostgreSQL 陪伴房奖励事务', 'test_companion_postgres.js'],
   ['资料同步', 'test_profile_sync.js'],
   ['客服工单', 'test_ops_support.js'],
   ['管理员审核', 'test_admin_moderation.js'],

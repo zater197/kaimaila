@@ -735,9 +735,11 @@ function settleActiveCompanionRooms() {
         const status = Platform.companionStatus(member.id, room.id, seconds, memberPeers);
         member.ws.send(JSON.stringify({ t: 'companion_status', ...status }));
         const reward = Platform.companionSessionEnd(member.id, room.id, seconds, memberPeers);
-        if (reward && reward.rewards && reward.rewards.length) {
-          member.ws.send(JSON.stringify({ t: 'companion_reward', ...reward }));
-        }
+        Promise.resolve(reward).then(result => {
+          if (result && result.rewards && result.rewards.length) {
+            member.ws.send(JSON.stringify({ t: 'companion_reward', ...result }));
+          }
+        }).catch(e => console.error('[companion] active reward failed:', e.message));
       } catch (e) { console.error('[companion] active settle failed:', e.message); }
     }
   }
@@ -829,9 +831,11 @@ function leaveRoom(ws, silent = false) {
     try {
       const reward = Platform.companionSessionEnd(s.id, room.id,
         Math.max(0, Math.floor((Date.now() - overlapStartedAt) / 1000)), peers);
-      if (reward && reward.rewards && reward.rewards.length) {
-        ws.send(JSON.stringify({ t: 'companion_reward', ...reward }));
-      }
+      Promise.resolve(reward).then(result => {
+        if (result && result.rewards && result.rewards.length) {
+          ws.send(JSON.stringify({ t: 'companion_reward', ...result }));
+        }
+      }).catch(e => console.error('[companion] settle failed:', e.message));
     } catch (e) { console.error('[companion] settle failed:', e.message); }
     room.companionPeerHistory.delete(s.id);
   }

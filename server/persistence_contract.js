@@ -48,6 +48,7 @@ const REQUIRED_METHODS = [
   'atomicProfileUpdate',
   'atomicActivityReward',
   'atomicDailyReward',
+  'atomicCompanionReward',
   'drainOutbox',
 ];
 
