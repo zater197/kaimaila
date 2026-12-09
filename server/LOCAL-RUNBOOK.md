@@ -6,6 +6,8 @@
 
 陪伴房奖励在远端模式下走 `atomicCompanionReward`：服务端依据房间生命周期计算的真实重叠时长生成计划，将限时钻、临时头像框、陪伴任务、活跃度和联盟任务状态一次提交；只有事务成功后房间才向客户端发送 `companion_reward`。专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
+房间点赞宝箱在远端模式下走 `atomicRoomLikeChestClaim`：服务端校验参与者、宝箱版本和领取状态，锁定房间投影与钱包，把限时钻、请求回放、流水和 `room_like_chest_claimed` outbox 一次提交；只有事务成功后才向客户端确认领取。专项 `9/9`，不代表真实 PostgreSQL 已连接。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
