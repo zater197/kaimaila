@@ -32,9 +32,11 @@ const Security = require('./security_log');
 const RtcCredentials = require('./rtc_credentials');
 const ProcessLock = require('./process_lock');
 const DeploymentGuard = require('./deployment_guard');
+const ReportService = require('./report_service');
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+const roomReportRateHits = new Map();
 const deploymentGate = DeploymentGuard.check();
 if (!deploymentGate.ok) {
   console.error('[deployment] refused to start:', deploymentGate.detail);
@@ -945,6 +947,26 @@ function allowChat(s) {
   return true;
 }
 
+/** 每个账号每分钟最多提交 5 次房间举报；跨重连共享进程内窗口。 */
+function allowRoomReport(uid) {
+  const key = String(uid || '');
+  if (!key) return false;
+  const now = Date.now();
+  const hits = (roomReportRateHits.get(key) || []).filter(at => now - at < 60000);
+  if (hits.length >= 5) {
+    roomReportRateHits.set(key, hits);
+    return false;
+  }
+  hits.push(now);
+  roomReportRateHits.set(key, hits);
+  if (roomReportRateHits.size > 5000) {
+    for (const [actor, times] of roomReportRateHits) {
+      if (!times.some(at => now - at < 60000)) roomReportRateHits.delete(actor);
+    }
+  }
+  return true;
+}
+
 /**
  * 所有会被广播的文字先过服务端闸门。
  * 审计只保留 uid/房间/频道/分类/摘要，不把原文写入安全日志或举报快照；
@@ -961,12 +983,13 @@ function moderateText(ws, s, room, source, channel) {
     category: decision.category, length: decision.length, digest: decision.digest };
   const recorded = Security.record(eventType, severity, ws, detail);
   // 一次审核事件只建一条队列记录，Security.record 的 15 秒节流防止刷屏撑爆后台。
-  if (recorded && store && typeof store.addReport === 'function') {
-    store.addReport(s.id, roomId ? `room:${roomId}` : 'platform', `内容安全：${decision.reason}`,
+  if (recorded) {
+    void ReportService.create(s.id, roomId ? `room:${roomId}` : 'platform', `内容安全：${decision.reason}`,
       `${channel || 'room'} 内容审核`, {
-        roomId, orgId: process.env.KM_ORG_ID || 'kaimaila',
-        category: decision.category, source: 'content_policy', risk: blocked ? 'high' : 'review',
-      });
+        roomId, category: decision.category, source: 'content_policy', risk: blocked ? 'high' : 'review',
+      }, `policy_${crypto.randomBytes(16).toString('hex')}`).catch(() =>
+        Security.record('report_persist_failed', 'critical', ws,
+          { uid: s.id, roomId, category: decision.category, source: 'room_content_policy' }));
   }
   try { ws.send(JSON.stringify({ t: 'err', code: blocked ? 'content_blocked' : 'content_review', msg: decision.userMessage })); } catch (_) {}
   return null;
@@ -2175,13 +2198,28 @@ function handle(ws, s, m) {
     case 'room_report': {
       const room = roomOf(ws);
       if (!room) { ws.send(JSON.stringify({ t: 'err', msg: '请先进入房间' })); break; }
+      if (!allowRoomReport(s.id)) {
+        ws.send(JSON.stringify({ t: 'err', code: 'rate_limited', msg: '举报操作太频繁，请稍后再试' }));
+        break;
+      }
       const reason = String(m.reason || '其他').slice(0, 80);
       const context = String(m.context || `房间 ${room.id} · ${room.name}`).slice(0, 120);
-      const rec = store.addReport(s.id, `room:${room.id}`, reason, context, {
-        roomId: room.id, orgId: process.env.KM_ORG_ID || 'kaimaila', category: 'room', requestId: m.requestId,
+      ReportService.create(s.id, `room:${room.id}`, reason, context, {
+        roomId: room.id, category: 'room', source: 'user_report', risk: 'review',
+      }, m.requestId || m.clientOrderId).then(rec => {
+        if (!rec || !rec.ok) {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'err', code: 'report_failed',
+            msg: rec && rec.err || '举报提交失败，请稍后重试' }));
+          return;
+        }
+        Security.record('room_report', 'warn', ws, { uid: s.id, roomId: room.id, reportId: rec.reportId });
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'room_report_ok', reportId: rec.reportId,
+          duplicate: !!rec.duplicate, msg: '举报已提交，平台会进入审核队列' }));
+      }).catch(() => {
+        Security.record('report_persist_failed', 'critical', ws, { uid: s.id, roomId: room.id, source: 'room_report' });
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'err', code: 'report_failed',
+          msg: '举报提交失败，请稍后重试' }));
       });
-      ws.send(JSON.stringify({ t: 'room_report_ok', reportId: rec.reportId, duplicate: !!rec.duplicate,
-        msg: '举报已提交，平台会进入审核队列' }));
       break;
     }
     // ---------------- 房主麦位管理：禁麦 / 踢人（参考 NEChatroom / sealmic 麦位管理） ----------------

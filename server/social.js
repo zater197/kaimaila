@@ -14,6 +14,7 @@ const Gift = require('./gift');
 const Platform = require('./platform');
 const ContentPolicy = require('./content_policy');
 const persistence = require('./persistence');
+const ReportService = require('./report_service');
 
 /* 写操作频控：按连接维护滑动窗口。
  * 点赞/评论/DM 这类高频动作以前每次都触发 store.saveMoments() 全量云写，
@@ -772,11 +773,16 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         length: decision.length, digest: decision.digest,
       });
     if (recorded) {
-      store.addReport(s.id, target || (s.roomId ? `room:${s.roomId}` : 'platform'),
-        `内容安全：${decision.reason}`, `${channel || 'social'} 内容审核`, {
-          roomId: s.roomId || '', orgId: process.env.KM_ORG_ID || 'kaimaila',
-          category: decision.category, source: 'content_policy', risk: blocked ? 'high' : 'review',
-        });
+      const reportTarget = target || (s.roomId ? `room:${s.roomId}` : 'platform');
+      const reportOptions = {
+        roomId: s.roomId || '', category: decision.category, source: 'content_policy',
+        risk: blocked ? 'high' : 'review',
+      };
+      // 内容审核也走统一举报入口；策略审核事件采用一次性 requestId。
+      void ReportService.create(s.id, reportTarget, `内容安全：${decision.reason}`,
+        `${channel || 'social'} 内容审核`, reportOptions, `policy_${crypto.randomBytes(16).toString('hex')}`)
+        .catch(() => security.record('report_persist_failed', 'critical', ws,
+          { uid: s.id, roomId: s.roomId || '', category: decision.category, source: 'content_policy' }));
     }
     try { ws.send(JSON.stringify({ t: 'err', code: blocked ? 'content_blocked' : 'content_review', msg: decision.userMessage })); } catch (_) {}
     return null;
@@ -1059,14 +1065,36 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const reason = String(m.reason || '其他').slice(0, 80);
         const context = String(m.context || '').slice(0, 120);
         if (!to || to === s.id) return true;
-        const rec = store.addReport(s.id, to, reason, context, {
-          roomId: s.roomId || '',
-          orgId: process.env.KM_ORG_ID || 'kaimaila',
-          requestId: m.requestId,
-        });
-        security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
-        ws.send(JSON.stringify({ t: 'report_ok', toPublicId: publicActorId(to), reportId: rec.reportId,
-          duplicate: !!rec.duplicate, msg: '举报已提交，平台会进行核查' }));
+        const mappedTarget = store.state.platform && store.state.platform.publicIds
+          && store.state.platform.publicIds.byUid && store.state.platform.publicIds.byUid[to];
+        const knownTarget = !!mappedTarget || !!store.getProfile(to) || !!findSession(sessions, to)
+          || !!(bots && bots.isBot(to));
+        if (!knownTarget) {
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个用户' }));
+          return true;
+        }
+        const targetPublicId = publicActorId(to);
+        const finishReport = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'report_failed', msg: result && result.err || '举报提交失败，请稍后重试' }));
+            return;
+          }
+          if (!result.duplicate) security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
+          ws.send(JSON.stringify({ t: 'report_ok', toPublicId: targetPublicId, reportId: result.reportId,
+            duplicate: !!result.duplicate, msg: '举报已提交，平台会进行核查' }));
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicReportCreate === 'function') {
+          enqueueRelationMutation(s.id, () => ReportService.create(s.id, to, reason, context,
+            { roomId: s.roomId || '', category: 'user', source: 'user_report', risk: 'review' },
+            m.requestId || m.clientOrderId, targetPublicId)
+            .then(finishReport).catch(() => finishReport({ err: '举报提交失败，请稍后重试' })));
+        } else {
+          const rec = store.addReport(s.id, to, reason, context, {
+            roomId: s.roomId || '', orgId: process.env.KM_ORG_ID || 'kaimaila', requestId: m.requestId,
+          });
+          security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
+          finishReport({ ok: true, reportId: rec.reportId, duplicate: !!rec.duplicate });
+        }
         return true;
       }
       case 'moment_list': {
@@ -1174,18 +1202,35 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const reason = String(m.reason || '其他').trim().slice(0, 40) || '其他';
         const allowed = new Set(['色情低俗', '政治敏感', '骚扰辱骂', '诈骗引流', '未成年人风险', '其他']);
         const safeReason = allowed.has(reason) ? reason : '其他';
-        const rec = store.addReport(s.id, `moment:${mo.id}`, `动态举报：${safeReason}`, '广场动态', {
-          roomId: s.roomId || '',
-          orgId: process.env.KM_ORG_ID || 'kaimaila',
-          category: 'moment', source: 'user_report', risk: 'review',
-          requestId: m.requestId,
-        });
-        security.record('moment_report', 'warn', ws, {
-          uid: s.id, target: `moment:${mo.id}`, reportId: rec.reportId,
-          category: safeReason,
-        });
-        ws.send(JSON.stringify({ t: 'report_ok', momentId: mo.id,
-          reportId: rec.reportId, duplicate: !!rec.duplicate, msg: '举报已提交，平台会进行核查' }));
+        const targetRef = `moment:${mo.id}`;
+        const targetPublicId = publicActorId(mo.from);
+        const finishMomentReport = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'report_failed', msg: result && result.err || '举报提交失败，请稍后重试' }));
+            return;
+          }
+          if (!result.duplicate) security.record('moment_report', 'warn', ws, {
+            uid: s.id, target: targetRef, reportId: result.reportId, category: safeReason,
+          });
+          ws.send(JSON.stringify({ t: 'report_ok', momentId: mo.id,
+            reportId: result.reportId, duplicate: !!result.duplicate, msg: '举报已提交，平台会进行核查' }));
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicReportCreate === 'function') {
+          enqueueRelationMutation(s.id, () => ReportService.create(s.id, targetRef,
+            `动态举报：${safeReason}`, '广场动态', {
+              roomId: s.roomId || '', category: 'moment', source: 'user_report', risk: 'review',
+            }, m.requestId || m.clientOrderId, targetPublicId).then(finishMomentReport)
+            .catch(() => finishMomentReport({ err: '举报提交失败，请稍后重试' })));
+        } else {
+          const rec = store.addReport(s.id, targetRef, `动态举报：${safeReason}`, '广场动态', {
+            roomId: s.roomId || '', orgId: process.env.KM_ORG_ID || 'kaimaila',
+            category: 'moment', source: 'user_report', risk: 'review', requestId: m.requestId,
+          });
+          security.record('moment_report', 'warn', ws, {
+            uid: s.id, target: targetRef, reportId: rec.reportId, category: safeReason,
+          });
+          finishMomentReport({ ok: true, reportId: rec.reportId, duplicate: !!rec.duplicate });
+        }
         return true;
       }
       default: return false;

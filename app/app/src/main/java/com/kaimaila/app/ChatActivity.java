@@ -182,6 +182,7 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
             o.put("t", "report");
             if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
             o.put("reason", "私聊内容或诱导行为");
+            o.put("requestId", "report_chat_" + java.util.UUID.randomUUID().toString().replace("-", ""));
             Net.get().send(o);
         } catch (Exception ignored) { }
     }

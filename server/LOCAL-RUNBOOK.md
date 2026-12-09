@@ -10,6 +10,8 @@
 
 朋友圈发布、点赞、评论在远端 PostgreSQL 模式下统一走 `atomicMomentAction`：动态编号、作者、时间、点赞集合和评论发送者由服务端生成，锁定动态投影校验版本后提交幂等响应与 `moment_changed` outbox；Android 三类写请求都带 requestId。专项 PostgreSQL `9/9`、远端桥接 `9/9`，不代表真实 PostgreSQL 已连接。
 
+用户、动态、房间及内容审核举报统一通过 `report_service.js` 进入 `atomicReportCreate`：数据库锁内核对身份/动态作者映射，原子写审核记录、幂等响应与 `report_created` outbox；Android 用户举报带 requestId，房间举报按账号每分钟最多 5 次。举报 outbox 不包含内部 UID 或违规原文。专项 PostgreSQL `9/9`、远端桥接 `8/8`、房间治理 `12/12`、联盟群聊 `9/9`；完整自动化 `1335/1335`、P0 `34/34`、发布评分 `85/100`（真机闭环未验收）。这些 fake pool/本机结果不代表真实 PostgreSQL 或审核后台已联通。重启后本机 `start-local.ps1` 启动成功，`/health` 返回 `200`。
+
 每日签到、任务领奖和签到宝箱在远端 PostgreSQL 模式下统一走 `atomicDailyReward`：服务端校验旧档案、更新档案和限时钻桶，写幂等响应、流水与 outbox 后才返回成功。Android 请求带 `requestId`；本机 JSON 模式保留原有同步闭环用于局域网验收。当前专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
 陪伴房奖励在远端模式下走 `atomicCompanionReward`：服务端依据房间生命周期计算的真实重叠时长生成计划，将限时钻、临时头像框、陪伴任务、活跃度和联盟任务状态一次提交；只有事务成功后房间才向客户端发送 `companion_reward`。专项 `9/9`，不代表真实 PostgreSQL 已连接。

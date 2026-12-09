@@ -31,6 +31,7 @@ const security = require('./security_log');
 const AgePolicy = require('./age_policy');
 const EventOutbox = require('./event_outbox');
 const persistence = require('./persistence');
+const ReportService = require('./report_service');
 
 const P = () => store.state.platform;
 // 运营活动引擎由 server.js 注入；平台层只把已验证的业务事件推进给它。
@@ -2812,10 +2813,10 @@ function familyChatPlan(uid, rawText, clientMessageId, at = Date.now()) {
         uid: user, target: `family:${f.id}`, channel: 'family_chat',
         category: checked.category, length: checked.length, digest: checked.digest,
       });
-    store.addReport(user, `family:${f.id}`, `内容安全：${checked.reason}`, '联盟群聊内容审核', {
-      orgId: process.env.KM_ORG_ID || 'kaimaila', category: checked.category,
-      source: 'content_policy', risk,
-    });
+    void ReportService.create(user, `family:${f.id}`, `内容安全：${checked.reason}`, '联盟群聊内容审核', {
+      category: checked.category, source: 'content_policy', risk,
+    }, requestKey).catch(() => security.record('report_persist_failed', 'critical', null,
+      { uid: user, category: checked.category, source: 'family_chat' }));
     return { err: checked.userMessage, code: checked.action === 'block' ? 'content_blocked' : 'content_review' };
   }
   const message = {

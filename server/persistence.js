@@ -59,6 +59,7 @@ function atomicMentorAction() { return Promise.resolve({ ok: false, err: 'local 
 function atomicFanAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database fan action flow' }); }
 function atomicSocialRelationAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database social relation flow' }); }
 function atomicMomentAction() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database moment flow' }); }
+function atomicReportCreate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database report flow' }); }
 function atomicMentorComplete() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database mentor flow' }); }
 function atomicFamilyCreate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family create flow' }); }
 function atomicFamilyJoin() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database family join flow' }); }
@@ -188,6 +189,7 @@ const localAdapter = {
   atomicFanAction,
   atomicSocialRelationAction,
   atomicMomentAction,
+  atomicReportCreate,
   atomicMentorComplete,
   atomicFamilyCreate,
   atomicFamilyJoin,

@@ -61,6 +61,12 @@ async function main() {
     ok(!!unlocked && unlocked.room.locked === false, '房主解除密码房');
     host.send({ t: 'room_like' });
     ok(!!(await host.wait(m => m.t === 'room_like_ok')), '房间点赞协议成功');
+    host.send({ t: 'room_report', reason: '骚扰辱骂', requestId: 'room-report-main-001' });
+    const report = await host.wait(m => m.t === 'room_report_ok');
+    ok(!!report && !!report.reportId, '房间举报写入审核队列并返回编号');
+    for (let i = 0; i < 5; i++) host.send({ t: 'room_report', reason: '其他', requestId: `room-report-burst-${i}-001` });
+    const limited = await host.wait(m => m.t === 'err' && m.code === 'rate_limited');
+    ok(!!limited, '房间举报按账号限流，避免刷队列');
     console.log(`房间治理协议：${pass}/${pass + fail}`);
   } finally { try { host && host.close(); guest && guest.close(); } catch (_) {} srv.kill(); }
   process.exitCode = fail ? 1 : 0;

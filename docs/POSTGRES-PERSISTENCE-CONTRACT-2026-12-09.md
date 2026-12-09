@@ -6,10 +6,11 @@
 - 师徒申请/接受使用 `atomicMentorAction`：邀请和徒弟确认必须校验公开 ID 映射、会话身份、荣耀等级、唯一师父、名额和全局毕业标记，并与 `mentor_changed` outbox 同事务提交。
 - 粉丝团加入/签到使用 `atomicFanAction`：加入、签到积分、活跃度、重复签到校验和公开身份映射与 `fan_changed` outbox 同事务提交；关注/取关/拉黑/解除拉黑使用 `atomicSocialRelationAction`，拉黑同时撤销双方关注，并与 `social_relation_changed` outbox 同事务提交。
 - 朋友圈发布/点赞/评论使用 `atomicMomentAction`：服务端生成作者、时间、动态编号和互动发送者，锁定全状态投影校验预期动态快照，按请求号幂等并与 `moment_changed` outbox 同事务提交；客户端写请求必须携带 requestId。
+- 用户、动态、房间与联盟内容审核举报使用 `atomicReportCreate`：服务端核对举报人身份与目标公开 ID（动态目标从服务端动态记录解析），在全状态投影锁内写报告、幂等响应和 `report_created` outbox。outbox 不携带内部 UID 或违规原文；客户端请求号由服务端命名空间化，旧客户端缺号时使用一次性键。
 - `server/persistence_contract.js` 要求生产适配器具备事务、同事务 outbox、账户锁、唯一幂等、应用级原子流程，以及钱包/订单/流水/全状态投影的方法集。
 - `server/deployment_guard.js` 现在不接受只声明 `available=true` 的空壳适配器；缺任一能力就 fail-closed。
 - `server/postgres_schema.sql` 是目标表结构，覆盖账号/公开身份、受保护生日、钱包、事务/分录、充值订单、礼物订单、outbox 和请求幂等。
-- `server/persistence_postgres.js` 已提供可注入 pool 的 PostgreSQL 边界：远端全状态投影、规范化钱包/流水/充值订单/礼物订单、付费/免费礼物、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/请柬邀请/角色确认/仪式启动、房间点赞与房间升级、师徒申请/接受/出师、关系拍卖资金、守护关系资金、贵族首开、装扮购买、双币兑换、资料更新、活动奖励、联盟创建/加入、联盟成员治理、联盟签到、联盟任务进度、联盟群聊、签到/每日任务/签到宝箱、陪伴房奖励、房间点赞宝箱、火箭红包、联盟扭蛋和充值退款的应用级原子事务、数据库 outbox 消费和缺配置 fail-closed；相关 `test_*_postgres.js` 使用 fake pool 回归，不宣称已连接真实数据库。
+- `server/persistence_postgres.js` 已提供可注入 pool 的 PostgreSQL 边界：远端全状态投影、规范化钱包/流水/充值订单/礼物订单、付费/免费礼物、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/请柬邀请/角色确认/仪式启动、房间点赞与房间升级、师徒申请/接受/出师、关系拍卖资金、守护关系资金、贵族首开、装扮购买、双币兑换、资料更新、活动奖励、举报创建、联盟创建/加入、联盟成员治理、联盟签到、联盟任务进度、联盟群聊、签到/每日任务/签到宝箱、陪伴房奖励、房间点赞宝箱、火箭红包、联盟扭蛋和充值退款的应用级原子事务、数据库 outbox 消费和缺配置 fail-closed；相关 `test_*_postgres.js` 使用 fake pool 回归，不宣称已连接真实数据库。
 - 生产环境还必须显式设置 `KM_PG_SCHEMA_READY=1` 与 `KM_PG_APPLICATION_ATOMIC_FLOWS=1`；后者代表应用业务已经把扣款、订单、流水、余额投影和 outbox 接入同一事务，不能只靠环境变量“打勾”。
 - 本机 `local_json` 仍只用于开发与局域网验收；不会因为新增 schema 就自动切换生产，也不会自动把当前快照余额当开户分录。
 
@@ -20,6 +21,8 @@
 本轮新增的社交关系边界同样遵循上述顺序：PostgreSQL 先锁定全状态投影，校验公开身份和预期关系快照，再写关注/拉黑投影、幂等记录和 `social_relation_changed` outbox；粉丝团加入/签到则提交粉丝积分、活跃度和 `fan_changed` outbox。fake pool 专项只证明事务逻辑与冲突保护，不证明真实数据库已连接。
 
 朋友圈动态使用相同边界：发布、点赞、评论先由服务端生成并复核下一版动态投影，再写 `moment_changed` outbox；动态正文仍需通过内容安全闸门，outbox 只记录公开身份和动态编号，不下发内部 UID。
+
+举报与内容审核也使用全状态投影锁：先核对举报人公开身份、目标身份或目标动态作者，再按用户/请求键检查幂等；同一事务写 `reports` 投影、响应回放和 `report_created` outbox。房间/联盟/平台等系统目标不伪造用户公开号；outbox 不写内部用户 UID，也不写违规原文。fake pool 专项验证冲突、回放和身份拒绝，但不证明真实数据库或审核后台已联通。
 
 ## 迁移顺序
 

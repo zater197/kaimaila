@@ -99,6 +99,7 @@ function unavailable(reason) {
     atomicFanAction: reject,
     atomicSocialRelationAction: reject,
     atomicMomentAction: reject,
+    atomicReportCreate: reject,
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
@@ -2170,6 +2171,106 @@ function create(pool, options = {}) {
     });
   }
 
+  // 用户举报/动态举报：举报记录、幂等键和审核 outbox 一次提交。
+  // targetRef 只保存在服务端投影，客户端和跨服务事件只接收公开身份。
+  async function atomicReportCreate(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const targetRef = text(source.targetRef, 160);
+    const targetPublicId = text(source.targetPublicId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const reason = text(source.reason || '其他', 80) || '其他';
+    const context = text(source.context, 120);
+    const roomId = text(source.roomId, 64);
+    const orgId = text(source.orgId || 'kaimaila', 64) || 'kaimaila';
+    const category = text(source.category, 64);
+    const reportSource = text(source.source || 'user_report', 64);
+    const risk = text(source.risk || 'review', 32) || 'review';
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const targetNeedsPublicId = !['platform', 'moment'].includes(targetRef)
+      && !targetRef.startsWith('room:') && !targetRef.startsWith('family:');
+    if (!uid || !publicId || !targetRef || (targetNeedsPublicId && !targetPublicId) || !requestKey
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '举报事务参数无效' };
+    }
+    const scope = 'report_create';
+    const reportId = 'r_' + hash(uid + ':' + requestKey, 40);
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      if (!Array.isArray(payload.reports)) payload.reports = [];
+      if (!payload.platform || typeof payload.platform !== 'object') payload.platform = {};
+      const byUid = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? payload.platform.publicIds.byUid : {};
+      const knownActor = text(byUid[uid], 128);
+      const actorUser = payload.users && payload.users[uid];
+      const actorStoredId = actorUser && typeof actorUser === 'object' ? text(actorUser.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorStoredId && actorStoredId !== publicId)) {
+        return { ok: false, err: '举报人身份映射已变化，请刷新后重试' };
+      }
+      // 动态举报还要在服务端核对动态作者公开身份，不能信任客户端提交的作者字段。
+      if (targetRef.startsWith('moment:')) {
+        const momentId = targetRef.slice('moment:'.length);
+        const moment = Array.isArray(payload.moments)
+          ? payload.moments.find(item => String(item && item.id || '') === momentId) : null;
+        if (!moment) return { ok: false, err: '动态不存在' };
+        const ownerUid = text(moment.from, 128);
+        const knownOwner = text(byUid[ownerUid], 128);
+        if (knownOwner && knownOwner !== targetPublicId) {
+          return { ok: false, err: '动态作者身份映射已变化，请刷新后重试' };
+        }
+      } else {
+        const knownTarget = text(byUid[targetRef], 128);
+        const targetUser = payload.users && payload.users[targetRef];
+        const targetStoredId = targetUser && typeof targetUser === 'object' ? text(targetUser.publicId, 128) : '';
+        const syntheticBot = targetRef.startsWith('bot_') && targetPublicId === targetRef;
+        if ((knownTarget && knownTarget !== targetPublicId) || (targetStoredId && targetStoredId !== targetPublicId)
+          || (targetNeedsPublicId && !knownTarget && !targetStoredId && !syntheticBot)) {
+          return { ok: false, err: '举报对象身份映射已变化，请刷新后重试' };
+        }
+      }
+      // 公开身份校验必须先于用户 upsert，伪造公开号不能留下新用户副作用。
+      await ensureUser(client, uid, publicId);
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        const existing = payload.reports.find(item => item && String(item.reportId || '') === reportId);
+        return { ok: true, duplicate: true, responsePayload: clone(stored), report: existing ? clone(existing) : null };
+      }
+      const report = {
+        reportId, from: uid, to: targetRef, reason, context, at, status: 'open', orgId, roomId,
+        category, source: reportSource, risk, requestId: requestKey,
+        assignedTo: '', reviewedAt: 0, reviewedBy: '', decision: '', action: '', note: '',
+      };
+      const responsePayload = { ...responseBase, ok: true, reportId, targetPublicId,
+        requestId: requestKey };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + requestKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '举报请求幂等状态冲突，请稍后重试' };
+      payload.reports.push(report);
+      if (payload.reports.length > 2000) payload.reports.splice(0, payload.reports.length - 2000);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'report_created', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`report:${reportId}`, JSON.stringify({ publicId, targetPublicId, reportId, requestKey, category, risk }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, report: clone(report) };
+    });
+  }
+
   // 点赞宝箱领取：房间宝箱状态、限时钻、幂等、流水和 outbox 一次提交。
   async function atomicRoomLikeChestClaim(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -3989,7 +4090,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMomentAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMomentAction, atomicReportCreate, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

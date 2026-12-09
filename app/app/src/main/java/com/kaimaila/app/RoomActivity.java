@@ -1460,6 +1460,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                         putSocialTarget(o, holder);
                         o.put("reason", reasons[which]);
                         o.put("context", "房间 " + roomId + " · " + seatLabel(holder));
+                        o.put("requestId", "report_room_user_" + java.util.UUID.randomUUID().toString().replace("-", ""));
                     } catch (Exception ignored) { return; }
                     send("report", o);
                     toast("举报已提交给审核队列");

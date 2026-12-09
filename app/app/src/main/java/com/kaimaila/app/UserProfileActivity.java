@@ -480,7 +480,9 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         try {
             JSONObject o = new JSONObject(); o.put("t", "report");
             if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
-            o.put("reason", "资料或互动内容违规"); o.put("context", "公开资料页"); Net.get().send(o);
+            o.put("reason", "资料或互动内容违规"); o.put("context", "公开资料页");
+            o.put("requestId", "report_profile_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+            Net.get().send(o);
         } catch (Exception ignored) { }
     }
 

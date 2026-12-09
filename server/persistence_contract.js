@@ -56,6 +56,7 @@ const REQUIRED_METHODS = [
   'atomicFanAction',
   'atomicSocialRelationAction',
   'atomicMomentAction',
+  'atomicReportCreate',
   'atomicMentorComplete',
   'atomicFamilyCreate',
   'atomicFamilyJoin',
