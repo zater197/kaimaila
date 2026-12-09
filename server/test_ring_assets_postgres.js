@@ -35,7 +35,8 @@ const fake = {
       return { rows: idempotency.has(key) ? [{ request_key: params[1] }] : [] };
     }
     if (q.includes('INSERT INTO km_idempotency_keys')) {
-      const scope = q.includes("'ring_bind'") ? 'ring_bind' : 'ring_upgrade';
+      const scope = q.includes("'ring_bind'") ? 'ring_bind'
+        : q.includes("'ring_drop'") ? 'ring_drop' : 'ring_upgrade';
       const key = scope + '|' + String(params[0]) + '|' + String(params[1]);
       if (idempotency.has(key)) return { rows: [] };
       idempotency.add(key); return { rows: [{ request_key: params[1] }] };
@@ -76,5 +77,15 @@ const fake = {
     ringId: 'ring_pg_001', requestKey: 'upgrade_pg_002' });
   ok(!insufficient.ok && String(insufficient.err).includes('碎片不足'), '碎片不足时拒绝升级且不写入幂等成功记录');
   ok(projectionPayload.platform.ringInventories.u_ring_a.items[0].grade === 'B', '升级失败不回退或篡改已提交等级');
-  console.log(`\n结果: ${pass}/7`);
+  const dropped = await adapter.atomicRingDrop({ fromUid: 'u_ring_a', toUid: 'u_ring_b', giftId: 'heart',
+    count: 1, eventRef: 'gift:ring-drop-pg-001' });
+  ok(dropped.ok && !dropped.duplicate && dropped.pityTarget === 1000,
+    '特殊礼物掉落在服务端投影事务内推进保底与碎片');
+  const dropReplay = await adapter.atomicRingDrop({ fromUid: 'u_ring_a', toUid: 'u_ring_b', giftId: 'heart',
+    count: 1, eventRef: 'gift:ring-drop-pg-001' });
+  ok(dropReplay.ok && dropReplay.duplicate, '特殊礼物掉落事件重放不重复发放');
+  ok(calls.some(x => x.q.includes('ring_dropped'))
+    && projectionPayload.platform.ringDrops['u_ring_a|u_ring_b|heart'].giftCount === 1,
+    '掉落结果写 outbox 且累计次数保留在权威投影');
+  console.log(`\n结果: ${pass}/10`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -29,6 +29,22 @@ function emit(type, payload) {
   return errors;
 }
 
+/**
+ * 远端数据库 outbox 使用的异步派发：监听器可以在事务型后置资产完成前
+ * 返回 Promise，异常会被收集给 outbox 重试，而不是被同步 emit 提前标记成功。
+ */
+async function emitAsync(type, payload) {
+  const errors = [];
+  for (const fn of listeners.slice()) {
+    try { await fn(type, payload || {}); }
+    catch (e) {
+      errors.push(e);
+      console.error('[events] async listener error on', type, e.message);
+    }
+  }
+  return errors;
+}
+
 function count() { return listeners.length; }
 
-module.exports = { on, emit, count };
+module.exports = { on, emit, emitAsync, count };

@@ -362,7 +362,8 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
     } catch (e) { console.error('[recovery] room economy reconcile failed:', e.message); }
     try {
       if (persistence.remoteAuthoritative && typeof persistence.drainOutbox === 'function') {
-        const drained = await persistence.drainOutbox((type, payload) => events.emit(type, payload), 100);
+        const drained = await persistence.drainOutbox((type, payload) =>
+          typeof events.emitAsync === 'function' ? events.emitAsync(type, payload) : events.emit(type, payload), 100);
         if (drained && (drained.processed || drained.retried)) console.log('[recovery] remote event outbox', drained);
       } else {
         const recoveredEvents = EventOutbox.recoverPending();

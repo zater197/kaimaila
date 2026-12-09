@@ -371,7 +371,8 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
     if (room) room.broadcast(payload); else ws.send(JSON.stringify(payload));
   } catch (error) { console.error('[gift] remote broadcast failed:', error.message); }
   try {
-    await persistence.drainOutbox((type, event) => events.emit(type, event));
+    await persistence.drainOutbox((type, event) =>
+      typeof events.emitAsync === 'function' ? events.emitAsync(type, event) : events.emit(type, event));
   } catch (error) {
     // 钱货已经提交；outbox 保持 pending/retry，重启恢复时继续处理，不能向客户端谎报扣款失败。
     try { require('./security_log').record('remote_outbox_drain_failed', 'critical', null, { eventRef }); } catch (_) {}

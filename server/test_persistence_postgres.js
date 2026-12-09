@@ -178,9 +178,15 @@ const fake = {
     eventRef: freePayload.eventRef, eventPayload: freePayload });
   ok(free.ok && free.wallet.freeGiftTickets === 1 && accounts.get('uA').diamonds === 70,
     '免费礼物只消耗服务端券，不触碰钻石余额');
-  const drained = await atomicAdapter.drainOutbox(() => []);
-  ok(drained.ok && drained.processed === 2 && [...outbox.values()].every(x => x.status === 'done'),
-    '事务 outbox 可被服务端消费并标记完成');
+  let asyncDrainFinished = false;
+  const drained = await atomicAdapter.drainOutbox(async () => {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    asyncDrainFinished = true;
+    return [];
+  });
+  ok(drained.ok && drained.processed === 2 && asyncDrainFinished
+    && [...outbox.values()].every(x => x.status === 'done'),
+    '事务 outbox 等待异步监听完成后再标记完成');
   ok(atomicCalls.some(x => x.q.includes('FOR UPDATE'))
     && atomicCalls.some(x => x.q.includes('km_event_outbox')),
     '原子流程包含账户锁和同事务 outbox');

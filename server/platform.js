@@ -2407,7 +2407,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
 }
 
 // ---------------------------------------------------------------- 事件订阅：一次付费三重回报
-events.on((type, p) => {
+events.on(async (type, p) => {
   let eventRef = '';
   try {
     if (type === 'gift') {
@@ -2455,8 +2455,16 @@ events.on((type, p) => {
       familyTaskTick(from, 'gift', 1);
       if (from && to && to !== from) missionTick(from, 'gift3', 1); // 送礼任务
       if (activityEngine && from) activityEngine.progressEvent(from, 'gift', p);
-      // ⑤ 特殊戒指/碎片：把掉落结果挂到同一事件对象，服务器可定向回传，客户端不能伪造。
-      p.ringDrop = giftRingDrop(from, to, giftId, count);
+      // ⑤ 特殊戒指/碎片：远端权威模式由 PostgreSQL 投影锁、幂等和碎片流水推进；
+      // 本机模式保留同步快照实现。事件总线的异步派发会等待远端结果后再标记 outbox done。
+      if (persistence.remoteAuthoritative === true) {
+        p.ringDrop = await persistence.atomicRingDrop({
+          fromUid: from, toUid: to, giftId, count, eventRef,
+        });
+        if (!p.ringDrop || p.ringDrop.ok !== true) throw new Error('remote ring drop rejected');
+      } else {
+        p.ringDrop = giftRingDrop(from, to, giftId, count);
+      }
       store.saveSoon();
       if (eventRef) EventOutbox.complete(eventRef);
     } else if (type === 'chat') {

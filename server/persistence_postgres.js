@@ -40,7 +40,7 @@ function unavailable(reason) {
     loadState: reject, saveState: reject, loadOrderKeys: reject,
     atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject,
     atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
-    getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, drainOutbox: reject,
+    getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, atomicRingDrop: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -649,6 +649,86 @@ function create(pool, options = {}) {
     });
   }
 
+  async function atomicRingDrop(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const fromUid = text(source.fromUid, 128);
+    const toUid = text(source.toUid, 128);
+    const giftId = text(source.giftId, 160);
+    const eventRef = text(source.eventRef, 192);
+    const count = Math.max(0, Math.min(99, integer(source.count)));
+    const rule = { name: '心动星轨', grade: 'C', durationDays: 30, pity: 1000, chanceBps: 80, fragmentBps: 1200 };
+    if (!fromUid || !toUid || fromUid === toUid || giftId !== 'heart' || !eventRef || count < 1) {
+      return { ok: true, duplicate: false, drops: [], fragments: 0, pity: 0, pityTarget: rule.pity };
+    }
+    const relationKey = pairKey(fromUid, toUid);
+    const dropKey = relationKey + '|' + giftId;
+    const idempotencyKey = `ring_drop:${eventRef}`;
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.ringDrops || typeof platform.ringDrops !== 'object') platform.ringDrops = {};
+      if (!platform.ringInventories || typeof platform.ringInventories !== 'object') platform.ringInventories = {};
+      const rec = platform.ringDrops[dropKey]
+        || (platform.ringDrops[dropKey] = { giftCount: 0, pity: 0, drops: 0, fragments: 0 });
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('ring_drop', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [fromUid, eventRef, hash(eventRef + ':' + count, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, drops: [], fragments: 0,
+          pity: Math.max(0, integer(rec.pity)), pityTarget: rule.pity };
+      }
+      const inventory = platform.ringInventories[fromUid]
+        || (platform.ringInventories[fromUid] = { items: [], fragments: 0 });
+      if (!Array.isArray(inventory.items)) inventory.items = [];
+      let fragments = 0;
+      const drops = [];
+      for (let i = 0; i < count; i++) {
+        rec.giftCount = Math.max(0, integer(rec.giftCount)) + 1;
+        rec.pity = Math.max(0, integer(rec.pity)) + 1;
+        const hit = rec.pity >= rule.pity || crypto.randomInt(10000) < rule.chanceBps;
+        if (hit) {
+          const item = { id: 'ring_' + hash(fromUid + ':' + eventRef + ':' + i, 48),
+            name: rule.name, grade: rule.grade, level: 0, source: 'gift', sourceGiftId: giftId,
+            owner: fromUid, boundTo: '', fragments: 0,
+            expiresAt: Date.now() + rule.durationDays * 86400000, createdAt: Date.now() };
+          inventory.items.push(item);
+          rec.drops = Math.max(0, integer(rec.drops)) + 1;
+          rec.pity = 0;
+          drops.push({ id: item.id, name: item.name, grade: item.grade, level: item.level,
+            expiresAt: item.expiresAt, active: true });
+        }
+        if (crypto.randomInt(10000) < rule.fragmentBps) fragments++;
+      }
+      inventory.fragments = Math.max(0, integer(inventory.fragments)) + fragments;
+      rec.fragments = Math.max(0, integer(rec.fragments)) + fragments;
+      if (fragments > 0) {
+        const reference = `ringdrop:${eventRef}`;
+        const txId = 'tx_' + hash(reference);
+        await client.query(
+          `INSERT INTO km_wallet_transactions
+             (tx_id, idempotency_key, kind, source, status, occurred_at)
+           VALUES ($1, $2, 'ring_drop', 'service', 'posted', now())`, [txId, idempotencyKey]);
+        await client.query(
+          `INSERT INTO km_wallet_entries
+             (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+           VALUES ($1, $2, $3, 'ring_fragment', $4, $5, $6::jsonb, now())`,
+          ['wl_' + hash(reference), txId, fromUid, fragments, reference,
+            JSON.stringify({ giftId, count, relationKey, pity: rec.pity })]);
+      }
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'ring_dropped', 'pending', $2::jsonb, 0, now(), now())`,
+        ['ring_drop:' + eventRef,
+          JSON.stringify({ eventRef, fromUid, toUid, drops, fragments, pity: rec.pity, pityTarget: rule.pity })]);
+      return { ok: true, duplicate: false, drops, fragments,
+        pity: rec.pity, pityTarget: rule.pity };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -947,7 +1027,7 @@ function create(pool, options = {}) {
       const entry = await claimOutbox();
       if (!entry) break;
       let errors = [];
-      try { errors = emit(entry.type, entry.payload) || []; } catch (error) { errors = [error]; }
+      try { errors = await emit(entry.type, entry.payload) || []; } catch (error) { errors = [error]; }
       if (Array.isArray(errors) && errors.length) {
         retried += 1;
         await pool.query(
@@ -1070,7 +1150,7 @@ function create(pool, options = {}) {
     loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
     atomicGift, atomicFreeGiftClaim, atomicRingBuy,
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
-    atomicRingBind, atomicRingUpgrade,
+    atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

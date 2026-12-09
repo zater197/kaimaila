@@ -50,7 +50,7 @@ node .\preflight.js --production
 
 ### PostgreSQL 生产候选
 
-当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
+当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
 
 ```powershell
 $env:KM_PERSISTENCE_ADAPTER = 'postgres'
@@ -61,7 +61,7 @@ $env:KM_PG_SCHEMA_READY = '1'
 $env:KM_PG_APPLICATION_ATOMIC_FLOWS = '1'
 ```
 
-缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js` 与 `node .\test_ring_assets_postgres.js` 在无数据库环境运行；当前应分别看到 `20/20`、`9/9`、`7/7`，它们不代表真实数据库已连接。
+缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js` 与 `node .\test_ring_assets_postgres.js` 在无数据库环境运行；当前应分别看到 `20/20`、`9/9`、`10/10`，它们不代表真实数据库已连接。
 
 生产还必须配置安全告警通道：`KM_ALERT_WEBHOOK_URL` 必须是 HTTPS，`KM_ALERT_WEBHOOK_SECRET` 至少 32 位。达到阈值的认证失败、支付验签异常、内容安全、异常协议和快照恢复事件会异步发送 HMAC 告警；告警正文只包含事件摘要和不可逆指纹，不包含内部 UID、IP、token 或原始请求。接收端应校验 `x-kaimaila-alert-timestamp` 的时间窗和 `x-kaimaila-alert-signature`，并配置值班通知/升级策略。本机模式不配置也能运行，但只保留本地 JSONL 告警并明确 WARN。
 
