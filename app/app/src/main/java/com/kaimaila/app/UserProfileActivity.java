@@ -201,7 +201,11 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         if (intimacy == null) { text.setText("这是你自己的公开资料"); next.setText(""); return; }
         String degree = intimacy.optString("degreeName", "陌生");
         int score = intimacy.optInt("score", 0);
-        text.setText(degree + " · 亲密值 " + score + " · 相处 " + intimacy.optInt("days", 0) + " 天");
+        String social = rel.optBoolean("friend") ? "好友"
+                : rel.optBoolean("following") ? "已关注"
+                : rel.optBoolean("follower") ? "关注了你" : "未关注";
+        text.setText(social + " · 亲密阶段：" + degree + " · 亲密值 " + score
+                + " · 相处 " + intimacy.optInt("days", 0) + " 天");
         int target = intimacy.optInt("next", 0);
         next.setText(target > 0 ? "距离下一阶段还差 " + Math.max(0, target - score) + " 点，聊天、同玩和送礼会留下真实关系" : "已达到当前最高阶段");
 
