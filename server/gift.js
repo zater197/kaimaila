@@ -301,6 +301,10 @@ function applyRemoteWallet(uid, data) {
   return w;
 }
 
+function syncWalletBalance(uid, data) {
+  return applyRemoteWallet(uid, data);
+}
+
 async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) {
   const toPublicId = to ? PublicId.publicIdOf(store, to) : '';
   const fromPublicId = PublicId.publicIdOf(store, s.id);
@@ -573,5 +577,5 @@ function roomNameOf(rooms, roomId, uid) {
 }
 
 module.exports = { makeHandler, CATALOG, BY_ID, giftCatalog, giftById, walletOf, view, hydrateWallet,
-  grantExpirable, creditDiamonds, spendDiamonds, sweepExpired, available,
+  syncWalletBalance, grantExpirable, creditDiamonds, spendDiamonds, sweepExpired, available,
   restoreSeenOrders, recordLedger: appendLedger, EXPIRE_MS, START_DIAMONDS };

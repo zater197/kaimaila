@@ -17,6 +17,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 公开资料页：身份、关系、成长、展示资产和礼物图鉴统一从服务端快照渲染。
@@ -335,7 +336,10 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             try {
                 String id = ids.get(which);
                 JSONObject o = new JSONObject();
-                if (id.startsWith("buy:")) { o.put("t", "ring_buy"); o.put("skuId", id.substring(4)); }
+                if (id.startsWith("buy:")) {
+                    o.put("t", "ring_buy"); o.put("skuId", id.substring(4));
+                    o.put("clientOrderId", "ring_" + UUID.randomUUID().toString().replace("-", ""));
+                }
                 else {
                     o.put("t", "ring_bind"); o.put("ringId", id);
                     if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);

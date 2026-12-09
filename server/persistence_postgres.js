@@ -38,7 +38,7 @@ function unavailable(reason) {
     hydrate: reject, flush: async () => {}, transaction: reject,
     appendWalletLedger: reject, insertOrder: reject, listWalletLedger: reject,
     loadState: reject, saveState: reject, loadOrderKeys: reject,
-    atomicGift: reject, drainOutbox: reject,
+    atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject, drainOutbox: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -357,6 +357,142 @@ function create(pool, options = {}) {
     return result;
   }
 
+  async function atomicFreeGiftClaim(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey, 96);
+    const amount = Math.max(1, Math.min(20, integer(source.amount, 3)));
+    const maxTickets = Math.max(amount, Math.min(100, integer(source.maxTickets, 20)));
+    if (!uid || !requestKey) return { ok: false, err: 'free gift claim input invalid' };
+    const idempotencyKey = `free_gift_claim:${requestKey}`;
+    const txId = 'tx_' + hash(uid + ':' + idempotencyKey);
+    const reference = `freegift:${uid}:${requestKey}`;
+    const result = await transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      await ensureWallet(client, uid);
+      const locked = await client.query(
+        `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+           FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [uid]);
+      const wallet = locked.rows && locked.rows[0];
+      if (!wallet) throw new Error('wallet unavailable');
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('free_gift_claim', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(reference + ':' + amount, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, wallet: walletViewRow(wallet) };
+      }
+      const nextTickets = Math.min(maxTickets, integer(wallet.free_gift_tickets) + amount);
+      await client.query(
+        `UPDATE km_wallet_accounts SET free_gift_tickets = $2,
+                version = version + 1, updated_at = now() WHERE user_id = $1`, [uid, nextTickets]);
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'free_gift_claim', 'service', 'posted', now())`, [txId, idempotencyKey]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'free_gift_ticket', $4, $5, $6::jsonb, now())`,
+        ['wl_' + hash(reference), txId, uid, amount, reference, JSON.stringify({ amount, maxTickets })]);
+      return { ok: true, duplicate: false,
+        wallet: { ...walletViewRow(wallet), freeGiftTickets: nextTickets } };
+    });
+    return result;
+  }
+
+  async function atomicRingBuy(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey, 96);
+    const skuId = text(source.skuId, 160);
+    const name = text(source.name, 64);
+    const grade = text(source.grade, 8);
+    const price = integer(source.price);
+    const durationDays = Math.max(1, Math.min(365, integer(source.durationDays, 30)));
+    const expiresAt = Math.max(Date.now() + 86400000, Number(source.expiresAt) || Date.now() + durationDays * 86400000);
+    if (!uid || !publicId || !requestKey || !skuId || !name || !['C', 'B', 'A', 'S', 'SS', 'SSS'].includes(grade)
+      || price <= 0) return { ok: false, err: 'ring purchase input invalid' };
+    const idempotencyKey = `ring_buy:${requestKey}`;
+    const ringId = 'ring_' + hash(uid + ':' + requestKey, 48);
+    const reference = `ringbuy:${uid}:${requestKey}`;
+    const result = await transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      await ensureWallet(client, uid);
+      // 目标库初始化时可能还没有 app_state 行；先插入空投影再锁行，
+      // 避免“空结果无锁”导致两个并发购买同时覆盖库存。
+      await client.query(
+        `INSERT INTO km_state_projections (projection_key, version, payload, updated_at)
+         VALUES ('app_state', 0, '{}'::jsonb, now()) ON CONFLICT (projection_key) DO NOTHING`);
+      const projection = await client.query(
+        `SELECT payload, version FROM km_state_projections
+          WHERE projection_key = 'app_state' FOR UPDATE`);
+      let payload = projection.rows && projection.rows[0] ? clone(projection.rows[0].payload) : {};
+      if (!payload || typeof payload !== 'object') payload = {};
+      if (!payload.platform || typeof payload.platform !== 'object') payload.platform = {};
+      if (!payload.platform.ringInventories || typeof payload.platform.ringInventories !== 'object') {
+        payload.platform.ringInventories = {};
+      }
+      const inventory = payload.platform.ringInventories[uid]
+        || (payload.platform.ringInventories[uid] = { items: [], fragments: 0 });
+      if (!Array.isArray(inventory.items)) inventory.items = [];
+      const already = inventory.items.find(item => item && String(item.id) === ringId);
+      const lockedWallet = await client.query(
+        `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+           FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [uid]);
+      const wallet = lockedWallet.rows && lockedWallet.rows[0];
+      if (!wallet) throw new Error('wallet unavailable');
+      if (already) return { ok: true, duplicate: true, ring: already, wallet: walletViewRow(wallet) };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('ring_buy', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(reference, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '戒指购买请求正在处理，请稍后查询库存' };
+      }
+      const walletView = walletViewRow(wallet);
+      if (walletView.diamonds + walletView.expirable < price) return { ok: false, err: '钻石不足' };
+      const useExpirable = Math.min(walletView.expirable, price);
+      const nextExpirable = walletView.expirable - useExpirable;
+      const nextDiamonds = walletView.diamonds - (price - useExpirable);
+      await client.query(
+        `UPDATE km_wallet_accounts SET diamonds = $2, expirable_diamonds = $3,
+                expirable_expires_at = CASE WHEN $3 > 0 THEN expirable_expires_at ELSE NULL END,
+                version = version + 1, updated_at = now() WHERE user_id = $1`,
+        [uid, nextDiamonds, nextExpirable]);
+      const txId = 'tx_' + hash(reference);
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'ring_buy', 'service', 'posted', now())`, [txId, idempotencyKey]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'wallet', $4, $5, $6::jsonb, now())`,
+        ['wl_' + hash(reference), txId, uid, -price, reference, JSON.stringify({ skuId, price })]);
+      const ring = { id: ringId, name, grade, level: 0, source: 'shop', owner: uid,
+        boundTo: '', fragments: 0, expiresAt, createdAt: Date.now() };
+      inventory.items.push(ring);
+      const updated = await client.query(
+        `INSERT INTO km_state_projections (projection_key, version, payload, updated_at)
+         VALUES ('app_state', 1, $1::jsonb, now())
+         ON CONFLICT (projection_key) DO UPDATE SET
+           version = km_state_projections.version + 1,
+           payload = EXCLUDED.payload, updated_at = now()`, [JSON.stringify(payload)]);
+      void updated;
+      return { ok: true, duplicate: false, ring,
+        wallet: { ...walletView, diamonds: nextDiamonds, expirable: nextExpirable,
+          expireAt: nextExpirable > 0 ? walletView.expireAt : 0 } };
+    });
+    return result;
+  }
+
   async function claimOutbox() {
     return transaction(async client => {
       const found = await client.query(
@@ -501,7 +637,8 @@ function create(pool, options = {}) {
 
   Object.assign(adapter, {
     hydrate, flush, transaction, appendWalletLedger, insertOrder, listWalletLedger,
-    loadState, saveState, loadOrderKeys, upsertWallet, upsertUser, atomicGift, drainOutbox,
+    loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
+    atomicGift, atomicFreeGiftClaim, atomicRingBuy, drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
     // 兼容面，避免旧模块在生产模式意外把本地 JSON 当第二个权威源。

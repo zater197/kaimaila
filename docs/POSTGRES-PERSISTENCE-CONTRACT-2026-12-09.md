@@ -5,13 +5,13 @@
 - `server/persistence_contract.js` 要求生产适配器具备事务、同事务 outbox、账户锁、唯一幂等、应用级原子流程，以及钱包/订单/流水/全状态投影的方法集。
 - `server/deployment_guard.js` 现在不接受只声明 `available=true` 的空壳适配器；缺任一能力就 fail-closed。
 - `server/postgres_schema.sql` 是目标表结构，覆盖账号/公开身份、受保护生日、钱包、事务/分录、充值订单、礼物订单、outbox 和请求幂等。
-- `server/persistence_postgres.js` 已提供可注入 pool 的 PostgreSQL 边界：远端全状态投影、规范化钱包/流水/礼物订单、付费/免费礼物的应用级原子事务、数据库 outbox 消费和缺配置 fail-closed；`test_persistence_postgres.js` 使用 fake pool 回归，不宣称已连接真实数据库。
+- `server/persistence_postgres.js` 已提供可注入 pool 的 PostgreSQL 边界：远端全状态投影、规范化钱包/流水/礼物订单、付费/免费礼物和戒指购买的应用级原子事务、数据库 outbox 消费和缺配置 fail-closed；`test_persistence_postgres.js` 使用 fake pool 回归，不宣称已连接真实数据库。
 - 生产环境还必须显式设置 `KM_PG_SCHEMA_READY=1` 与 `KM_PG_APPLICATION_ATOMIC_FLOWS=1`；后者代表应用业务已经把扣款、订单、流水、余额投影和 outbox 接入同一事务，不能只靠环境变量“打勾”。
 - 本机 `local_json` 仍只用于开发与局域网验收；不会因为新增 schema 就自动切换生产，也不会自动把当前快照余额当开户分录。
 
 ## 事务边界
 
-买钻、送礼、退款和关系资产消费必须在同一数据库事务中完成：锁定账户（固定锁顺序）→校验幂等键→写业务订单→写借贷分录→更新余额投影→写 outbox→提交。当前已把礼物链路接入这一边界；充值、退款、戒指/关系资产消费仍未打开生产原子流程开关。提交后由消费器按 `event_ref` 幂等推进等级、榜单、关系亲密度和活动任务。
+买钻、送礼、退款和关系资产消费必须在同一数据库事务中完成：锁定账户（固定锁顺序）→校验幂等键→写业务订单→写借贷分录→更新余额投影→写 outbox→提交。当前已把礼物、免费券领取和戒指购买接入这一边界；充值、退款、戒指升级/绑定和其它关系资产消费仍未打开生产原子流程开关。提交后由消费器按 `event_ref` 幂等推进等级、榜单、关系亲密度和活动任务。
 
 ## 迁移顺序
 

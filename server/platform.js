@@ -30,6 +30,7 @@ const ContentPolicy = require('./content_policy');
 const security = require('./security_log');
 const AgePolicy = require('./age_policy');
 const EventOutbox = require('./event_outbox');
+const persistence = require('./persistence');
 
 const P = () => store.state.platform;
 // 运营活动引擎由 server.js 注入；平台层只把已验证的业务事件推进给它。
@@ -727,6 +728,27 @@ function ringBuy(uid, skuId) {
   store.saveSoon();
   return { ok: true, ring: ringView(ring), wallet: Gift.view(uid) };
 }
+
+async function ringBuyRemote(uid, skuId, requestKey) {
+  const ageGate = AgePolicy.relationshipGate(store, uid, '');
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const sku = ringShopCatalog().find(x => x.skuId === String(skuId));
+  if (!sku) return { err: '戒指商品不存在' };
+  const key = String(requestKey || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的购买请求号重试' };
+  const result = await persistence.atomicRingBuy({
+    uid: String(uid), publicId: PublicId.publicIdOf(store, uid), requestKey: key,
+    skuId: sku.skuId, name: sku.name, grade: sku.grade, price: sku.price,
+    durationDays: sku.durationDays, expiresAt: Date.now() + sku.durationDays * 86400000,
+  });
+  if (!result || !result.ok) return result || { err: '戒指购买失败' };
+  const inv = inventoryOf(uid);
+  let ring = inv.items.find(item => item && item.id === result.ring.id);
+  if (!ring) { inv.items.push(result.ring); ring = result.ring; }
+  if (typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(uid, result.wallet);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, ring: ringView(ring), wallet: Gift.view(uid) };
+}
 function ringBind(uid, ringId, partner) {
   const a = String(uid || ''), b = String(partner || ''), k = key2(a, b);
   const ageGate = AgePolicy.relationshipGate(store, a, b);
@@ -1368,6 +1390,23 @@ function freeGiftClaim(id) {
   touchActivity(id, 1);
   store.saveSoon();
   return { ok: true, tickets: p.freeGiftTickets, giftId: 'daily_rose' };
+}
+
+async function freeGiftClaimRemote(id) {
+  const user = String(id || ''), day = dayKey();
+  if (!user) return { err: '用户无效' };
+  const result = await persistence.atomicFreeGiftClaim({
+    uid: user, publicId: PublicId.publicIdOf(store, user), requestKey: day,
+    amount: 3, maxTickets: 20,
+  });
+  if (!result || !result.ok) return result || { err: '免费礼物领取失败' };
+  const p = profile(user);
+  p.freeGiftDay = day;
+  syncWalletProjection(user, result.wallet);
+  if (!result.duplicate) touchActivity(user, 1);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate,
+    tickets: Number(result.wallet && result.wallet.freeGiftTickets) || 0, giftId: 'daily_rose' };
 }
 
 /** 活动奖励统一进入服务端账本；活动配置不能直接改钱包或库存。 */
@@ -2042,6 +2081,16 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         send({ t: 'ring_inventory', ...ringInventoryView(s.id) });
         return true;
       case 'ring_buy': {
+        if (persistence.remoteAuthoritative === true) {
+          const requestKey = String(m.clientOrderId || m.requestId || '');
+          ringBuyRemote(s.id, m.skuId, requestKey).then(r => {
+            send(r.err ? { t: 'err', code: 'ring_buy_failed', msg: r.err } : { t: 'ring_buy_ok', ...r });
+          }).catch(error => {
+            console.error('[platform] remote ring purchase failed:', error.message);
+            send({ t: 'err', code: 'ring_buy_failed', msg: '戒指购买失败，请稍后重试' });
+          });
+          return true;
+        }
         const r = ringBuy(s.id, m.skuId);
         send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_buy_ok', ...r });
         return true;
@@ -2052,6 +2101,10 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'ring_upgrade': {
+        if (persistence.remoteAuthoritative === true) {
+          send({ t: 'err', code: 'ring_upgrade_pending', msg: '关系资产升级正在切换服务端事务，请稍后再试' });
+          return true;
+        }
         const r = ringUpgrade(s.id, m.ringId, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_upgrade_ok', ...r });
         return true;
@@ -2205,6 +2258,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'free_gift_claim': {
+        if (persistence.remoteAuthoritative === true) {
+          freeGiftClaimRemote(s.id).then(r => {
+            send(r.err ? { t: 'err', msg: r.err, tickets: r.tickets } : { t: 'free_gift_claim_ok', ...r });
+          }).catch(error => {
+            console.error('[platform] remote free gift claim failed:', error.message);
+            send({ t: 'err', msg: '免费礼物领取失败，请稍后重试' });
+          });
+          return true;
+        }
         const r = freeGiftClaim(s.id);
         send(r.err ? { t: 'err', msg: r.err, tickets: r.tickets } : { t: 'free_gift_claim_ok', ...r });
         return true;

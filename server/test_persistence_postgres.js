@@ -77,12 +77,21 @@ const fake = {
   ]);
   const orders = new Map();
   const outbox = new Map();
+  const idempotency = new Map();
+  let projectionPayload = {};
   const atomicCalls = [];
   const atomicPool = {
     async query(sql, params = []) {
       const q = String(sql); atomicCalls.push({ q, params });
       if (/^(BEGIN|COMMIT|ROLLBACK)/.test(q.trim())) return { rows: [] };
       if (q.includes('INSERT INTO km_users')) return { rows: [] };
+      if (q.includes("INSERT INTO km_state_projections") && q.includes("VALUES ('app_state', 0")) return { rows: [] };
+      if (q.includes('SELECT payload, version FROM km_state_projections')) {
+        return { rows: [{ payload: projectionPayload, version: 1 }] };
+      }
+      if (q.includes('INSERT INTO km_state_projections') && params.length === 1) {
+        projectionPayload = JSON.parse(String(params[0])); return { rows: [] };
+      }
       if (q.includes('INSERT INTO km_wallet_accounts')) {
         const uid = String(params[0]);
         if (!accounts.has(uid)) accounts.set(uid, { diamonds: 0, expirable: 0, free_gift_tickets: 0, expire_at: 0 });
@@ -101,8 +110,22 @@ const fake = {
         const uid = String(params[0]);
         const a = accounts.get(uid);
         a.diamonds = Number(params[1]); a.expirable = Number(params[2]);
-        a.free_gift_tickets = Number(params[3]);
+        if (params.length > 3) a.free_gift_tickets = Number(params[3]);
         return { rows: [] };
+      }
+      if (q.includes('UPDATE km_wallet_accounts SET free_gift_tickets')) {
+        const uid = String(params[0]);
+        const a = accounts.get(uid); a.free_gift_tickets = Number(params[1]);
+        return { rows: [] };
+      }
+      if (q.includes('FROM km_idempotency_keys')) {
+        const key = String(params[0]) + '|' + String(params[1]);
+        return { rows: idempotency.has(key) ? [{ request_key: params[1] }] : [] };
+      }
+      if (q.includes('INSERT INTO km_idempotency_keys')) {
+        const key = String(params[0]) + '|' + String(params[1]);
+        if (idempotency.has(key)) return { rows: [] };
+        idempotency.set(key, true); return { rows: [{ request_key: params[1] }] };
       }
       if (q.includes('INSERT INTO km_wallet_transactions')) return { rows: [] };
       if (q.includes('INSERT INTO km_wallet_entries')) return { rows: [] };
@@ -161,5 +184,21 @@ const fake = {
   ok(atomicCalls.some(x => x.q.includes('FOR UPDATE'))
     && atomicCalls.some(x => x.q.includes('km_event_outbox')),
     '原子流程包含账户锁和同事务 outbox');
-  console.log(`\n结果: ${pass}/16`);
+  const claim = await atomicAdapter.atomicFreeGiftClaim({ uid: 'uA', publicId: '100001', requestKey: '2026-12-09', amount: 3, maxTickets: 20 });
+  const claimReplay = await atomicAdapter.atomicFreeGiftClaim({ uid: 'uA', publicId: '100001', requestKey: '2026-12-09', amount: 3, maxTickets: 20 });
+  ok(claim.ok && !claim.duplicate && claim.wallet.freeGiftTickets === 4,
+    '每日免费券发放进入钱包事务和流水');
+  ok(claimReplay.ok && claimReplay.duplicate && accounts.get('uA').free_gift_tickets === 4,
+    '免费券领取按用户/日期幂等，不会重复发放');
+  const ring = await atomicAdapter.atomicRingBuy({ uid: 'uA', publicId: '100001', requestKey: 'ring-buy-001',
+    skuId: 'ring_shop_moon', name: '月光银戒', grade: 'C', price: 20, durationDays: 30,
+    expiresAt: Date.now() + 30 * 86400000 });
+  const ringReplay = await atomicAdapter.atomicRingBuy({ uid: 'uA', publicId: '100001', requestKey: 'ring-buy-001',
+    skuId: 'ring_shop_moon', name: '月光银戒', grade: 'C', price: 20, durationDays: 30,
+    expiresAt: Date.now() + 30 * 86400000 });
+  ok(ring.ok && !ring.duplicate && ring.ring.name === '月光银戒' && accounts.get('uA').diamonds === 50,
+    '关系戒指发放与钱包扣款在同一事务提交');
+  ok(ringReplay.ok && ringReplay.duplicate && accounts.get('uA').diamonds === 50,
+    '关系戒指购买请求重放不会重复扣款或重复发放');
+  console.log(`\n结果: ${pass}/20`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
