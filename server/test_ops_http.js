@@ -35,6 +35,8 @@ const ops = {
   listCases(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
   claimCase(actor, caseId) { return { actor: actor.adminId, caseId, status: 'IN_PROGRESS' }; },
   updateCase(actor, caseId, patch) { return { actor: actor.adminId, caseId, status: patch.status }; },
+  listCaseLinks(actor, caseId) { return [{ actor: actor.adminId, caseId, kind: 'evidence' }]; },
+  addCaseLink(actor, caseId, input) { return { actor: actor.adminId, caseId, kind: input.kind, status: input.status }; },
   moderateRoom(actor, roomId, action) {
     if (!actor.roles.includes('room_moderator')) {
       const e = new Error('缺少后台权限'); e.code = 'FORBIDDEN'; throw e;
@@ -127,6 +129,15 @@ function request(port, path, token, options = {}) {
     });
     assert.strictEqual(updatedCase.status, 200);
     assert.strictEqual(updatedCase.json.data.status, 'RESOLVED');
+    const links = await request(port, '/ops/cases/links?caseId=case-1', 'cs-secret');
+    assert.strictEqual(links.status, 200);
+    assert.strictEqual(links.json.data[0].kind, 'evidence');
+    const linkedCase = await request(port, '/ops/cases/link', 'cs-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caseId: 'case-1', kind: 'evidence', refType: 'report', refId: 'r-1', status: 'ATTACHED' }),
+    });
+    assert.strictEqual(linkedCase.status, 200);
+    assert.strictEqual(linkedCase.json.data.status, 'ATTACHED');
     const published = await request(port, '/ops/promotion/publish', 'activity-secret', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: 'promo-1' }),

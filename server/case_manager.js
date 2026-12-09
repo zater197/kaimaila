@@ -17,6 +17,11 @@ const STATUS = Object.freeze({
 const PRIORITY = Object.freeze({ LOW: 'LOW', NORMAL: 'NORMAL', HIGH: 'HIGH', URGENT: 'URGENT' });
 const SLA_STATE = Object.freeze({ ON_TRACK: 'ON_TRACK', DUE_SOON: 'DUE_SOON', BREACHED: 'BREACHED', RESOLVED: 'RESOLVED', UNKNOWN: 'UNKNOWN' });
 const SOURCES = new Set(['report', 'ticket', 'security_alert']);
+const LINK_KINDS = new Set(['evidence', 'action', 'appeal', 'review']);
+const LINK_STATUSES = new Set(['ATTACHED', 'REQUESTED', 'EXECUTED', 'FAILED', 'OPEN', 'PENDING', 'APPROVED', 'REJECTED']);
+const LINK_REF_TYPES = new Set(['report', 'ticket', 'security_alert', 'content', 'user', 'room', 'audit', 'appeal', 'review']);
+const MODERATION_ACTIONS = new Set(['WARN', 'MUTE', 'BLOCK', 'REMOVE_CONTENT', 'RESTORE_CONTENT']);
+const ACTION_CODES = new Set([...MODERATION_ACTIONS, 'MANUAL_REVIEW', 'ESCALATE', 'REQUEST_REVIEW']);
 const SLA_MS = Object.freeze({
   [PRIORITY.LOW]: 24 * 60 * 60 * 1000,
   [PRIORITY.NORMAL]: 4 * 60 * 60 * 1000,
@@ -42,6 +47,14 @@ function caseId(sourceType, sourceId) {
     .update(String(sourceType) + '\u0000' + String(sourceId), 'utf8')
     .digest('hex').slice(0, 24);
   return 'case_' + digest;
+}
+
+function linkId(caseIdValue, input) {
+  const digest = crypto.createHash('sha256')
+    .update(JSON.stringify([caseIdValue, input.kind, input.refType, input.refId,
+      input.actionCode || '', input.status || '']), 'utf8')
+    .digest('hex').slice(0, 24);
+  return 'case_link_' + digest;
 }
 
 function riskPriority(risk) {
@@ -92,6 +105,38 @@ function eventRow(action, actor, note, at) {
   };
 }
 
+function normalizedLinkInput(input = {}) {
+  const kind = text(input.kind, 24).toLowerCase();
+  const refType = text(input.refType, 32).toLowerCase();
+  const refId = text(input.refId, 192);
+  const actionCode = text(input.actionCode, 48).toUpperCase();
+  const status = text(input.status, 32).toUpperCase();
+  if (!LINK_KINDS.has(kind)) throw Object.assign(new Error('案件关联类型无效'), { code: 'CASE_LINK_KIND_INVALID' });
+  if (!LINK_REF_TYPES.has(refType) || !/^[A-Za-z0-9:_-]{1,192}$/.test(refId)) {
+    throw Object.assign(new Error('案件关联只能引用受控记录编号'), { code: 'CASE_LINK_REFERENCE_INVALID' });
+  }
+  if (!LINK_STATUSES.has(status)) throw Object.assign(new Error('案件关联状态无效'), { code: 'CASE_LINK_STATUS_INVALID' });
+  if (kind === 'action' && (!actionCode || !ACTION_CODES.has(actionCode))) {
+    throw Object.assign(new Error('处置关联必须带动作码'), { code: 'CASE_LINK_ACTION_REQUIRED' });
+  }
+  if (kind !== 'action' && actionCode) {
+    throw Object.assign(new Error('非处置关联不能带动作码'), { code: 'CASE_LINK_ACTION_INVALID' });
+  }
+  const targetType = text(input.targetType, 32).toLowerCase();
+  const targetId = text(input.targetId, 192);
+  if (targetType && !/^[a-z0-9_:-]{1,32}$/.test(targetType)) {
+    throw Object.assign(new Error('处置目标类型无效'), { code: 'CASE_LINK_TARGET_INVALID' });
+  }
+  if (targetId && !/^[A-Za-z0-9:_-]{1,192}$/.test(targetId)) {
+    throw Object.assign(new Error('处置目标只能引用受控记录编号'), { code: 'CASE_LINK_TARGET_INVALID' });
+  }
+  return {
+    kind, refType, refId, actionCode,
+    targetType, targetId,
+    status, note: text(input.note, 240),
+  };
+}
+
 class CaseManager {
   constructor(options = {}) {
     this.rows = ensureState(options.state || {});
@@ -126,7 +171,7 @@ class CaseManager {
         createdAt, updatedAt: now,
         resolvedAt: 0, closedAt: 0, firstResponseAt: 0, slaBreachedAt: 0,
         slaDueAt: createdAt + slaWindow(priority),
-        events: [eventRow('created', { adminId: 'system' }, '', now)],
+        links: [], events: [eventRow('created', { adminId: 'system' }, '', now)],
       };
       this.rows.push(row);
       return true;
@@ -139,6 +184,7 @@ class CaseManager {
     }
     if (!Number(row.firstResponseAt)) row.firstResponseAt = 0;
     if (!Number(row.slaBreachedAt)) row.slaBreachedAt = 0;
+    if (!Array.isArray(row.links)) row.links = [];
     row.updatedAt = Math.max(Number(row.updatedAt) || 0, now);
     return false;
   }
@@ -181,7 +227,7 @@ class CaseManager {
       && (!wantedStatus || row.status === wantedStatus)
       && (!wantedSource || row.sourceType === wantedSource)
       && (!wantedSla || slaState(row, now) === wantedSla))
-      .slice(-1000).reverse().map(row => ({ ...clone(row), slaState: slaState(row, now) }));
+      .slice(-1000).reverse().map(row => ({ ...clone(row), links: clone(row.links || []), slaState: slaState(row, now) }));
   }
 
   stats(actor) {
@@ -195,6 +241,48 @@ class CaseManager {
       breached: active.filter(row => slaState(row, now) === SLA_STATE.BREACHED).length,
       dueSoon: active.filter(row => slaState(row, now) === SLA_STATE.DUE_SOON).length,
     };
+  }
+
+  listLinks(actor, id) {
+    const row = this._find(id);
+    if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
+    if (!canSee(actor, row)) throw Object.assign(new Error('案件不属于当前工作人员可见范围'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, row);
+    return clone(Array.isArray(row.links) ? row.links : []);
+  }
+
+  addLink(actor, id, input = {}) {
+    const row = this._find(id);
+    if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
+    if (!canSee(actor, row)) throw Object.assign(new Error('案件不属于当前工作人员可见范围'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    this._must(actor, RBAC.PERMISSIONS.CASE_WRITE, row);
+    if (!actor.global && row.assignedTo && row.assignedTo !== actor.adminId) {
+      throw Object.assign(new Error('案件不属于当前工作人员'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    }
+    const normalized = normalizedLinkInput(input);
+    if (normalized.kind === 'action' && MODERATION_ACTIONS.has(normalized.actionCode)) {
+      this._must(actor, RBAC.PERMISSIONS.MODERATION_ACTION, {
+        id: normalized.targetId || normalized.refId, orgId: row.orgId, type: normalized.targetType || normalized.refType,
+      });
+    }
+    const record = {
+      linkId: linkId(row.caseId, normalized), ...normalized,
+      createdAt: this.clock(), createdBy: text(actor.adminId, 128),
+    };
+    if (!Array.isArray(row.links)) row.links = [];
+    const duplicate = row.links.find(item => item && item.linkId === record.linkId);
+    if (duplicate) return { ...clone(duplicate), duplicate: true };
+    row.links.push(record);
+    if (row.links.length > 100) row.links.splice(0, row.links.length - 100);
+    row.updatedAt = record.createdAt;
+    if (!Array.isArray(row.events)) row.events = [];
+    row.events.push(eventRow('link_added', actor, '', record.createdAt));
+    if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
+    this._audit('case.linked', actor, row, {
+      linkId: record.linkId, kind: record.kind, refType: record.refType,
+      status: record.status, actionCode: record.actionCode,
+    });
+    return clone(record);
   }
 
   claim(actor, id) {
@@ -252,4 +340,5 @@ class CaseManager {
   all() { return this.rows.map(clone); }
 }
 
-module.exports = { STATUS, PRIORITY, SLA_STATE, SLA_MS, SOURCES, CaseManager, ensureState, caseId, slaState };
+module.exports = { STATUS, PRIORITY, SLA_STATE, SLA_MS, SOURCES, LINK_KINDS, LINK_STATUSES,
+  LINK_REF_TYPES, CaseManager, ensureState, caseId, slaState, linkId };

@@ -256,6 +256,16 @@ class OpsCenter {
     return result;
   }
 
+  listCaseLinks(actor, caseId) {
+    return this.cases.listLinks(actor, caseId);
+  }
+
+  addCaseLink(actor, caseId, input) {
+    const result = this.cases.addLink(actor, caseId, input);
+    this.persist();
+    return result;
+  }
+
   lookupUser(actor, publicId, ticketId = '') {
     const requested = PublicId.normalize(publicId);
     if (!requested) {

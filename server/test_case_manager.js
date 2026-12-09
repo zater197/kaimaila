@@ -37,8 +37,24 @@ const modCases = manager.list(mod);
 const alertCase = modCases.find(row => row.sourceType === 'security_alert');
 ok(!!alertCase, '内容审核员可以看到安全告警案件');
 assert.throws(() => manager.claim(cs, alertCase.caseId), error => error && error.code === 'CASE_SCOPE_FORBIDDEN');
+const evidence = manager.addLink(mod, alertCase.caseId, {
+  kind: 'evidence', refType: 'security_alert', refId: 'a1', status: 'ATTACHED', note: '仅引用告警编号',
+});
+ok(evidence.linkId && manager.listLinks(mod, alertCase.caseId).length === 1, '案件可以追加受控证据引用，不保存原文');
+const duplicateEvidence = manager.addLink(mod, alertCase.caseId, {
+  kind: 'evidence', refType: 'security_alert', refId: 'a1', status: 'ATTACHED', note: '仅引用告警编号',
+});
+ok(duplicateEvidence.duplicate === true, '重复证据引用幂等');
+assert.throws(() => manager.addLink(mod, alertCase.caseId, {
+  kind: 'evidence', refType: 'security_alert', refId: 'https://example.invalid/raw', status: 'ATTACHED',
+}), error => error && error.code === 'CASE_LINK_REFERENCE_INVALID');
+ok(true, '案件关联拒绝原文 URL');
+assert.throws(() => manager.addLink(cs, reportCaseId, {
+  kind: 'action', refType: 'report', refId: 'r1', actionCode: 'BLOCK', status: 'EXECUTED',
+}), error => error && error.code === 'FORBIDDEN');
+ok(true, '客服不能越权记录内容处罚动作');
 manager.claim(mod, alertCase.caseId);
 const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
 ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
 ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
-console.log(`\n结果: ${pass}/8`);
+console.log(`\n结果: ${pass}/12`);
