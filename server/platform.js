@@ -37,7 +37,7 @@ let activityEngine = null;
 /** 新增生态状态都集中在 platform，旧快照启动时由这里惰性补齐。 */
 function ensureStores() {
   const p = P();
-  for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats',
+  for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
     'fans', 'mentors', 'families', 'guards', 'roomLevels', 'familyTasks', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
@@ -2232,8 +2232,20 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
 
 // ---------------------------------------------------------------- 事件订阅：一次付费三重回报
 events.on((type, p) => {
+  let eventRef = '';
   try {
     if (type === 'gift') {
+      eventRef = String(p.eventRef || '').trim().slice(0, 192);
+      if (eventRef) {
+        ensureStores();
+        if (P().giftEvents[eventRef]) return;
+        P().giftEvents[eventRef] = { at: Date.now() };
+        const refs = Object.keys(P().giftEvents);
+        if (refs.length > 5000) {
+          refs.sort((a, b) => (Number(P().giftEvents[a].at) || 0) - (Number(P().giftEvents[b].at) || 0));
+          for (const old of refs.slice(0, refs.length - 5000)) delete P().giftEvents[old];
+        }
+      }
       const { from, to, cost, count, roomId, giftId } = p;
       // ① 身份沉淀：送礼人 VIP 经验、收礼人 人气
       if (from) {
@@ -2290,6 +2302,10 @@ events.on((type, p) => {
       if (p.win) titleGrant(p.uid, p.game === 'wolf' ? '狼人高手' : '方块之王');
     }
   } catch (e) {
+    if (eventRef) delete P().giftEvents[eventRef];
+    const eventRefHash = eventRef
+      ? crypto.createHash('sha256').update(eventRef).digest('hex').slice(0, 24) : '';
+    try { security.record('gift_flywheel_handler_failed', 'critical', null, { eventRefHash }); } catch (_) {}
     console.error('[platform] event handler error', type, e.message);
   }
 });

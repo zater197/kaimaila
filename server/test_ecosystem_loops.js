@@ -49,6 +49,17 @@ P.addIntimacy('loopRoomA', 'loopRoomB', 12, 'room_time');
 ok(roomRelation && P.relationView('loopRoomA', 'loopRoomB').score === 12,
   '同房亲密值按服务端计时且每日封顶');
 
+// 礼物后置飞轮使用服务端事件引用幂等，重复投递不能重复升级房间/累计身份。
+const Events = require('./events');
+const flywheelRoom = 'loopFlywheelRoom_' + now;
+const flywheelRef = 'test:gift-flywheel:' + now;
+Events.emit('gift', { eventRef: flywheelRef, from: 'loopFlyFrom', to: 'loopFlyTo', giftId: 'flower', cost: 20, count: 1, roomId: flywheelRoom });
+const flywheelBefore = P.viewProfile('loopFlyFrom').vipExp;
+const flywheelLevel = P.roomLevelView(flywheelRoom).exp;
+Events.emit('gift', { eventRef: flywheelRef, from: 'loopFlyFrom', to: 'loopFlyTo', giftId: 'flower', cost: 20, count: 1, roomId: flywheelRoom });
+ok(P.viewProfile('loopFlyFrom').vipExp === flywheelBefore && P.roomLevelView(flywheelRoom).exp === flywheelLevel,
+  '礼物后置飞轮重复投递只结算一次');
+
 // 2. 房间升级后才能发点赞宝箱；贡献满额后按参与者领取且不可重复。
 const roomId = 'loopLikeRoom';
 P.addRoomExp(roomId, 1500);
