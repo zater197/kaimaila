@@ -114,6 +114,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "上线前检查未通过（$kaimailaPreflightMode）。本机开发可设置 KM_PRODUCTION=0；生产发布前必须补齐失败项。"
 }
 
+# PostgreSQL 生产候选必须再通过真实数据库演练；不自动执行 schema，
+# 也不允许只靠 KM_PG_SCHEMA_READY/KM_PG_APPLICATION_ATOMIC_FLOWS 伪装就绪。
+if ($kaimailaProduction -and $env:KM_PERSISTENCE_ADAPTER -in @('postgres', 'postgresql')) {
+    node postgres_rehearsal.js
+    if ($LASTEXITCODE -ne 0) {
+        throw 'PostgreSQL 真实演练未通过，拒绝启动生产服务。请先完成 schema、主库、事务、幂等和锁演练。'
+    }
+}
+
 Write-Host "开麦啦本机服务端启动中：$($env:HOST):$($env:PORT)"
 Write-Host "数据快照：$($env:KM_DATA_FILE)"
 Write-Host "安全日志：$serverRoot\data\security-events.jsonl"
