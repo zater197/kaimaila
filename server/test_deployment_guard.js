@@ -27,6 +27,7 @@ try {
     accountLocks: true, uniqueIdempotency: true, applicationAtomicFlows: true,
     hydrate() {}, flush() {}, transaction() {}, appendWalletLedger() {},
     insertOrder() {}, listWalletLedger() {}, loadState() {}, saveState() {},
+    atomicGift() {}, drainOutbox() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);

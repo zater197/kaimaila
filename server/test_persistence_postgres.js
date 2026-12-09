@@ -68,5 +68,98 @@ const fake = {
     '状态投影不复制规范化钱包桶');
   await adapter.flush();
   ok(true, '待写事务可 flush 且错误不静默丢失');
-  console.log(`\n结果: ${pass}/11`);
+
+  // 独立 fake pool 演练应用级礼物事务：不连接真实 PostgreSQL，覆盖锁定、
+  // 余额更新、规范化流水、订单幂等和 outbox 消费边界。
+  const accounts = new Map([
+    ['uA', { diamonds: 100, expirable: 0, free_gift_tickets: 2, expire_at: 0 }],
+    ['uB', { diamonds: 10, expirable: 0, free_gift_tickets: 0, expire_at: 0 }],
+  ]);
+  const orders = new Map();
+  const outbox = new Map();
+  const atomicCalls = [];
+  const atomicPool = {
+    async query(sql, params = []) {
+      const q = String(sql); atomicCalls.push({ q, params });
+      if (/^(BEGIN|COMMIT|ROLLBACK)/.test(q.trim())) return { rows: [] };
+      if (q.includes('INSERT INTO km_users')) return { rows: [] };
+      if (q.includes('INSERT INTO km_wallet_accounts')) {
+        const uid = String(params[0]);
+        if (!accounts.has(uid)) accounts.set(uid, { diamonds: 0, expirable: 0, free_gift_tickets: 0, expire_at: 0 });
+        return { rows: [] };
+      }
+      if (q.includes('FROM km_gift_orders')) {
+        const key = String(params[0]) + '|' + String(params[1]);
+        const row = orders.get(key);
+        return { rows: row ? [row] : [] };
+      }
+      if (q.includes('FROM km_wallet_accounts')) {
+        const a = accounts.get(String(params[0]));
+        return { rows: a ? [{ ...a }] : [] };
+      }
+      if (q.includes('UPDATE km_wallet_accounts SET diamonds')) {
+        const uid = String(params[0]);
+        const a = accounts.get(uid);
+        a.diamonds = Number(params[1]); a.expirable = Number(params[2]);
+        a.free_gift_tickets = Number(params[3]);
+        return { rows: [] };
+      }
+      if (q.includes('INSERT INTO km_wallet_transactions')) return { rows: [] };
+      if (q.includes('INSERT INTO km_wallet_entries')) return { rows: [] };
+      if (q.includes('INSERT INTO km_gift_orders')) {
+        const row = { order_id: params[0], client_order_id: params[1], sender_user_id: params[2],
+          receiver_user_id: params[3], room_id: params[4], gift_id: params[5],
+          gift_count: params[6], total_cost: params[7], receiver_income_diamonds: params[8], status: 'posted' };
+        orders.set(String(params[2]) + '|' + String(params[1]), row);
+        return { rows: [] };
+      }
+      if (q.includes('INSERT INTO km_event_outbox')) {
+        outbox.set(String(params[0]), { event_ref: params[0], event_type: 'gift', payload: JSON.parse(params[1]), status: 'pending', attempts: 0 });
+        return { rows: [] };
+      }
+      if (q.includes('FROM km_event_outbox')) {
+        const row = [...outbox.values()].find(x => x.status === 'pending' || x.status === 'retry');
+        return { rows: row ? [{ ...row }] : [] };
+      }
+      if (q.includes("SET status = 'processing'")) {
+        const row = outbox.get(String(params[0])); if (row) { row.status = 'processing'; row.attempts += 1; }
+        return { rows: [] };
+      }
+      if (q.includes("SET status = 'done'")) {
+        const row = outbox.get(String(params[0])); if (row) row.status = 'done';
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+    async connect() {
+      return { query: (...args) => atomicPool.query(...args), release() {} };
+    },
+  };
+  const atomicAdapter = Adapter.create(atomicPool, { available: true, applicationAtomicFlows: true });
+  const payload = { eventRef: 'gift:uA|atomic-1', from: 'uA', to: 'uB', giftId: 'tea', cost: 30, count: 3 };
+  const posted = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
+    receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
+    count: 3, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
+    eventRef: payload.eventRef, eventPayload: payload });
+  ok(posted.ok && !posted.duplicate && posted.wallet.diamonds === 70
+    && posted.receiverWallet.diamonds === 25, '礼物扣款与收礼分成在同一事务提交');
+  const replay = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
+    receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
+    count: 3, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
+    eventRef: payload.eventRef, eventPayload: payload });
+  ok(replay.ok && replay.duplicate && accounts.get('uA').diamonds === 70,
+    '跨重试订单由服务端唯一幂等，不重复扣款');
+  const freePayload = { eventRef: 'gift:uA|atomic-free', from: 'uA', giftId: 'daily_rose', cost: 0, count: 1 };
+  const free = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
+    clientOrderId: 'atomic-free', giftId: 'daily_rose', count: 1, cost: 0, free: true,
+    eventRef: freePayload.eventRef, eventPayload: freePayload });
+  ok(free.ok && free.wallet.freeGiftTickets === 1 && accounts.get('uA').diamonds === 70,
+    '免费礼物只消耗服务端券，不触碰钻石余额');
+  const drained = await atomicAdapter.drainOutbox(() => []);
+  ok(drained.ok && drained.processed === 2 && [...outbox.values()].every(x => x.status === 'done'),
+    '事务 outbox 可被服务端消费并标记完成');
+  ok(atomicCalls.some(x => x.q.includes('FOR UPDATE'))
+    && atomicCalls.some(x => x.q.includes('km_event_outbox')),
+    '原子流程包含账户锁和同事务 outbox');
+  console.log(`\n结果: ${pass}/16`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

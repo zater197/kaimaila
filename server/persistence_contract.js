@@ -26,6 +26,9 @@ const REQUIRED_METHODS = [
   'listWalletLedger',
   'loadState',
   'saveState',
+  // 资产变更必须把余额、流水、订单和 outbox 放进同一数据库事务。
+  'atomicGift',
+  'drainOutbox',
 ];
 
 function inspect(adapter) {

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS km_wallet_accounts (
   user_id TEXT PRIMARY KEY REFERENCES km_users(user_id),
   diamonds BIGINT NOT NULL DEFAULT 0 CHECK (diamonds >= 0),
   expirable_diamonds BIGINT NOT NULL DEFAULT 0 CHECK (expirable_diamonds >= 0),
+  free_gift_tickets BIGINT NOT NULL DEFAULT 0 CHECK (free_gift_tickets >= 0),
   expirable_expires_at TIMESTAMPTZ,
   version BIGINT NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -83,7 +84,7 @@ CREATE TABLE IF NOT EXISTS km_gift_orders (
   room_id TEXT,
   gift_id TEXT NOT NULL,
   gift_count BIGINT NOT NULL CHECK (gift_count > 0),
-  total_cost BIGINT NOT NULL CHECK (total_cost > 0),
+  total_cost BIGINT NOT NULL CHECK (total_cost >= 0),
   receiver_income_diamonds BIGINT NOT NULL DEFAULT 0 CHECK (receiver_income_diamonds >= 0),
   status TEXT NOT NULL CHECK (status IN ('posted', 'reversed')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -93,7 +94,7 @@ CREATE TABLE IF NOT EXISTS km_gift_orders (
 CREATE TABLE IF NOT EXISTS km_event_outbox (
   event_ref TEXT PRIMARY KEY,
   event_type TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'retry', 'uncertain')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'processing', 'done', 'retry', 'uncertain')),
   payload JSONB NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   occurred_at TIMESTAMPTZ NOT NULL,
@@ -118,6 +119,24 @@ CREATE TABLE IF NOT EXISTS km_state_projections (
   payload JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 下面是对已经按早期候选 schema 建表环境的幂等补丁；新库可重复执行，
+-- 老库不会因为新增免费券或 outbox processing 状态而静默使用旧约束。
+ALTER TABLE km_wallet_accounts
+  ADD COLUMN IF NOT EXISTS free_gift_tickets BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE km_wallet_accounts
+  DROP CONSTRAINT IF EXISTS km_wallet_accounts_free_gift_tickets_check;
+ALTER TABLE km_wallet_accounts
+  ADD CONSTRAINT km_wallet_accounts_free_gift_tickets_check CHECK (free_gift_tickets >= 0);
+ALTER TABLE km_gift_orders
+  DROP CONSTRAINT IF EXISTS km_gift_orders_total_cost_check;
+ALTER TABLE km_gift_orders
+  ADD CONSTRAINT km_gift_orders_total_cost_check CHECK (total_cost >= 0);
+ALTER TABLE km_event_outbox
+  DROP CONSTRAINT IF EXISTS km_event_outbox_status_check;
+ALTER TABLE km_event_outbox
+  ADD CONSTRAINT km_event_outbox_status_check
+  CHECK (status IN ('pending', 'processing', 'done', 'retry', 'uncertain'));
 
 CREATE INDEX IF NOT EXISTS km_wallet_entries_user_time
   ON km_wallet_entries (user_id, occurred_at DESC);

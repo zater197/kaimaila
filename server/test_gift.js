@@ -3,7 +3,8 @@
  * 覆盖：目录/余额、服务端定价、余额扣减、幂等、限流、房间隔离、伪造礼物。
  */
 'use strict';
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-gift.json');
+// 每次测试使用独立快照，避免父进程强制结束子服务后残留锁阻塞下一轮回归。
+process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', `test-gift-${process.pid}.json`);
 process.env.SOCIAL_BOTS = '0';
 
 const WebSocket = require('ws');

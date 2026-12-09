@@ -38,6 +38,7 @@ function unavailable(reason) {
     hydrate: reject, flush: async () => {}, transaction: reject,
     appendWalletLedger: reject, insertOrder: reject, listWalletLedger: reject,
     loadState: reject, saveState: reject, loadOrderKeys: reject,
+    atomicGift: reject, drainOutbox: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -66,6 +67,8 @@ function applyState(target, raw) {
     if (!target.platform.walletBuckets || typeof target.platform.walletBuckets !== 'object') {
       target.platform.walletBuckets = {};
     }
+    // 生产 outbox 由 km_event_outbox 规范化表托管，JSON 投影不能再保留第二份。
+    delete target.platform.eventOutbox;
   }
   return true;
 }
@@ -78,6 +81,7 @@ function publicState(snapshot) {
     delete out.platform.walletBuckets;
     delete out.platform.walletLedger;
     delete out.platform.orders;
+    delete out.platform.eventOutbox;
   }
   return out;
 }
@@ -153,13 +157,14 @@ function create(pool, options = {}) {
     const state = await loadState();
     if (state) applyState(store.state, state);
     const wallets = await pool.query(
-      `SELECT user_id, diamonds, expirable_diamonds,
+      `SELECT user_id, diamonds, expirable_diamonds, free_gift_tickets,
               EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
          FROM km_wallet_accounts`);
     for (const row of wallets.rows || []) {
       if (walletHydrate) walletHydrate(row.user_id, {
         diamonds: integer(row.diamonds),
         expirable: integer(row.expirable_diamonds),
+        freeGiftTickets: integer(row.free_gift_tickets),
         expireAt: Number(row.expire_at) || 0,
       });
     }
@@ -171,15 +176,225 @@ function create(pool, options = {}) {
     if (!id || !wallet) return { ok: false, err: 'wallet invalid' };
     return track(transaction(client => client.query(
       `INSERT INTO km_wallet_accounts
-         (user_id, diamonds, expirable_diamonds, expirable_expires_at, updated_at)
-       VALUES ($1, $2, $3, CASE WHEN $4 > 0 THEN to_timestamp($4 / 1000.0) ELSE NULL END, now())
+         (user_id, diamonds, expirable_diamonds, free_gift_tickets, expirable_expires_at, updated_at)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 > 0 THEN to_timestamp($5 / 1000.0) ELSE NULL END, now())
        ON CONFLICT (user_id) DO UPDATE SET
          diamonds = EXCLUDED.diamonds,
          expirable_diamonds = EXCLUDED.expirable_diamonds,
+         free_gift_tickets = EXCLUDED.free_gift_tickets,
          expirable_expires_at = EXCLUDED.expirable_expires_at,
          version = km_wallet_accounts.version + 1,
          updated_at = now()`, [id, Math.max(0, integer(wallet.diamonds)),
-      Math.max(0, integer(wallet.expirable)), Math.max(0, Number(wallet.expireAt) || 0)])));
+      Math.max(0, integer(wallet.expirable)), Math.max(0, integer(wallet.freeGiftTickets)),
+      Math.max(0, Number(wallet.expireAt) || 0)])));
+  }
+
+  function hash(value, length = 40) {
+    return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex').slice(0, length);
+  }
+
+  async function ensureUser(client, uid, publicId) {
+    const id = text(uid, 128);
+    if (!id) throw new Error('user id required');
+    const publicKey = text(publicId, 128) || id;
+    await client.query(
+      `INSERT INTO km_users (user_id, public_id, status)
+       VALUES ($1, $2, 'active')
+       ON CONFLICT (user_id) DO UPDATE SET public_id = COALESCE(NULLIF(EXCLUDED.public_id, ''), km_users.public_id)`,
+      [id, publicKey]);
+  }
+
+  async function ensureWallet(client, uid) {
+    await client.query(
+      `INSERT INTO km_wallet_accounts (user_id, diamonds, expirable_diamonds, free_gift_tickets)
+       VALUES ($1, 0, 0, 0) ON CONFLICT (user_id) DO NOTHING`, [uid]);
+  }
+
+  function walletViewRow(row) {
+    return {
+      diamonds: integer(row && row.diamonds),
+      expirable: integer(row && row.expirable_diamonds),
+      freeGiftTickets: integer(row && row.free_gift_tickets),
+      expireAt: Number(row && row.expire_at) || 0,
+    };
+  }
+
+  /**
+   * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
+   * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
+   */
+  async function atomicGift(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const senderUid = text(source.senderUid, 128);
+    const receiverUid = text(source.receiverUid, 128);
+    const clientOrderId = text(source.clientOrderId, 64);
+    const giftId = text(source.giftId, 160);
+    const count = integer(source.count);
+    const cost = integer(source.cost);
+    const free = source.free === true;
+    const ticketCost = free ? count : 0;
+    const income = Math.max(0, integer(source.receiverIncomeDiamonds));
+    const eventRef = text(source.eventRef, 192);
+    const eventPayload = clone(source.eventPayload && typeof source.eventPayload === 'object'
+      ? source.eventPayload : {});
+    if (!senderUid || !clientOrderId || !giftId || !eventRef || count < 1 || count > 99
+      || cost < 0 || (!free && cost < 1) || (free && cost !== 0)
+      || (receiverUid && receiverUid === senderUid && income > 0)) {
+      return { ok: false, err: 'atomic gift input invalid' };
+    }
+    if (!Object.keys(eventPayload || {}).length) return { ok: false, err: 'gift event payload required' };
+    const orderKey = `gift:${senderUid}|${clientOrderId}`;
+    const txId = 'tx_' + hash(orderKey);
+    const now = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const metadata = JSON.stringify({
+      giftId, count, roomId: text(source.roomId, 96), eventRef,
+    });
+    const result = await transaction(async client => {
+      await ensureUser(client, senderUid, source.senderPublicId);
+      if (receiverUid && receiverUid !== senderUid) await ensureUser(client, receiverUid, source.receiverPublicId);
+      await ensureWallet(client, senderUid);
+      if (receiverUid && receiverUid !== senderUid) await ensureWallet(client, receiverUid);
+
+      const existing = await client.query(
+        `SELECT order_id, client_order_id, sender_user_id, receiver_user_id, room_id,
+                gift_id, gift_count, total_cost, receiver_income_diamonds, status
+           FROM km_gift_orders WHERE sender_user_id = $1 AND client_order_id = $2
+           FOR UPDATE`, [senderUid, clientOrderId]);
+      if (existing.rows && existing.rows[0]) {
+        const sender = await client.query(
+          `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                  EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+             FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [senderUid]);
+        return { ok: true, duplicate: true, order: existing.rows[0], wallet: walletViewRow(sender.rows[0]) };
+      }
+
+      const senderResult = await client.query(
+        `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+           FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [senderUid]);
+      const sender = senderResult.rows && senderResult.rows[0];
+      if (!sender) throw new Error('sender wallet unavailable');
+      const senderWallet = walletViewRow(sender);
+      let nextDiamonds = senderWallet.diamonds;
+      let nextExpirable = senderWallet.expirable;
+      let nextTickets = senderWallet.freeGiftTickets;
+      let debitBucket = '';
+      let debitDelta = 0;
+      if (free) {
+        if (nextTickets < ticketCost) return { ok: false, err: '免费礼物券不足，请先完成每日任务' };
+        nextTickets -= ticketCost;
+        debitBucket = 'free_gift_ticket';
+        debitDelta = -ticketCost;
+      } else {
+        if (nextDiamonds + nextExpirable < cost) return { ok: false, err: '钻石不足，无法送出这份礼物' };
+        const useExpirable = Math.min(nextExpirable, cost);
+        nextExpirable -= useExpirable;
+        nextDiamonds -= cost - useExpirable;
+        debitBucket = 'wallet';
+        debitDelta = -cost;
+      }
+      await client.query(
+        `UPDATE km_wallet_accounts SET diamonds = $2, expirable_diamonds = $3,
+                free_gift_tickets = $4,
+                expirable_expires_at = CASE WHEN $3 > 0 THEN expirable_expires_at ELSE NULL END,
+                version = version + 1, updated_at = now() WHERE user_id = $1`,
+        [senderUid, nextDiamonds, nextExpirable, nextTickets]);
+
+      let receiverWallet = null;
+      if (receiverUid && receiverUid !== senderUid) {
+        const receiverResult = await client.query(
+          `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                  EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+             FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [receiverUid]);
+        const receiver = receiverResult.rows && receiverResult.rows[0];
+        if (!receiver) throw new Error('receiver wallet unavailable');
+        receiverWallet = walletViewRow(receiver);
+        if (income > 0) {
+          receiverWallet.diamonds += income;
+          await client.query(
+            `UPDATE km_wallet_accounts SET diamonds = $2, version = version + 1, updated_at = now()
+             WHERE user_id = $1`, [receiverUid, receiverWallet.diamonds]);
+        }
+      }
+
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'gift', 'service', 'posted', to_timestamp($3 / 1000.0))`,
+        [txId, orderKey, now]);
+      const addEntry = async (entryId, uid, bucket, delta, reference, counterpart) => {
+        if (!delta) return;
+        await client.query(
+          `INSERT INTO km_wallet_entries
+             (entry_id, tx_id, user_id, bucket, delta, reference, counterpart_user_id, metadata, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, to_timestamp($9 / 1000.0))`,
+          [entryId, txId, uid, bucket, delta, reference, counterpart || null, metadata, now]);
+      };
+      await addEntry('wl_' + hash(orderKey + ':debit'), senderUid, debitBucket, debitDelta,
+        `${orderKey}:debit`, receiverUid);
+      if (receiverUid && receiverUid !== senderUid && income > 0) {
+        await addEntry('wl_' + hash(orderKey + ':income:' + receiverUid), receiverUid, 'diamonds', income,
+          `${orderKey}:income:${receiverUid}`, senderUid);
+      }
+      await client.query(
+        `INSERT INTO km_gift_orders
+           (order_id, client_order_id, sender_user_id, receiver_user_id, room_id,
+            gift_id, gift_count, total_cost, receiver_income_diamonds, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'posted')`,
+        [orderKey, clientOrderId, senderUid, receiverUid || null, text(source.roomId, 96) || null,
+          giftId, count, cost, income]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'gift', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())`,
+        [eventRef, JSON.stringify(eventPayload), now]);
+      return {
+        ok: true, duplicate: false, order: { orderId: orderKey, clientOrderId, giftId, count, cost, receiverUid, income },
+        wallet: { ...senderWallet, diamonds: nextDiamonds, expirable: nextExpirable, freeGiftTickets: nextTickets },
+        receiverWallet,
+      };
+    });
+    return result;
+  }
+
+  async function claimOutbox() {
+    return transaction(async client => {
+      const found = await client.query(
+        `SELECT event_ref, event_type, payload, attempts
+           FROM km_event_outbox
+          WHERE status IN ('pending', 'retry') AND available_at <= now()
+          ORDER BY occurred_at ASC
+          FOR UPDATE SKIP LOCKED LIMIT 1`);
+      const row = found.rows && found.rows[0];
+      if (!row) return null;
+      await client.query(
+        `UPDATE km_event_outbox SET status = 'processing', attempts = attempts + 1
+          WHERE event_ref = $1`, [row.event_ref]);
+      return { eventRef: row.event_ref, type: row.event_type, payload: row.payload, attempts: Number(row.attempts || 0) + 1 };
+    });
+  }
+
+  async function drainOutbox(emit, limit = 50) {
+    if (typeof emit !== 'function') return { ok: false, err: 'outbox emitter required' };
+    let processed = 0, retried = 0;
+    for (let i = 0; i < Math.max(1, Math.min(200, integer(limit, 50))); i++) {
+      const entry = await claimOutbox();
+      if (!entry) break;
+      let errors = [];
+      try { errors = emit(entry.type, entry.payload) || []; } catch (error) { errors = [error]; }
+      if (Array.isArray(errors) && errors.length) {
+        retried += 1;
+        await pool.query(
+          `UPDATE km_event_outbox SET status = 'retry', available_at = now() + interval '10 seconds'
+            WHERE event_ref = $1`, [entry.eventRef]);
+      } else {
+        processed += 1;
+        await pool.query(
+          `UPDATE km_event_outbox SET status = 'done', processed_at = now(), available_at = now()
+            WHERE event_ref = $1`, [entry.eventRef]);
+      }
+    }
+    return { ok: true, processed, retried };
   }
 
   async function appendWalletLedger(entry) {
@@ -286,7 +501,7 @@ function create(pool, options = {}) {
 
   Object.assign(adapter, {
     hydrate, flush, transaction, appendWalletLedger, insertOrder, listWalletLedger,
-    loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
+    loadState, saveState, loadOrderKeys, upsertWallet, upsertUser, atomicGift, drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
     // 兼容面，避免旧模块在生产模式意外把本地 JSON 当第二个权威源。

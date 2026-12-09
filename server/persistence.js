@@ -31,6 +31,8 @@ function noop() {}
 function upsertPlatform() {}
 function loadState() { return Promise.resolve(null); }
 function saveState() { return Promise.resolve({ ok: true, local: true }); }
+function atomicGift() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic gift flow' }); }
+function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
   if (!uid || !wallet) return;
@@ -129,7 +131,7 @@ const localAdapter = {
   available: false, local: true, remoteAuthoritative: false,
   transactional: false, outboxAtomic: false, accountLocks: false,
   uniqueIdempotency: false, applicationAtomicFlows: false,
-  hydrate, flush, loadState, saveState, loadOrderKeys,
+  hydrate, flush, loadState, saveState, loadOrderKeys, atomicGift, drainOutbox,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };

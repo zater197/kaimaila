@@ -361,11 +361,16 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
       if (repaired && repaired.repaired) console.log('[recovery] room economy repaired', repaired);
     } catch (e) { console.error('[recovery] room economy reconcile failed:', e.message); }
     try {
-      const recoveredEvents = EventOutbox.recoverPending();
-      if (recoveredEvents && (recoveredEvents.resumed || recoveredEvents.uncertain)) {
-        console.log('[recovery] event outbox', recoveredEvents);
+      if (persistence.remoteAuthoritative && typeof persistence.drainOutbox === 'function') {
+        const drained = await persistence.drainOutbox((type, payload) => events.emit(type, payload), 100);
+        if (drained && (drained.processed || drained.retried)) console.log('[recovery] remote event outbox', drained);
+      } else {
+        const recoveredEvents = EventOutbox.recoverPending();
+        if (recoveredEvents && (recoveredEvents.resumed || recoveredEvents.uncertain)) {
+          console.log('[recovery] event outbox', recoveredEvents);
+        }
       }
-    } catch (e) { console.error('[recovery] event outbox recovery failed:', e.message); }
+    } catch (e) { console.error('[persistence] event outbox recovery failed:', e.message); }
     return null;
   })
   .catch(e => {

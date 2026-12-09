@@ -19,6 +19,7 @@
 
 const store = require('./store');
 const persistence = require('./persistence');
+const events = require('./events');
 const EventOutbox = require('./event_outbox');
 const PublicId = require('./public_id');
 const AgePolicy = require('./age_policy');
@@ -123,7 +124,7 @@ function walletOf(id) {
   if (!w) {
     // 双桶：diamonds=永久钻，expirable=任务奖励限时钻（带到期时间）
     w = { diamonds: START_DIAMONDS, expirable: 0, expireAt: 0, sent: 0, received: 0,
-      giftIncomeDiamonds: 0, creditRefs: {} };
+      giftIncomeDiamonds: 0, freeGiftTickets: 0, creditRefs: {} };
     wallets.set(id, w);
     // 新用户首次创建钱包时落云，确保跨重启余额稳定
     persistence.upsertWallet(id, w);
@@ -141,8 +142,15 @@ function hydrateWallet(id, data) {
     sent: Number(data.sent) || 0,
     received: Number(data.received) || 0,
     giftIncomeDiamonds: Number(data.giftIncomeDiamonds) || 0,
+    freeGiftTickets: Number(data.freeGiftTickets) || 0,
     creditRefs: data.creditRefs && typeof data.creditRefs === 'object' ? { ...data.creditRefs } : {},
   });
+  try {
+    const platform = require('./platform');
+    if (typeof platform.syncWalletProjection === 'function') {
+      platform.syncWalletProjection(String(id), data, { persist: false });
+    }
+  } catch (_) {}
 }
 
 /** 清理已过期限时钻（惰性：读钱包/扣款时调用） */
@@ -201,7 +209,7 @@ function view(id) {
   sweepExpired(w, id);
   return { diamonds: w.diamonds, expirable: w.expirable || 0,
     expireAt: w.expireAt || 0, sent: w.sent, received: w.received,
-    giftIncomeDiamonds: w.giftIncomeDiamonds || 0,
+    giftIncomeDiamonds: w.giftIncomeDiamonds || 0, freeGiftTickets: w.freeGiftTickets || 0,
     available: available(w) };
 }
 
@@ -281,6 +289,96 @@ function appendLedger(entry) {
   }
 }
 
+function applyRemoteWallet(uid, data) {
+  const w = walletOf(uid);
+  const source = data && typeof data === 'object' ? data : {};
+  w.diamonds = Math.max(0, Math.trunc(Number(source.diamonds) || 0));
+  w.expirable = Math.max(0, Math.trunc(Number(source.expirable) || 0));
+  w.expireAt = Math.max(0, Number(source.expireAt) || 0);
+  if (Number.isFinite(Number(source.freeGiftTickets))) {
+    w.freeGiftTickets = Math.max(0, Math.trunc(Number(source.freeGiftTickets)));
+  }
+  return w;
+}
+
+async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) {
+  const toPublicId = to ? PublicId.publicIdOf(store, to) : '';
+  const fromPublicId = PublicId.publicIdOf(store, s.id);
+  let fromLevel = 0, fromNoble = false, fromTitle = '';
+  try {
+    const prof = require('./platform').viewProfile(s.id);
+    fromLevel = prof.vip || 0; fromNoble = !!prof.noble;
+    const wearing = prof.wearing || {};
+    fromTitle = wearing.room || wearing.home || '';
+  } catch (_) {}
+  const orderKey = `${s.id}|${clientOrderId}`;
+  const eventRef = `gift:${orderKey}`;
+  const eventPayload = {
+    eventRef, from: s.id, fromName: s.name, to, giftId: gift.id,
+    giftName: gift.name, emoji: gift.emoji, color: gift.color,
+    price: gift.price, cost, count: Math.trunc(Number(m.count || 1)), free: !!gift.free,
+    roomId: s.roomId || '',
+  };
+  const receiverIncomeDiamonds = gift.free ? 0
+    : Math.floor(cost * 0.5);
+  const result = await persistence.atomicGift({
+    senderUid: s.id, senderPublicId: fromPublicId,
+    receiverUid: to, receiverPublicId: toPublicId,
+    clientOrderId, giftId: gift.id, count: eventPayload.count, cost,
+    free: !!gift.free, receiverIncomeDiamonds, roomId: s.roomId || '',
+    eventRef, eventPayload, at: Date.now(),
+  });
+  if (!result || !result.ok) {
+    ws.send(JSON.stringify({ t: 'err', msg: result && result.err || '礼物暂时无法送出' }));
+    return;
+  }
+  const w = applyRemoteWallet(s.id, result.wallet);
+  if (to && result.receiverWallet) applyRemoteWallet(to, result.receiverWallet);
+  try {
+    const platform = require('./platform');
+    if (typeof platform.syncWalletProjection === 'function') {
+      platform.syncWalletProjection(s.id, w);
+      if (to && result.receiverWallet) platform.syncWalletProjection(to, result.receiverWallet);
+    }
+  } catch (_) {}
+  if (result.duplicate) {
+    ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, duplicate: true,
+      balance: (w.diamonds || 0) + (w.expirable || 0),
+      permanent: w.diamonds || 0, expirable: w.expirable || 0,
+      freeGiftTickets: w.freeGiftTickets || 0 }));
+    return;
+  }
+  cleanOrders(Date.now());
+  seenOrders.set(orderKey, Date.now());
+  const orderId = s.id + '|' + nextOrderId();
+  recordOrder({ id: orderId, clientOrderId, from: s.id, to, giftId: gift.id,
+    cost, count: eventPayload.count, receiverIncomeDiamonds, at: Date.now() });
+  const payload = {
+    t: 'gift_broadcast', id: orderId, giftId: gift.id, name: gift.name,
+    emoji: gift.emoji, effect: gift.effect, fxStyle: gift.fxStyle || 'spark',
+    color: gift.color || '#FFC107', price: gift.price, count: eventPayload.count,
+    free: !!gift.free, fromPublicId, fromName: s.name, fromLevel, fromNoble,
+    fromTitle, receiverIncomeDiamonds, toPublicId,
+    toName: to ? roomNameOf(rooms, s.roomId, to) : '',
+    avatar: store.getProfile(s.id)?.avatar || '',
+  };
+  try {
+    const room = s.roomId ? rooms.get(s.roomId) : null;
+    if (room) room.broadcast(payload); else ws.send(JSON.stringify(payload));
+  } catch (error) { console.error('[gift] remote broadcast failed:', error.message); }
+  try {
+    await persistence.drainOutbox((type, event) => events.emit(type, event));
+  } catch (error) {
+    // 钱货已经提交；outbox 保持 pending/retry，重启恢复时继续处理，不能向客户端谎报扣款失败。
+    try { require('./security_log').record('remote_outbox_drain_failed', 'critical', null, { eventRef }); } catch (_) {}
+    console.error('[gift] remote outbox drain failed:', error.message);
+  }
+  ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, cost,
+    balance: (w.diamonds || 0) + (w.expirable || 0),
+    permanent: w.diamonds || 0, expirable: w.expirable || 0,
+    freeGiftTickets: w.freeGiftTickets || 0, receiverIncomeDiamonds }));
+}
+
 /**
  * 注册礼物协议处理器。返回 true 表示已处理。
  * @param {Map} rooms 房间表，用于取房间成员广播
@@ -354,6 +452,14 @@ function makeHandler(rooms) {
         }
 
         const cost = gift.price * count;
+        if (persistence.remoteAuthoritative === true) {
+          handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost).catch(error => {
+            try { require('./security_log').record('remote_gift_flow_failed', 'critical', null, { uid: s.id }); } catch (_) {}
+            try { ws.send(JSON.stringify({ t: 'err', msg: '礼物处理失败，请稍后重试' })); } catch (_) {}
+            console.error('[gift] remote atomic flow failed:', error.message);
+          });
+          return true;
+        }
         const w = walletOf(s.id);
         let freeTicketResult = null;
         if (gift.free) {

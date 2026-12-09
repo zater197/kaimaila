@@ -18,10 +18,15 @@ function on(fn) {
 
 /** 派发事件。任何订阅者异常都被吞掉并记日志，绝不回滚已完成的业务 */
 function emit(type, payload) {
+  const errors = [];
   for (const fn of listeners.slice()) {
     try { fn(type, payload || {}); }
-    catch (e) { console.error('[events] listener error on', type, e.message); }
+    catch (e) {
+      errors.push(e);
+      console.error('[events] listener error on', type, e.message);
+    }
   }
+  return errors;
 }
 
 function count() { return listeners.length; }

@@ -387,6 +387,18 @@ function profile(id) {
   return p;
 }
 
+// 生产模式下免费礼物券以规范化钱包表为准；平台档案只保留客户端展示投影。
+// hydrate 阶段可关闭持久化，避免恢复钱包时又把未完成的 JSON 投影写回数据库。
+function syncWalletProjection(id, wallet, options = {}) {
+  const p = profile(id);
+  const source = wallet && typeof wallet === 'object' ? wallet : {};
+  if (Number.isFinite(Number(source.freeGiftTickets))) {
+    p.freeGiftTickets = Math.max(0, Math.trunc(Number(source.freeGiftTickets)));
+  }
+  if (options.persist !== false) store.saveSoon();
+  return p.freeGiftTickets;
+}
+
 // ---------------------------------------------------------------- 装扮资产（目录 / 拥有权 / 穿戴）
 function assetInventoryOf(id) {
   const platform = ensureStores();
@@ -1827,6 +1839,7 @@ module.exports = {
   mentorAccept,
   missionsView, missionTick, missionClaim, DAILY_MISSIONS, RANDOM_MISSIONS,
   companionStatus, companionSessionEnd, COMPANION_MILESTONES, freeGiftClaim, consumeFreeGift,
+  syncWalletProjection,
   // 粉丝团
   fansJoin, fansSign, fansRank,
   // 师徒
