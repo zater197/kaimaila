@@ -18,6 +18,8 @@
 
 联盟点赞/聊天/送礼触发的任务进度在远端模式下走 `atomicFamilyTaskTick`：服务端只接受任务白名单和服务端生成的状态计划，按目标进度决定是否增加联盟币，写请求幂等与 `family_task_progressed` outbox；房间点赞、房间聊天和私聊事件使用内部稳定引用，重试不会重复加币。专项 `7/7`，不代表真实 PostgreSQL 已连接；陪伴房继续复用 `atomicCompanionReward`。
 
+联盟群聊发送在远端模式下走 `atomicFamilyChatSend`：平台层先执行成员资格、内容安全和速率限制，再把服务端生成的消息、联盟消息窗口、`requestKey`/`clientMessageId` 幂等和 `family_chat_sent` outbox 放进同一事务；远端 `family_chat_send` 桥接只在事务成功后回包和广播。专项 `7/7`，远端协议桥接 `8/8`，不代表真实 PostgreSQL 已连接；联盟创建/加入等其它写路径仍需下一阶段原子化。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
