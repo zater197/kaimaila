@@ -24,6 +24,8 @@
 
 联盟成员治理在远端模式下走 `atomicFamilyMemberAction`：房主可增删最多 3 名管理员，房主/管理员可踢普通成员，普通成员可离开，房主不可离开，管理员不能踢房主或其他管理员；服务端锁定联盟投影，校验公开 ID 映射、权限、成员关系和预期版本，提交成员投影、请求幂等与 `family_member_changed` outbox。Android 从成员卡进入菜单，只提交联盟 ID、动作和公开 ID，不暴露内部 UID。专项 `7/7`，本地治理专项 `12/12`，不代表真实 PostgreSQL 已连接。
 
+CP/兄弟关系申请、接受、拒绝在远端模式下走 `atomicRelationshipAction`：平台层先按互关、亲密值、拉黑、年龄和 CP 唯一规则生成下一状态，PostgreSQL 锁定全量关系投影摘要，校验当前关系窗口和公开 ID 后提交 `relationship_changed` outbox；Android 每次操作带 requestId，重放不重复改关系。远端桥接专项 `18/18`，PostgreSQL 事务专项 `8/8`，不代表真实 PostgreSQL 已连接。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
