@@ -38,7 +38,9 @@ function unavailable(reason) {
     hydrate: reject, flush: async () => {}, transaction: reject,
     appendWalletLedger: reject, insertOrder: reject, listWalletLedger: reject,
     loadState: reject, saveState: reject, loadOrderKeys: reject,
-    atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject, drainOutbox: reject,
+    atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject,
+    atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
+    getRechargeOrder: reject, drainOutbox: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -217,6 +219,273 @@ function create(pool, options = {}) {
       freeGiftTickets: integer(row && row.free_gift_tickets),
       expireAt: Number(row && row.expire_at) || 0,
     };
+  }
+
+  function rechargeViewRow(row) {
+    if (!row) return null;
+    return {
+      orderId: String(row.order_id || ''),
+      uid: String(row.user_id || ''),
+      clientOrderId: String(row.client_order_id || ''),
+      productId: String(row.product_id || ''),
+      priceFen: integer(row.amount_minor),
+      diamonds: integer(row.diamonds),
+      currency: String(row.currency || ''),
+      status: String(row.status || '').toUpperCase(),
+      provider: String(row.provider || ''),
+      providerTradeId: String(row.provider_order_id || ''),
+      providerEventId: String(row.provider_event_id || ''),
+      refundProviderId: String(row.refund_provider_order_id || ''),
+      refundProviderEventId: String(row.refund_provider_event_id || ''),
+      callbackDigest: String(row.callback_digest || ''),
+      createdAt: Number(row.created_at_ms) || 0,
+      paidAt: Number(row.paid_at_ms) || 0,
+      refundedAt: Number(row.refunded_at_ms) || 0,
+    };
+  }
+
+  const rechargeColumns = `
+    order_id, user_id, client_order_id, product_id, provider,
+    provider_order_id, provider_event_id, amount_minor, currency, diamonds, status,
+    callback_digest, refund_provider_order_id, refund_provider_event_id,
+    EXTRACT(EPOCH FROM created_at) * 1000 AS created_at_ms,
+    EXTRACT(EPOCH FROM paid_at) * 1000 AS paid_at_ms,
+    EXTRACT(EPOCH FROM refunded_at) * 1000 AS refunded_at_ms`;
+
+  async function atomicRechargeCreate(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const order = source.order && typeof source.order === 'object' ? source.order : source;
+    const orderId = text(order.orderId, 160);
+    const uid = text(order.uid, 128);
+    const clientOrderId = text(order.clientOrderId, 96);
+    const productId = text(order.productId, 64);
+    const provider = text(order.provider, 32);
+    const currency = text(order.currency, 3);
+    const priceFen = integer(order.priceFen);
+    const diamonds = integer(order.diamonds);
+    if (!orderId || !uid || !clientOrderId || !productId || !provider || currency !== 'CNY'
+      || priceFen <= 0 || diamonds <= 0) return { ok: false, err: 'recharge order input invalid' };
+
+    return transaction(async client => {
+      await ensureUser(client, uid, source.publicId || uid);
+      await ensureWallet(client, uid);
+      const inserted = await client.query(
+        `INSERT INTO km_recharge_orders
+           (order_id, user_id, client_order_id, product_id, provider,
+            amount_minor, currency, diamonds, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+         ON CONFLICT (user_id, client_order_id) DO NOTHING
+         RETURNING order_id`,
+        [orderId, uid, clientOrderId, productId, provider, priceFen, currency, diamonds]);
+      const found = await client.query(
+        `SELECT ${rechargeColumns} FROM km_recharge_orders
+          WHERE user_id = $1 AND client_order_id = $2 FOR UPDATE`, [uid, clientOrderId]);
+      const row = found.rows && found.rows[0];
+      if (!row) throw new Error('recharge order unavailable');
+      if (String(row.order_id) !== orderId || String(row.product_id) !== productId
+        || integer(row.amount_minor) !== priceFen || integer(row.diamonds) !== diamonds
+        || String(row.currency) !== currency || String(row.provider) !== provider) {
+        return { ok: false, err: '充值订单参数冲突' };
+      }
+      return { ok: true, duplicate: !(inserted.rows && inserted.rows[0]), order: rechargeViewRow(row) };
+    });
+  }
+
+  async function getRechargeOrder(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const orderId = text(source.orderId || source, 160);
+    const uid = text(source.uid, 128);
+    if (!orderId) return null;
+    const params = uid ? [orderId, uid] : [orderId];
+    const where = uid ? 'WHERE order_id = $1 AND user_id = $2' : 'WHERE order_id = $1';
+    const result = await pool.query(`SELECT ${rechargeColumns} FROM km_recharge_orders ${where}`, params);
+    return result.rows && result.rows[0] ? rechargeViewRow(result.rows[0]) : null;
+  }
+
+  async function atomicRechargeCredit(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const event = source.event && typeof source.event === 'object' ? source.event : source;
+    const orderId = text(event.orderId, 160);
+    const provider = text(event.provider, 32);
+    const providerTradeId = text(event.providerTradeId, 128);
+    const providerEventId = text(event.providerEventId, 128);
+    const productId = text(event.productId, 64);
+    const currency = text(event.currency, 3);
+    const amountFen = integer(event.amountFen);
+    const callbackDigest = text(source.callbackDigest, 128);
+    if (!orderId || !provider || !providerTradeId || !providerEventId || !productId
+      || currency !== 'CNY' || amountFen <= 0) return { ok: false, code: 'PAYMENT_CREDENTIAL_INVALID', err: '支付回调凭证缺失' };
+
+    return transaction(async client => {
+      const found = await client.query(
+        `SELECT ${rechargeColumns} FROM km_recharge_orders WHERE order_id = $1 FOR UPDATE`, [orderId]);
+      const row = found.rows && found.rows[0];
+      if (!row) return { ok: false, status: 404, code: 'ORDER_NOT_FOUND', err: '充值订单不存在' };
+      const reused = await client.query(
+        `SELECT order_id FROM km_recharge_orders
+          WHERE provider = $1 AND provider_event_id = $2 AND order_id <> $3
+          FOR UPDATE`, [provider, providerEventId, orderId]);
+      if (reused.rows && reused.rows[0]) {
+        return { ok: false, status: 409, code: 'PROVIDER_EVENT_REUSED', err: '支付事件已用于其他订单' };
+      }
+      if (String(row.provider) !== provider || String(row.product_id) !== productId
+        || integer(row.amount_minor) !== amountFen || String(row.currency) !== currency) {
+        return { ok: false, status: 409, code: 'PAYMENT_ORDER_MISMATCH', err: '支付金额或商品不匹配' };
+      }
+      if (String(row.status) === 'refunded') {
+        return { ok: false, status: 409, code: 'ORDER_ALREADY_REFUNDED', err: '已退款订单不能再次入账' };
+      }
+      await ensureWallet(client, row.user_id);
+      const locked = await client.query(
+        `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+           FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [row.user_id]);
+      const wallet = locked.rows && locked.rows[0];
+      if (!wallet) throw new Error('wallet unavailable');
+      if (String(row.status) === 'paid') {
+        if (String(row.provider_event_id || '') !== providerEventId) {
+          return { ok: false, status: 409, code: 'PAYMENT_EVENT_MISMATCH', err: '订单已绑定其他支付事件' };
+        }
+        const view = walletViewRow(wallet);
+        return { ok: true, duplicate: true, order: rechargeViewRow(row),
+          wallet: { ...view, available: view.diamonds + view.expirable } };
+      }
+      if (String(row.status) !== 'pending') {
+        return { ok: false, status: 409, code: 'ORDER_STATE_INVALID', err: '订单状态不允许入账' };
+      }
+      const idempotencyKey = `recharge_credit:${orderId}`;
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('recharge_credit', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [row.user_id, orderId, hash((callbackDigest || providerEventId) + ':' + orderId, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, status: 409, code: 'RECHARGE_IDEMPOTENCY_CONFLICT', err: '充值幂等状态冲突，请人工核对' };
+      }
+      await client.query(
+        `UPDATE km_wallet_accounts SET diamonds = diamonds + $2,
+                version = version + 1, updated_at = now() WHERE user_id = $1`,
+        [row.user_id, integer(row.diamonds)]);
+      const reference = `recharge:${orderId}`;
+      const txId = 'tx_' + hash(reference);
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'recharge_credit', 'payment_provider', 'posted', now())`,
+        [txId, idempotencyKey]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'diamonds', $4, $5, $6::jsonb, now())`,
+        ['wl_' + hash(reference), txId, row.user_id, integer(row.diamonds), reference,
+          JSON.stringify({ orderId, productId, provider, providerTradeId, providerEventId })]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'recharge_credited', 'pending', $2::jsonb, 0, now(), now())`,
+        ['recharge_credit:' + orderId, JSON.stringify({ orderId, uid: row.user_id, diamonds: integer(row.diamonds) })]);
+      await client.query(
+        `UPDATE km_recharge_orders
+            SET status = 'paid', provider_order_id = $2, provider_event_id = $3,
+                callback_digest = $4, paid_at = now()
+          WHERE order_id = $1`, [orderId, providerTradeId, providerEventId, callbackDigest || null]);
+      const view = walletViewRow(wallet);
+      const nextWallet = { ...view, diamonds: view.diamonds + integer(row.diamonds) };
+      return { ok: true, duplicate: false,
+        order: rechargeViewRow({ ...row, status: 'paid', provider_order_id: providerTradeId,
+          provider_event_id: providerEventId, callback_digest: callbackDigest }),
+        wallet: { ...nextWallet, available: nextWallet.diamonds + nextWallet.expirable } };
+    });
+  }
+
+  async function atomicRechargeRefund(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const orderId = text(source.orderId, 160);
+    const provider = text(source.provider, 32);
+    const refundProviderId = text(source.providerRefundId, 128);
+    const refundProviderEventId = text(source.providerRefundEventId, 128);
+    const reason = text(source.reason, 256);
+    if (!orderId || !provider || !refundProviderId || !refundProviderEventId) {
+      return { ok: false, code: 'REFUND_CREDENTIAL_INVALID', err: '退款凭证缺失' };
+    }
+    return transaction(async client => {
+      const found = await client.query(
+        `SELECT ${rechargeColumns} FROM km_recharge_orders WHERE order_id = $1 FOR UPDATE`, [orderId]);
+      const row = found.rows && found.rows[0];
+      if (!row) return { ok: false, status: 404, code: 'ORDER_NOT_FOUND', err: '充值订单不存在' };
+      if (String(row.provider) !== provider) return { ok: false, status: 409, code: 'PAYMENT_PROVIDER_MISMATCH', err: '退款渠道不匹配' };
+      const reused = await client.query(
+        `SELECT order_id FROM km_recharge_orders
+          WHERE provider = $1 AND refund_provider_event_id = $2 AND order_id <> $3
+          FOR UPDATE`, [provider, refundProviderEventId, orderId]);
+      if (reused.rows && reused.rows[0]) {
+        return { ok: false, status: 409, code: 'REFUND_EVENT_REUSED', err: '退款事件已用于其他订单' };
+      }
+      if (String(row.status) === 'refunded') {
+        const walletRow = await client.query(
+          `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                  EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+             FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [row.user_id]);
+        const view = walletViewRow(walletRow.rows && walletRow.rows[0]);
+        return { ok: true, duplicate: true, order: rechargeViewRow(row),
+          wallet: { ...view, available: view.diamonds + view.expirable } };
+      }
+      if (String(row.status) !== 'paid') {
+        return { ok: false, status: 409, code: 'ORDER_STATE_INVALID', err: '只有已入账订单才能退款' };
+      }
+      await ensureWallet(client, row.user_id);
+      const locked = await client.query(
+        `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+                EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+           FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [row.user_id]);
+      const wallet = locked.rows && locked.rows[0];
+      if (!wallet) throw new Error('wallet unavailable');
+      const current = walletViewRow(wallet);
+      if (current.diamonds < integer(row.diamonds)) {
+        return { ok: false, status: 409, code: 'REFUND_BALANCE_INSUFFICIENT', err: '用户钻石余额不足，退款需人工审核' };
+      }
+      const idempotencyKey = `recharge_refund:${orderId}`;
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('recharge_refund', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [row.user_id, orderId, hash(refundProviderEventId, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, status: 409, code: 'REFUND_IDEMPOTENCY_CONFLICT', err: '退款幂等状态冲突，请人工核对' };
+      }
+      const reference = `refund:${orderId}`;
+      const txId = 'tx_' + hash(reference);
+      await client.query(
+        `UPDATE km_wallet_accounts SET diamonds = diamonds - $2,
+                version = version + 1, updated_at = now() WHERE user_id = $1`,
+        [row.user_id, integer(row.diamonds)]);
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'recharge_refund', 'payment_provider', 'posted', now())`,
+        [txId, idempotencyKey]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'diamonds', $4, $5, $6::jsonb, now())`,
+        ['wl_' + hash(reference), txId, row.user_id, -integer(row.diamonds), reference,
+          JSON.stringify({ orderId, provider, refundProviderId, refundProviderEventId, reason })]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'recharge_refunded', 'pending', $2::jsonb, 0, now(), now())`,
+        ['recharge_refund:' + orderId, JSON.stringify({ orderId, uid: row.user_id, diamonds: integer(row.diamonds) })]);
+      await client.query(
+        `UPDATE km_recharge_orders
+            SET status = 'refunded', refund_provider_order_id = $2,
+                refund_provider_event_id = $3, refunded_at = now()
+          WHERE order_id = $1`, [orderId, refundProviderId, refundProviderEventId]);
+      const nextWallet = { ...current, diamonds: current.diamonds - integer(row.diamonds) };
+      return { ok: true, duplicate: false,
+        order: rechargeViewRow({ ...row, status: 'refunded',
+          refund_provider_order_id: refundProviderId, refund_provider_event_id: refundProviderEventId }),
+        wallet: { ...nextWallet, available: nextWallet.diamonds + nextWallet.expirable } };
+    });
   }
 
   /**
@@ -638,7 +907,9 @@ function create(pool, options = {}) {
   Object.assign(adapter, {
     hydrate, flush, transaction, appendWalletLedger, insertOrder, listWalletLedger,
     loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
-    atomicGift, atomicFreeGiftClaim, atomicRingBuy, drainOutbox,
+    atomicGift, atomicFreeGiftClaim, atomicRingBuy,
+    atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
+    drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
     // 兼容面，避免旧模块在生产模式意外把本地 JSON 当第二个权威源。

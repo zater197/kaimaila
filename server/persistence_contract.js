@@ -30,6 +30,11 @@ const REQUIRED_METHODS = [
   'atomicGift',
   'atomicFreeGiftClaim',
   'atomicRingBuy',
+  // 充值/退款必须把支付订单、钱包、不可变流水和 outbox 放进同一事务。
+  'atomicRechargeCreate',
+  'atomicRechargeCredit',
+  'atomicRechargeRefund',
+  'getRechargeOrder',
   'drainOutbox',
 ];
 

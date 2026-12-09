@@ -9,6 +9,8 @@ const store = require('./store');
 const Gift = require('./gift');
 const P = require('./payment_core');
 const Security = require('./security_log');
+const persistence = require('./persistence');
+const crypto = require('crypto');
 
 function orders() {
   const p = store.state.platform;
@@ -49,6 +51,24 @@ function create(uid, productId, clientOrderId) {
   all[key] = order;
   store.saveSoon();
   return { order, duplicate: false };
+}
+
+async function createRemote(uid, productId, clientOrderId, publicId = '') {
+  if (!configured()) {
+    const e = new Error('PAYMENT_NOT_CONFIGURED');
+    e.code = 'PAYMENT_NOT_CONFIGURED';
+    throw e;
+  }
+  const order = P.createOrder({ uid, productId, clientOrderId });
+  P.markPending(order);
+  order.provider = String(process.env.KM_PAYMENT_PROVIDER || 'gateway').slice(0, 32);
+  const result = await persistence.atomicRechargeCreate({ order, publicId: publicId || uid });
+  if (!result || result.ok !== true) {
+    const e = new Error(result && result.err || '充值订单创建失败');
+    e.code = result && result.code || 'CREATE_FAILED';
+    throw e;
+  }
+  return { order: result.order, duplicate: !!result.duplicate };
 }
 
 function find(orderId) {
@@ -159,6 +179,102 @@ function handleCallback(raw, headers) {
   }
 }
 
+function verifiedCallback(raw, headers) {
+  if (!configured()) {
+    Security.record('payment_callback_unconfigured', 'warn', null, {});
+    return { ok: false, status: 503, code: 'PAYMENT_NOT_CONFIGURED' };
+  }
+  const timestamp = Number(headers['x-km-timestamp'] || headers['x-timestamp'] || 0);
+  const signature = headers['x-km-signature'] || headers['x-signature'] || '';
+  if (!P.verifyEvent({ raw, secret: process.env.KM_PAYMENT_SECRET, timestamp, signature })) {
+    Security.record('payment_invalid_signature', 'critical', null, { timestamp });
+    return { ok: false, status: 401, code: 'INVALID_SIGNATURE' };
+  }
+  let event;
+  try { event = JSON.parse(raw); } catch (_) {
+    Security.record('payment_invalid_json', 'warn', null, {});
+    return { ok: false, status: 400, code: 'INVALID_JSON' };
+  }
+  return { ok: true, event,
+    callbackDigest: crypto.createHash('sha256').update(String(raw), 'utf8').digest('hex') };
+}
+
+/**
+ * PostgreSQL 权威充值回调：验签在 HTTP 边界完成，订单/余额/流水/outbox
+ * 在同一数据库事务完成；进程重启后不依赖本机 JSON 订单恢复。
+ */
+async function handleCallbackAsync(raw, headers = {}) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicRechargeCredit !== 'function') {
+    return handleCallback(raw, headers);
+  }
+  const verified = verifiedCallback(raw, headers);
+  if (!verified.ok) return verified;
+  try {
+    const result = await persistence.atomicRechargeCredit({
+      event: verified.event, callbackDigest: verified.callbackDigest,
+    });
+    if (!result || result.ok !== true) {
+      Security.record('payment_state_error', 'critical', null, {
+        orderId: String(verified.event.orderId || '').slice(0, 96),
+        reason: String(result && (result.code || result.err) || 'atomic credit rejected').slice(0, 160),
+      });
+      return { ok: false, status: result && result.status || 409,
+        code: result && (result.code || result.err) || 'PAYMENT_STATE_ERROR' };
+    }
+    if (result.wallet && typeof Gift.syncWalletBalance === 'function') {
+      Gift.syncWalletBalance(result.order && result.order.uid, result.wallet);
+    }
+    return {
+      ok: true, credited: !result.duplicate, duplicate: !!result.duplicate,
+      orderId: result.order && result.order.orderId,
+      diamonds: result.order && result.order.diamonds,
+      balance: result.wallet && result.wallet.available,
+    };
+  } catch (e) {
+    Security.record('payment_state_error', 'critical', null, {
+      orderId: String(verified.event.orderId || '').slice(0, 96), reason: e.message,
+    });
+    return { ok: false, status: 503, code: 'PAYMENT_PERSISTENCE_UNAVAILABLE' };
+  }
+}
+
+/** 退款回调只允许支付渠道签名调用；余额不足时事务拒绝并留给人工审核。 */
+async function handleRefundCallbackAsync(raw, headers = {}) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicRechargeRefund !== 'function') {
+    return { ok: false, status: 503, code: 'REFUND_NOT_CONFIGURED' };
+  }
+  const verified = verifiedCallback(raw, headers);
+  if (!verified.ok) return verified;
+  const event = verified.event || {};
+  try {
+    const result = await persistence.atomicRechargeRefund({
+      orderId: event.orderId, provider: event.provider,
+      providerRefundId: event.providerRefundId,
+      providerRefundEventId: event.providerRefundEventId,
+      reason: event.reason, callbackDigest: verified.callbackDigest,
+    });
+    if (!result || result.ok !== true) {
+      Security.record('payment_refund_state_error', 'critical', null, {
+        orderId: String(event.orderId || '').slice(0, 96),
+        reason: String(result && (result.code || result.err) || 'atomic refund rejected').slice(0, 160),
+      });
+      return { ok: false, status: result && result.status || 409,
+        code: result && (result.code || result.err) || 'REFUND_STATE_ERROR' };
+    }
+    if (result.wallet && typeof Gift.syncWalletBalance === 'function') {
+      Gift.syncWalletBalance(result.order && result.order.uid, result.wallet);
+    }
+    return { ok: true, refunded: !result.duplicate, duplicate: !!result.duplicate,
+      orderId: result.order && result.order.orderId,
+      balance: result.wallet && result.wallet.available };
+  } catch (e) {
+    Security.record('payment_refund_state_error', 'critical', null, {
+      orderId: String(event.orderId || '').slice(0, 96), reason: e.message,
+    });
+    return { ok: false, status: 503, code: 'REFUND_PERSISTENCE_UNAVAILABLE' };
+  }
+}
+
 function makeHandler() {
   return function handleRecharge(ws, s, m) {
     switch (m.t) {
@@ -172,8 +288,19 @@ function makeHandler() {
         if (!/^[A-Za-z0-9_-]{8,96}$/.test(clientOrderId)) {
           send(ws, { t: 'recharge_error', code: 'INVALID_ORDER_ID', msg: '充值订单号无效，请重试' }); return true;
         }
+        const productId = String(m.productId || '');
+        if (persistence.remoteAuthoritative === true) {
+          createRemote(s.id, productId, clientOrderId, s.publicId || s.id).then(result => {
+            send(ws, { t: 'recharge_order', duplicate: result.duplicate,
+              order: result.order, message: '请在已配置的支付渠道完成付款' });
+          }).catch(e => {
+            send(ws, { t: 'recharge_error', code: e.code || 'CREATE_FAILED',
+              msg: e.code === 'PAYMENT_NOT_CONFIGURED' ? '支付通道尚未配置，请联系管理员' : e.message });
+          });
+          return true;
+        }
         try {
-          const result = create(s.id, String(m.productId || ''), clientOrderId);
+          const result = create(s.id, productId, clientOrderId);
           send(ws, { t: 'recharge_order', duplicate: result.duplicate,
             order: result.order, message: '请在已配置的支付渠道完成付款' });
         } catch (e) {
@@ -183,6 +310,13 @@ function makeHandler() {
         return true;
       }
       case 'recharge_status': {
+        if (persistence.remoteAuthoritative === true) {
+          persistence.getRechargeOrder({ orderId: m.orderId, uid: s.id }).then(order => {
+            if (!order) send(ws, { t: 'recharge_error', code: 'ORDER_NOT_FOUND', msg: '充值订单不存在' });
+            else send(ws, { t: 'recharge_status', order });
+          }).catch(() => send(ws, { t: 'recharge_error', code: 'STATUS_UNAVAILABLE', msg: '订单状态暂不可查询' }));
+          return true;
+        }
         const order = find(m.orderId);
         if (!order || order.uid !== s.id) { send(ws, { t: 'recharge_error', code: 'ORDER_NOT_FOUND', msg: '充值订单不存在' }); return true; }
         send(ws, { t: 'recharge_status', order }); return true;
@@ -192,4 +326,5 @@ function makeHandler() {
   };
 }
 
-module.exports = { makeHandler, catalog, configured, create, find, handleCallback, orders, ledger };
+module.exports = { makeHandler, catalog, configured, create, createRemote, find, handleCallback,
+  handleCallbackAsync, handleRefundCallbackAsync, orders, ledger };

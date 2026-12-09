@@ -1009,9 +1009,26 @@ const server = http.createServer(async (req, res) => {
       if (total <= 64 * 1024) chunks.push(chunk);
       else req.destroy();
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       if (total > 64 * 1024) return;
-      const result = Recharge.handleCallback(Buffer.concat(chunks).toString('utf8'), req.headers || {});
+      const result = await Recharge.handleCallbackAsync(Buffer.concat(chunks).toString('utf8'), req.headers || {});
+      res.writeHead(result.status || 200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(result));
+    });
+    return;
+  }
+  if (req.method === 'POST' && String(req.url || '').split('?')[0] === '/payment/refund') {
+    const chunks = [];
+    let total = 0;
+    req.on('data', chunk => {
+      total += chunk.length;
+      if (total <= 64 * 1024) chunks.push(chunk);
+      else req.destroy();
+    });
+    req.on('end', async () => {
+      if (total > 64 * 1024) return;
+      const result = await Recharge.handleRefundCallbackAsync(
+        Buffer.concat(chunks).toString('utf8'), req.headers || {});
       res.writeHead(result.status || 200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
     });

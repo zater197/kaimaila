@@ -62,13 +62,17 @@ CREATE TABLE IF NOT EXISTS km_recharge_orders (
   order_id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES km_users(user_id),
   client_order_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
   provider TEXT NOT NULL,
   provider_order_id TEXT,
+  provider_event_id TEXT,
   amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
   currency CHAR(3) NOT NULL,
   diamonds BIGINT NOT NULL CHECK (diamonds > 0),
   status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'refunded', 'failed')),
   callback_digest TEXT,
+  refund_provider_order_id TEXT,
+  refund_provider_event_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   paid_at TIMESTAMPTZ,
   refunded_at TIMESTAMPTZ,
@@ -124,6 +128,14 @@ CREATE TABLE IF NOT EXISTS km_state_projections (
 -- 老库不会因为新增免费券或 outbox processing 状态而静默使用旧约束。
 ALTER TABLE km_wallet_accounts
   ADD COLUMN IF NOT EXISTS free_gift_tickets BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE km_recharge_orders
+  ADD COLUMN IF NOT EXISTS product_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE km_recharge_orders
+  ADD COLUMN IF NOT EXISTS provider_event_id TEXT;
+ALTER TABLE km_recharge_orders
+  ADD COLUMN IF NOT EXISTS refund_provider_order_id TEXT;
+ALTER TABLE km_recharge_orders
+  ADD COLUMN IF NOT EXISTS refund_provider_event_id TEXT;
 ALTER TABLE km_wallet_accounts
   DROP CONSTRAINT IF EXISTS km_wallet_accounts_free_gift_tickets_check;
 ALTER TABLE km_wallet_accounts
@@ -144,3 +156,9 @@ CREATE INDEX IF NOT EXISTS km_event_outbox_status_time
   ON km_event_outbox (status, available_at);
 CREATE INDEX IF NOT EXISTS km_gift_orders_room_time
   ON km_gift_orders (room_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS km_recharge_provider_event_uq
+  ON km_recharge_orders (provider, provider_event_id)
+  WHERE provider_event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS km_recharge_refund_event_uq
+  ON km_recharge_orders (provider, refund_provider_event_id)
+  WHERE refund_provider_event_id IS NOT NULL;

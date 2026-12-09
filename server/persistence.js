@@ -34,6 +34,10 @@ function saveState() { return Promise.resolve({ ok: true, local: true }); }
 function atomicGift() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic gift flow' }); }
 function atomicFreeGiftClaim() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic free gift claim' }); }
 function atomicRingBuy() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic ring purchase' }); }
+function atomicRechargeCreate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database recharge flow' }); }
+function atomicRechargeCredit() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database recharge flow' }); }
+function atomicRechargeRefund() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database refund flow' }); }
+function getRechargeOrder() { return Promise.resolve(null); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
@@ -133,7 +137,8 @@ const localAdapter = {
   available: false, local: true, remoteAuthoritative: false,
   transactional: false, outboxAtomic: false, accountLocks: false,
   uniqueIdempotency: false, applicationAtomicFlows: false,
-  hydrate, flush, loadState, saveState, loadOrderKeys, atomicGift, atomicFreeGiftClaim, atomicRingBuy, drainOutbox,
+  hydrate, flush, loadState, saveState, loadOrderKeys, atomicGift, atomicFreeGiftClaim, atomicRingBuy,
+  atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder, drainOutbox,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };
