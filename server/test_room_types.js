@@ -10,7 +10,9 @@ const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 
-const PORT = 3888;
+// 不占用固定端口：Windows 上其它进程的 TIME_WAIT/临时连接可能让 3888
+// 偶发无法监听，导致整个套件在业务断言前直接假失败。
+const PORT = 30000 + (process.pid % 19999);
 const URL = `ws://127.0.0.1:${PORT}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;

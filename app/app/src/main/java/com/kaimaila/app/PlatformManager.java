@@ -51,13 +51,19 @@ public final class PlatformManager {
     }
 
     public void activityClaim(String activityId, String taskId) {
-        try { send("activity_claim", new JSONObject().put("activityId", activityId).put("taskId", taskId)); }
+        try { send("activity_claim", new JSONObject().put("activityId", activityId).put("taskId", taskId)
+                .put("requestId", requestId("activity_claim"))); }
         catch (Exception ignored) { }
     }
 
     public void activityDraw(String activityId) {
-        try { send("activity_draw", new JSONObject().put("activityId", activityId)); }
+        try { send("activity_draw", new JSONObject().put("activityId", activityId)
+                .put("requestId", requestId("activity_draw"))); }
         catch (Exception ignored) { }
+    }
+
+    private String requestId(String prefix) {
+        return prefix + "_" + java.util.UUID.randomUUID().toString().replace("-", "");
     }
 
     /** 领取每日任务奖励（服务端校验完成状态，奖励进限时钻桶） */

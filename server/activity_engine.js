@@ -6,6 +6,26 @@ function makeActivityEngine(state = {}, options = {}) {
   if (!state.activities || typeof state.activities !== 'object') state.activities = {};
   if (!state.userActivities || typeof state.userActivities !== 'object') state.userActivities = {};
   const grantReward = typeof options.grantReward === 'function' ? options.grantReward : null;
+  const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+  const safeRequestId = value => {
+    const id = String(value == null ? '' : value).trim();
+    return /^[A-Za-z0-9:_-]{8,96}$/.test(id) ? id : '';
+  };
+  const requestKey = (op, activityId, taskId, requestId) => {
+    const id = safeRequestId(requestId);
+    return id ? `${op}:${String(activityId || '')}:${String(taskId || '')}:${id}` : '';
+  };
+  const replayRequest = (u, key) => {
+    if (!key || !u.requests || !u.requests[key]) return null;
+    return { ...clone(u.requests[key]), duplicate: true };
+  };
+  const rememberRequest = (u, key, result) => {
+    if (!key) return;
+    if (!u.requests || typeof u.requests !== 'object') u.requests = {};
+    u.requests[key] = clone(result);
+    const keys = Object.keys(u.requests);
+    if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete u.requests[k]);
+  };
 
   const get = id => {
     const a = state.activities[String(id || '')];
@@ -19,7 +39,7 @@ function makeActivityEngine(state = {}, options = {}) {
       && (!filter.orgId || a.orgId === filter.orgId))
     .sort((a, b) => Number(b.startsAt || 0) - Number(a.startsAt || 0));
   const user = uid => state.userActivities[String(uid || '')]
-    || (state.userActivities[String(uid || '')] = { progress: {}, claims: {}, draws: [] });
+    || (state.userActivities[String(uid || '')] = { progress: {}, claims: {}, draws: [], requests: {} });
 
   function publish(def) {
     const id = String(def && def.id || '');
@@ -54,10 +74,13 @@ function makeActivityEngine(state = {}, options = {}) {
     return { ok: true, progress: u.progress[key], target: task.target };
   }
 
-  function claim(uid, activityId, taskId, now = Date.now()) {
+  function claim(uid, activityId, taskId, now = Date.now(), requestId = '') {
     const a = get(activityId); if (!a || a.status !== 'published' || now < a.startsAt || now > a.endsAt) return { ok: false, err: '活动不在进行中' };
     const task = a.tasks.find(x => x.id === String(taskId)); if (!task) return { ok: false, err: '任务不存在' };
     const u = user(uid); const key = a.id + ':' + task.id;
+    const requestKeyValue = requestKey('claim', a.id, task.id, requestId);
+    const replay = replayRequest(u, requestKeyValue);
+    if (replay) return replay;
     if ((u.progress[key] || 0) < task.target) return { ok: false, err: '任务尚未完成' };
     if (u.claims[key]) return { ok: false, err: '奖励已经领取' };
     // 发放发生在服务端账本；只有账本确认成功后才写入领取记录，避免“已领取但奖励没到账”。
@@ -68,12 +91,18 @@ function makeActivityEngine(state = {}, options = {}) {
       if (granted && granted.ok === false) return { ok: false, err: granted.err || '奖励暂不可领取' };
     }
     u.claims[key] = { at: now, reward: task.reward };
-    return { ok: true, reward: task.reward, granted };
+    const response = { ok: true, reward: task.reward, granted,
+      requestId: safeRequestId(requestId) || undefined };
+    rememberRequest(u, requestKeyValue, response);
+    return response;
   }
 
-  function draw(uid, activityId, now = Date.now()) {
+  function draw(uid, activityId, now = Date.now(), requestId = '') {
     const a = get(activityId); if (!a || a.status !== 'published' || now < a.startsAt || now > a.endsAt) return { ok: false, err: '活动不在进行中' };
     const u = user(uid);
+    const requestKeyValue = requestKey('draw', a.id, '', requestId);
+    const replay = replayRequest(u, requestKeyValue);
+    if (replay) return replay;
     const used = u.draws.filter(x => x && x.activityId === a.id).length;
     if (used >= a.drawLimit) return { ok: false, err: '本活动抽奖次数已用完' };
     const pool = a.pool.filter(x => x.weight > 0); const total = pool.reduce((n, x) => n + x.weight, 0);
@@ -88,7 +117,9 @@ function makeActivityEngine(state = {}, options = {}) {
     }
     const result = { at: now, activityId: a.id, rewardId: picked.id, reward: picked.reward, granted };
     u.draws.push(result); if (u.draws.length > 100) u.draws.shift();
-    return { ok: true, result };
+    const response = { ok: true, result, requestId: safeRequestId(requestId) || undefined };
+    rememberRequest(u, requestKeyValue, response);
+    return response;
   }
 
   function snapshot(uid, activityId) { const a = get(activityId); return a ? { activity: a, user: user(uid) } : null; }

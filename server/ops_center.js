@@ -605,18 +605,18 @@ class OpsCenter {
     return result;
   }
 
-  activityClaim(actor, uid, activityId, taskId) {
+  activityClaim(actor, uid, activityId, taskId, requestId) {
     this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_WRITE, { orgId: actorOrg(actor), type: 'activity' });
     this._activityForActor(actor, activityId);
-    const result = this.activity.claim(uid, activityId, taskId);
+    const result = this.activity.claim(uid, activityId, taskId, Date.now(), requestId);
     if (result.ok) this.persist();
     return result;
   }
 
-  activityDraw(actor, uid, activityId) {
+  activityDraw(actor, uid, activityId, requestId) {
     this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_WRITE, { orgId: actorOrg(actor), type: 'activity' });
     this._activityForActor(actor, activityId);
-    const result = this.activity.draw(uid, activityId);
+    const result = this.activity.draw(uid, activityId, Date.now(), requestId);
     if (result.ok) this.persist();
     return result;
   }

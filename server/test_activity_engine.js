@@ -9,9 +9,10 @@ const a = e.publish({ id: 'new_user', title: '新人任务', startsAt: now - 100
 const check = (n, ok) => { console.log((ok ? '  ✓ ' : '  ✗ ') + n); if (!ok) process.exitCode = 1; };
 check('发布活动', a.ok);
 check('记录真实进度', e.progress('u1', 'new_user', 'play1', 1, now).ok);
-const c = e.claim('u1', 'new_user', 'play1', now); check('领取任务奖励', c.ok && c.reward.coins === 100);
+const c = e.claim('u1', 'new_user', 'play1', now, 'claim_req_1'); check('领取任务奖励', c.ok && c.reward.coins === 100);
 check('禁止重复领取', !e.claim('u1', 'new_user', 'play1', now).ok);
-check('服务端抽奖', e.draw('u1', 'new_user', now).ok);
+const d = e.draw('u1', 'new_user', now, 'draw_req_1'); check('服务端抽奖', d.ok);
+const dReplay = e.draw('u1', 'new_user', now, 'draw_req_1'); check('抽奖请求重试幂等', dReplay.ok && dReplay.duplicate && dReplay.result.rewardId === d.result.rewardId);
 check('抽奖次数受服务端限制', !e.draw('u1', 'new_user', now).ok);
 
 const e2 = makeActivityEngine({});

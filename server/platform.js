@@ -1805,14 +1805,14 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       }
       case 'activity_claim': {
         if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
-        const r = activityEngine.claim(s.id, String(m.activityId || ''), String(m.taskId || ''));
+        const r = activityEngine.claim(s.id, String(m.activityId || ''), String(m.taskId || ''), Date.now(), m.requestId);
         send(r.err ? { t: 'err', code: 'activity_claim_failed', msg: r.err }
           : { t: 'activity_claim_ok', activityId: m.activityId, taskId: m.taskId, ...r });
         return true;
       }
       case 'activity_draw': {
         if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
-        const r = activityEngine.draw(s.id, String(m.activityId || ''));
+        const r = activityEngine.draw(s.id, String(m.activityId || ''), Date.now(), m.requestId);
         send(r.err ? { t: 'err', code: 'activity_draw_failed', msg: r.err }
           : { t: 'activity_draw_ok', activityId: m.activityId, ...r });
         return true;
