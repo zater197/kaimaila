@@ -6,7 +6,8 @@ const { CaseManager, caseId } = require('./case_manager');
 
 const state = { platform: { ops: { cases: [] } } };
 const auditRows = [];
-const manager = new CaseManager({ state, audit: { append(row) { auditRows.push(row); } }, clock: (() => { let n = 1000; return () => ++n; })() });
+let now = 1000000;
+const manager = new CaseManager({ state, audit: { append(row) { auditRows.push(row); } }, clock: () => now });
 const cs = { adminId: 'cs-1', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
 const cs2 = { adminId: 'cs-2', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
 const mod = { adminId: 'mod-1', roles: ['content_moderator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
@@ -16,13 +17,15 @@ function ok(value, message) { assert.ok(value, message); pass += 1; console.log(
 
 console.log('==== 统一安全案件 ===');
 const synced = manager.sync({
-  reports: [{ reportId: 'r1', orgId: 'kaimaila', reason: '涉黄', risk: 'high', status: 'open' }],
+  reports: [{ reportId: 'r1', orgId: 'kaimaila', reason: '涉黄', risk: 'high', status: 'open', createdAt: 1 }],
   tickets: [{ ticketId: 't1', orgId: 'kaimaila', category: 'payment', priority: 'HIGH', status: 'OPEN', createdAt: 10 }],
   alerts: [{ id: 'a1', type: 'payment_invalid_signature', level: 'critical', at: 11 }],
 });
 ok(synced.created === 3, '举报、客服工单、安全告警各生成一个案件');
 const csCases = manager.list(cs);
 ok(csCases.length === 2 && csCases.every(row => row.sourceType !== 'security_alert'), '客服看不到安全告警案件，只看组织内业务队列');
+const csStats = manager.stats(cs);
+ok(csStats.open === 2 && csStats.urgent === 1 && csStats.breached === 1, '案件总览统计开放、紧急和逾期 SLA');
 const reportCaseId = caseId('report', 'r1');
 manager.claim(cs, reportCaseId);
 ok(manager.list(cs).find(row => row.caseId === reportCaseId).status === 'IN_PROGRESS', '案件领取后进入处理中');
@@ -38,4 +41,4 @@ manager.claim(mod, alertCase.caseId);
 const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
 ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
 ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
-console.log(`\n结果: ${pass}/7`);
+console.log(`\n结果: ${pass}/8`);

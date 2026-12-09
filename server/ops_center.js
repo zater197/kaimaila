@@ -185,6 +185,7 @@ class OpsCenter {
     const ticketScope = { tenantId: actor.tenantId || '', orgId: actorOrg(actor), type: 'ticket_queue' };
     const ticketRows = RBAC.hasPermission(actor, RBAC.PERMISSIONS.SUPPORT_TICKET_READ, ticketScope)
       ? this.tickets.list(actor) : [];
+    const caseStats = this.caseStats(actor);
     return {
       rooms: Array.isArray(rooms) ? rooms.length : 0,
       activeRooms: Array.isArray(rooms) ? rooms.filter((room) => room && room.playing).length : 0,
@@ -192,6 +193,10 @@ class OpsCenter {
       highRiskReports: openReports.filter((row) => reportRisk(row) === 'high').length,
       supportOpen: ticketRows.filter((row) => !['RESOLVED', 'CLOSED'].includes(row.status)).length,
       supportUrgent: ticketRows.filter((row) => row.priority === 'URGENT' && !['RESOLVED', 'CLOSED'].includes(row.status)).length,
+      openCases: caseStats.open,
+      urgentCases: caseStats.urgent,
+      breachedCases: caseStats.breached,
+      casesDueSoon: caseStats.dueSoon,
       catalogDrafts: this.catalog.listSkus({ status: 'DRAFT' }).length,
       catalogReview: this.catalog.listSkus({ status: 'IN_REVIEW' }).length,
       catalogPublished: this.catalog.listSkus({ status: 'PUBLISHED' }).length,
@@ -227,6 +232,16 @@ class OpsCenter {
     const synced = this._syncCases();
     if (synced.created) this.persist();
     return this.cases.list(actor, filter);
+  }
+
+  caseStats(actor) {
+    const scope = { orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'case_queue' };
+    if (!RBAC.hasPermission(actor, RBAC.PERMISSIONS.CASE_READ, scope)) {
+      return { open: 0, urgent: 0, breached: 0, dueSoon: 0 };
+    }
+    const synced = this._syncCases();
+    if (synced.created) this.persist();
+    return this.cases.stats(actor);
   }
 
   claimCase(actor, caseId) {

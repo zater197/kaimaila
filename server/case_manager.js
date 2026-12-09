@@ -15,7 +15,14 @@ const STATUS = Object.freeze({
   RESOLVED: 'RESOLVED', CLOSED: 'CLOSED',
 });
 const PRIORITY = Object.freeze({ LOW: 'LOW', NORMAL: 'NORMAL', HIGH: 'HIGH', URGENT: 'URGENT' });
+const SLA_STATE = Object.freeze({ ON_TRACK: 'ON_TRACK', DUE_SOON: 'DUE_SOON', BREACHED: 'BREACHED', RESOLVED: 'RESOLVED', UNKNOWN: 'UNKNOWN' });
 const SOURCES = new Set(['report', 'ticket', 'security_alert']);
+const SLA_MS = Object.freeze({
+  [PRIORITY.LOW]: 24 * 60 * 60 * 1000,
+  [PRIORITY.NORMAL]: 4 * 60 * 60 * 1000,
+  [PRIORITY.HIGH]: 60 * 60 * 1000,
+  [PRIORITY.URGENT]: 15 * 60 * 1000,
+});
 
 function text(value, max = 256) {
   return String(value == null ? '' : value).trim().slice(0, max);
@@ -39,6 +46,17 @@ function caseId(sourceType, sourceId) {
 
 function riskPriority(risk) {
   return risk === 'high' ? PRIORITY.URGENT : risk === 'medium' ? PRIORITY.HIGH : PRIORITY.NORMAL;
+}
+
+function slaWindow(priority) { return SLA_MS[priority] || SLA_MS[PRIORITY.NORMAL]; }
+
+function slaState(row, now = Date.now()) {
+  if (row.status === STATUS.RESOLVED || row.status === STATUS.CLOSED) return SLA_STATE.RESOLVED;
+  const dueAt = Number(row.slaDueAt) || 0;
+  if (!dueAt) return SLA_STATE.UNKNOWN;
+  if (now >= dueAt) return SLA_STATE.BREACHED;
+  const window = slaWindow(row.priority);
+  return dueAt - now <= window * 0.25 ? SLA_STATE.DUE_SOON : SLA_STATE.ON_TRACK;
 }
 
 function ensureState(state) {
@@ -96,21 +114,31 @@ class CaseManager {
     let row = this._find(id);
     const risk = text(source.risk, 16).toLowerCase() || 'normal';
     if (!row) {
+      const createdAt = Number(source.createdAt) || now;
+      const priority = enumValue(source.priority, PRIORITY, riskPriority(risk));
       row = {
         caseId: id, sourceType: source.sourceType, sourceId: text(source.sourceId, 192),
         orgId: text(source.orgId, 128) || 'kaimaila',
         title: text(source.title, 160) || '安全案件', risk,
-        priority: enumValue(source.priority, PRIORITY, riskPriority(risk)),
+        priority,
         status: STATUS.OPEN, sourceStatus: text(source.sourceStatus, 32),
         assignedTo: '', escalatedTo: '', resolutionCode: '',
-        createdAt: Number(source.createdAt) || now, updatedAt: now,
-        resolvedAt: 0, closedAt: 0, events: [eventRow('created', { adminId: 'system' }, '', now)],
+        createdAt, updatedAt: now,
+        resolvedAt: 0, closedAt: 0, firstResponseAt: 0, slaBreachedAt: 0,
+        slaDueAt: createdAt + slaWindow(priority),
+        events: [eventRow('created', { adminId: 'system' }, '', now)],
       };
       this.rows.push(row);
       return true;
     }
     row.sourceStatus = text(source.sourceStatus, 32) || row.sourceStatus;
     row.risk = risk || row.risk;
+    if (!Number(row.slaDueAt)) {
+      const priority = enumValue(row.priority, PRIORITY, riskPriority(row.risk));
+      row.slaDueAt = (Number(row.createdAt) || now) + slaWindow(priority);
+    }
+    if (!Number(row.firstResponseAt)) row.firstResponseAt = 0;
+    if (!Number(row.slaBreachedAt)) row.slaBreachedAt = 0;
     row.updatedAt = Math.max(Number(row.updatedAt) || 0, now);
     return false;
   }
@@ -147,10 +175,26 @@ class CaseManager {
     this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: orgOf(actor), assignedTo: actor.adminId, type: 'case_queue' });
     const wantedStatus = enumValue(filter.status, STATUS, '');
     const wantedSource = text(filter.sourceType, 32);
+    const wantedSla = enumValue(filter.slaState, SLA_STATE, '');
+    const now = this.clock();
     return this.rows.filter(row => row && canSee(actor, row)
       && (!wantedStatus || row.status === wantedStatus)
-      && (!wantedSource || row.sourceType === wantedSource))
-      .slice(-1000).reverse().map(clone);
+      && (!wantedSource || row.sourceType === wantedSource)
+      && (!wantedSla || slaState(row, now) === wantedSla))
+      .slice(-1000).reverse().map(row => ({ ...clone(row), slaState: slaState(row, now) }));
+  }
+
+  stats(actor) {
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: orgOf(actor), assignedTo: actor.adminId, type: 'case_queue' });
+    const now = this.clock();
+    const visible = this.rows.filter(row => row && canSee(actor, row));
+    const active = visible.filter(row => ![STATUS.RESOLVED, STATUS.CLOSED].includes(row.status));
+    return {
+      open: active.length,
+      urgent: active.filter(row => row.priority === PRIORITY.URGENT).length,
+      breached: active.filter(row => slaState(row, now) === SLA_STATE.BREACHED).length,
+      dueSoon: active.filter(row => slaState(row, now) === SLA_STATE.DUE_SOON).length,
+    };
   }
 
   claim(actor, id) {
@@ -164,6 +208,8 @@ class CaseManager {
     row.assignedTo = text(actor.adminId, 128);
     if (row.status === STATUS.OPEN) row.status = STATUS.IN_PROGRESS;
     row.updatedAt = this.clock();
+    if (!Number(row.firstResponseAt)) row.firstResponseAt = row.updatedAt;
+    if (slaState(row, row.updatedAt) === SLA_STATE.BREACHED && !Number(row.slaBreachedAt)) row.slaBreachedAt = row.updatedAt;
     if (!Array.isArray(row.events)) row.events = [];
     row.events.push(eventRow('claimed', actor, '', row.updatedAt));
     this._audit('case.claimed', actor, row, { sourceType: row.sourceType, status: row.status });
@@ -193,6 +239,7 @@ class CaseManager {
     if (nextStatus === STATUS.ESCALATED) row.priority = PRIORITY.URGENT;
     if (nextStatus === STATUS.RESOLVED) row.resolvedAt = now;
     if (nextStatus === STATUS.CLOSED) row.closedAt = now;
+    if (slaState(row, now) === SLA_STATE.BREACHED && !Number(row.slaBreachedAt)) row.slaBreachedAt = now;
     if (!Array.isArray(row.events)) row.events = [];
     row.events.push(eventRow(nextStatus.toLowerCase(), actor, patch.note, now));
     if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
@@ -205,4 +252,4 @@ class CaseManager {
   all() { return this.rows.map(clone); }
 }
 
-module.exports = { STATUS, PRIORITY, SOURCES, CaseManager, ensureState, caseId };
+module.exports = { STATUS, PRIORITY, SLA_STATE, SLA_MS, SOURCES, CaseManager, ensureState, caseId, slaState };
