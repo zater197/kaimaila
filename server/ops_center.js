@@ -345,7 +345,32 @@ class OpsCenter {
   }
 
   reviewAppeal(actor, appealId, decision, code, note) {
-    const row = this.appeals.review(actor, appealId, decision, code, note);
+    const appeal = this.appeals.rows.find(item => item && item.appealId === text(appealId, 128));
+    const priorReviewerIds = new Set();
+    if (appeal && appeal.targetType === 'report') {
+      const reports = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+      const sourceReport = reports.find(item => item && item.reportId === appeal.targetId);
+      if (sourceReport && sourceReport.reviewedBy) priorReviewerIds.add(text(sourceReport.reviewedBy, 128));
+    }
+    if (appeal) {
+      for (const caseRow of this.cases.rows) {
+        for (const link of Array.isArray(caseRow && caseRow.links) ? caseRow.links : []) {
+          if (!link || link.kind !== 'action') continue;
+          const sameTarget = (link.targetType === appeal.targetType && link.targetId === appeal.targetId)
+            || (link.refType === appeal.targetType && link.refId === appeal.targetId);
+          if (sameTarget && link.createdBy) priorReviewerIds.add(text(link.createdBy, 128));
+        }
+      }
+    }
+    let row;
+    try {
+      row = this.appeals.review(actor, appealId, decision, code, note, {
+        priorReviewerIds: [...priorReviewerIds],
+      });
+    } catch (error) {
+      if (error && error.code === 'APPEAL_REVIEW_CONFLICT') this.persist();
+      throw error;
+    }
     if (this.store && typeof this.store.notify === 'function') {
       this.store.notify(row.userId, 'appeal_reviewed', {
         appealId: row.appealId, targetType: row.targetType, targetId: row.targetId,

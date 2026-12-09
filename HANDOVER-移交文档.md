@@ -1,5 +1,7 @@
 # 开麦啦 App — 项目移交文档（2026-12-07 更新版）
 
+> **2026-12-10 申诉复核独立性**：`OpsCenter.reviewAppeal` 通过原举报 `reviewedBy` 和案件处置关联识别原处置人；原处置人再次审核同一举报申诉会被服务端拒绝，申诉维持 OPEN，`appeal.review.conflict_blocked` 写入审计后持久化。独立审核员仍可按原权限裁决。专项通过；完整自动化 `1335/1335`、P0 `34/34`，发布分数仍为 `85/100`（真机未验收）。外部证据存储、获批后的业务恢复策略、真实 PostgreSQL 和真机验证仍未完成。
+
 > **2026-12-09 Android 依赖来源审计**：核对 `app/app/build.gradle` 的直接依赖：ZEGO 本地 AAR（非开源，正式发布前必须有商业授权）、Stream WebRTC `1.1.3`（上游 Apache-2.0，需保留底层 WebRTC NOTICE）、OkHttp `4.12.0`/Okio、AppCompat、ConstraintLayout。未为图表/动效/图片缓存/小游戏引擎额外引入依赖；ABI Debug 包体约 `arm64-v8a 37.8 MiB`、`x86_64 42.5 MiB`。完整清单见 `app/licenses/THIRD-PARTY-DEPENDENCY-INVENTORY-2026-12-09.md`；这不等于 ZEGO 商业授权或素材版权已完成。
 
 > **2026-12-09 生产持久化能力契约**：新增 `server/persistence_contract.js`，生产适配器必须具备数据库事务、同事务 outbox、账户锁、唯一幂等和账务方法集；`server/deployment_guard.js` 与 `preflight.js --production` 均会 fail-closed，不能用只声明 `available=true` 的空壳适配器冒充生产。新增 `server/postgres_schema.sql`、`docs/POSTGRES-PERSISTENCE-CONTRACT-2026-12-09.md`，当前只是迁移目标和契约，不会改变本机 JSON 运行。专项闸门 `8/8`，完整发布回归 `988/988`，P0 `34/34`；物理真机仍未验收，发布评分如实 `85/100`。

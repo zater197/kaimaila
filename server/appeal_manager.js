@@ -155,7 +155,7 @@ class AppealManager {
     return clone(row);
   }
 
-  review(actor, id, decision, code, note) {
+  review(actor, id, decision, code, note, options = {}) {
     const row = this._find(id);
     if (!row) throw Object.assign(new Error('申诉不存在'), { code: 'APPEAL_NOT_FOUND' });
     if (!canSee(actor, row)) throw Object.assign(new Error('申诉不属于当前工作人员可见范围'), { code: 'APPEAL_SCOPE_FORBIDDEN' });
@@ -171,6 +171,14 @@ class AppealManager {
     const decisionCode = text(code, 64).toUpperCase();
     if (!DECISIONS.has(nextDecision) || decisionCode.length < 2) {
       throw Object.assign(new Error('申诉结论或解决码无效'), { code: 'APPEAL_DECISION_INVALID' });
+    }
+    const priorReviewerIds = new Set((Array.isArray(options.priorReviewerIds) ? options.priorReviewerIds : [])
+      .map(value => text(value, 128)).filter(Boolean));
+    if (priorReviewerIds.has(text(actor.adminId, 128))) {
+      this._audit('appeal.review.conflict_blocked', actor, row, { reason: 'prior_action_reviewer' });
+      throw Object.assign(new Error('为保证复核独立性，原处置人员不能审核这条申诉'), {
+        code: 'APPEAL_REVIEW_CONFLICT',
+      });
     }
     const now = this.clock();
     row.status = nextDecision === 'APPROVE' ? STATUS.APPROVED : STATUS.REJECTED;

@@ -53,6 +53,22 @@ assert.strictEqual(ops.reviewAppeal(root, appeal.appealId, 'APPROVE', 'MANUAL_RE
 assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_created'));
 assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_reviewed' && row.data.status === 'APPROVED'));
 
+store.state.reports.push({ reportId: 'r_appeal_conflict', from: 'u1', to: 'u2',
+  reason: '经核实存在违规内容', context: '后台处置记录', orgId: 'kaimaila',
+  status: 'confirmed', action: 'remove_content', reviewedBy: 'moderator-original' });
+const conflictAppeal = ops.openAppeal({ userId: 'u2', targetType: 'report', targetId: 'r_appeal_conflict',
+  reason: '我认为原处置有误，请独立复核', requestId: 'appeal_conflict_1', now: Date.now() + 61_000 });
+const originalModerator = { adminId: 'moderator-original', roles: ['content_moderator'],
+  tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+assert.throws(() => ops.reviewAppeal(originalModerator, conflictAppeal.appealId,
+  'REJECT', 'REVIEWED', '复核'), error => error && error.code === 'APPEAL_REVIEW_CONFLICT');
+assert.strictEqual(ops.appeals.rows.find(row => row.appealId === conflictAppeal.appealId).status, 'OPEN');
+assert.ok(store.state.platform.ops.auditEvents.some(row => row.action === 'appeal.review.conflict_blocked'));
+const independentModerator = { adminId: 'moderator-independent', roles: ['content_moderator'],
+  tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+assert.strictEqual(ops.reviewAppeal(independentModerator, conflictAppeal.appealId,
+  'REJECT', 'INDEPENDENT_REVIEW', '由另一名审核员复核').status, 'REJECTED');
+
 const sku = ops.createSku(root, {
   tenantId: 'kaimaila', orgId: 'product', type: 'gift', name: '星河礼物',
   price: { currency: 'DIAMOND', amount: 99 }, assets: { icon: 'asset://gift/star' },
