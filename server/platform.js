@@ -1190,6 +1190,46 @@ function roomLevelView(roomId) {
   const r = roomLevel(roomId);
   return { exp: r.exp, level: r.level, next: nextOf(ROOM_LEVELS, r.exp), benefits: roomBenefits(r.level) };
 }
+// 启动恢复用：订单已落盘但礼物后置事件可能尚未执行时，只补齐可证明缺失的房间贡献。
+// 采用 max 而不是覆盖，保留点赞/历史事件等不在礼物订单里的经验来源；不接受客户端调用。
+function reconcileRoomEconomy() {
+  ensureStores();
+  const aggregates = new Map();
+  for (const order of Object.values(P().orders || {})) {
+    const roomId = String(order && order.room_id || '').trim();
+    const cost = Math.max(0, Math.trunc(Number(order && order.cost) || 0));
+    if (!roomId || cost <= 0) continue;
+    let row = aggregates.get(roomId);
+    if (!row) row = { total: 0, sent: {}, received: {} }, aggregates.set(roomId, row);
+    row.total = Math.min(999999999999, row.total + cost);
+    const from = String(order.uid || '').trim();
+    const to = String(order.to_uid || '').trim();
+    if (from) row.sent[from] = Math.min(999999999999, (row.sent[from] || 0) + cost);
+    if (to) row.received[to] = Math.min(999999999999, (row.received[to] || 0) + cost);
+  }
+  let repaired = 0;
+  for (const [roomId, row] of aggregates) {
+    const stats = roomStatOf(roomId);
+    const level = roomLevel(roomId);
+    let changed = false;
+    if (Number(stats.giftTotal) < row.total) { stats.giftTotal = row.total; changed = true; }
+    for (const [uid, value] of Object.entries(row.sent)) {
+      if ((Number(stats.giftCounts[uid]) || 0) < value) { stats.giftCounts[uid] = value; changed = true; }
+    }
+    for (const [uid, value] of Object.entries(row.received)) {
+      if ((Number(stats.receivedCounts[uid]) || 0) < value) { stats.receivedCounts[uid] = value; changed = true; }
+    }
+    const targetExp = Math.min(999999999999, (Number(stats.likes) || 0) + row.total);
+    if (Number(level.exp) < targetExp) {
+      level.exp = targetExp;
+      level.level = Math.max(Number(level.level) || 0, levelOf(ROOM_LEVELS, targetExp));
+      changed = true;
+    }
+    if (changed) repaired++;
+  }
+  if (repaired) store.saveSoon();
+  return { ok: true, rooms: aggregates.size, repaired };
+}
 function roomBenefits(lv) {
   const n = Math.max(0, Math.min(9, Number(lv) || 0));
   return {
@@ -1780,7 +1820,7 @@ module.exports = {
   roomActivityPush, roomActivityView,
   roomLikeChestView, roomLikeChestStart, roomLikeChestClaim,
   // 房间等级
-  roomLevel, addRoomExp, roomLevelView, roomBenefits,
+  roomLevel, addRoomExp, roomLevelView, reconcileRoomEconomy, roomBenefits,
   // 签到 / 任务
   signDo, signReSign, tomorrowReward, chestProgress, chestClaim, taskDayKey,
   mentorAccept,

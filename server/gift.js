@@ -412,7 +412,7 @@ function makeHandler(rooms) {
         const orderId = s.id + '|' + nextOrderId();
         // 订单落云：order_id 直接用「uid|clientOrderId」幂等键，
         // 这样重启后 loadOrderKeys 能把去重表灌回内存，防止旧单重放二次扣款。
-        persistence.insertOrder(orderKey, s.id, gift.id, cost, count, to, receiverIncomeDiamonds);
+        persistence.insertOrder(orderKey, s.id, gift.id, cost, count, to, receiverIncomeDiamonds, s.roomId || '');
         recordOrder({ id: orderId, clientOrderId, from: s.id, to, giftId: gift.id, cost, count,
           receiverIncomeDiamonds, at: Date.now() });
 

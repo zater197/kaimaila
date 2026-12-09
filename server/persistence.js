@@ -44,13 +44,14 @@ function upsertWallet(uid, wallet) {
   store.saveSoon();
 }
 
-function insertOrder(orderId, uid, giftId, cost, cnt, toUid, receiverIncomeDiamonds = 0) {
+function insertOrder(orderId, uid, giftId, cost, cnt, toUid, receiverIncomeDiamonds = 0, roomId = '') {
   if (!orderId) return;
   const store = storeRef();
   const p = platformOf(store);
   p.orders[String(orderId)] = { order_id: String(orderId), uid: String(uid || ''),
     gift_id: String(giftId || ''), cost: Math.max(0, Number(cost) || 0),
     cnt: Math.max(0, Number(cnt) || 0), to_uid: String(toUid || ''),
+    room_id: String(roomId || '').slice(0, 96),
     receiver_income_diamonds: Math.max(0, Math.trunc(Number(receiverIncomeDiamonds) || 0)),
     created_at: Date.now() };
   const entries = Object.entries(p.orders);

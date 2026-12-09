@@ -348,6 +348,10 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
       const keys = await persistence.loadOrderKeys();
       if (Gift && typeof Gift.restoreSeenOrders === 'function') Gift.restoreSeenOrders(keys);
     } catch (e) { console.error('[persistence] restore order keys failed:', e.message); }
+    try {
+      const repaired = Platform.reconcileRoomEconomy();
+      if (repaired && repaired.repaired) console.log('[recovery] room economy repaired', repaired);
+    } catch (e) { console.error('[recovery] room economy reconcile failed:', e.message); }
     return null;
   })
   .catch(e => { console.error('[persistence] restore failed:', e.message); return null; });
