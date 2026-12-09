@@ -2,6 +2,8 @@
 
 当前服务端是本机权威服务，不依赖任何托管平台。客户端只渲染服务端下发的身份、房间、游戏、关系和资产结果。
 
+每日签到、任务领奖和签到宝箱在远端 PostgreSQL 模式下统一走 `atomicDailyReward`：服务端校验旧档案、更新档案和限时钻桶，写幂等响应、流水与 outbox 后才返回成功。Android 请求带 `requestId`；本机 JSON 模式保留原有同步闭环用于局域网验收。当前专项 `9/9`，不代表真实 PostgreSQL 已连接。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
