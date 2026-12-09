@@ -60,14 +60,18 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
 
     private VoiceManager voice;
     private VoiceManager.SpeakingListener speakingCb;
-    private String myId, roomId, roomName;
+    private String myId, myPublicId, roomId, roomName;
     private boolean isHost = false, micOn = false;
+    private String requestedGame = "";
+    private boolean requestedGameSent = false;
     private JSONArray games = new JSONArray();
     private String currentGame = "", currentUrl = "";
+    private int currentGameVersion = 0;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_arcade);
+        EdgeToEdgeHelper.apply(this);
 
         web = findViewById(R.id.aWeb);
         txtTitle = findViewById(R.id.aTitle);
@@ -85,6 +89,8 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         hostPanel = findViewById(R.id.aHostPanel);
 
         myId = Net.get().myId;
+        myPublicId = Net.get().myPublicId;
+        if (myPublicId == null || myPublicId.isEmpty()) myPublicId = myId;
         voice = VoiceManager.get(this);
         micOn = voice.isMicEnabled();
 
@@ -98,9 +104,11 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         if (room != null) {
             roomName = room.optString("name", "街机厅");
             roomId = room.optString("id", "");
-            String host = room.optString("hostId", room.optString("host"));
-            isHost = myId != null && myId.equals(host);
+            String host = room.optString("hostPublicId", room.optString("hostId", room.optString("host")));
+            isHost = myPublicId != null && myPublicId.equals(host);
         }
+        requestedGame = getIntent().getStringExtra("arcadeGame");
+        if (requestedGame == null) requestedGame = "";
         txtTitle.setText("🕹 " + (roomName == null ? "街机厅" : roomName));
         txtMembers.setText("房间 " + (roomId == null ? "--" : roomId));
         hostPanel.setVisibility(isHost ? View.VISIBLE : View.GONE);
@@ -116,6 +124,7 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
 
         Net.get().addListener(this);
         send("arcade_sync", null);
+        sendRequestedGame();
         ui.post(ticker);
     }
 
@@ -129,13 +138,48 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        web.setWebViewClient(new WebViewClient());
-        // JS 桥：只暴露一个报分入口，不暴露任何账号/资金/设备能力
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if ("drawguess".equals(currentGame)) send("drawguess_sync", null);
+            }
+        });
+        // JS 桥：只暴露游戏输入入口，不暴露任何账号/资金/设备能力。
         web.addJavascriptInterface(new Object() {
             @SuppressWarnings("unused")
             @JavascriptInterface
             public void onScore(int score) {
                 submitScore(score);
+            }
+
+            @SuppressWarnings("unused")
+            @JavascriptInterface
+            public void onDrawStart() {
+                send("drawguess_start", null);
+            }
+
+            @SuppressWarnings("unused")
+            @JavascriptInterface
+            public void onDrawSync() {
+                send("drawguess_sync", null);
+            }
+
+            @SuppressWarnings("unused")
+            @JavascriptInterface
+            public void onDrawGuess(String guess) {
+                JSONObject o = new JSONObject();
+                try { o.put("guess", guess == null ? "" : guess); }
+                catch (Exception ignored) { }
+                send("drawguess_guess", o);
+            }
+
+            @SuppressWarnings("unused")
+            @JavascriptInterface
+            public void onDrawStroke(String stroke) {
+                try {
+                    JSONObject o = new JSONObject(stroke == null ? "{}" : stroke);
+                    send("drawguess_stroke", o);
+                } catch (Exception ignored) { }
             }
         }, "KML");
     }
@@ -153,7 +197,7 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
 
     @SuppressLint("MissingPermission")
     private void startVoice() {
-        voice.start(myId == null ? "me" : myId);
+        voice.start(myPublicId == null || myPublicId.isEmpty() ? "me" : myPublicId);
         voice.setSpeakerOn(true);
         updateMicIcon();
         send("arcade_peers", null);
@@ -198,7 +242,7 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
 
     private void submitScore(int score) {
         JSONObject o = new JSONObject();
-        try { o.put("game", currentGame); o.put("score", score); }
+        try { o.put("game", currentGame); o.put("score", score); o.put("ver", currentGameVersion); }
         catch (Exception ignored) { }
         send("arcade_score", o);
         runOnUiThread(() -> toast("本局 " + score + " 分已上榜"));
@@ -208,6 +252,19 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         if (url == null || url.isEmpty()) return;
         currentUrl = url;
         try { web.loadUrl(url); } catch (Exception e) { toast("游戏加载失败"); }
+    }
+
+    private void forwardDraw(JSONObject m) {
+        if (web == null || m == null) return;
+        String t = m.optString("t", "");
+        String fn;
+        if ("drawguess_state".equals(t)) fn = "receiveDrawState";
+        else if ("drawguess_stroke".equals(t)) fn = "receiveDrawStroke";
+        else if ("drawguess_guess".equals(t)) fn = "receiveDrawGuess";
+        else if ("drawguess_round_end".equals(t)) fn = "receiveDrawRoundEnd";
+        else return;
+        try { web.evaluateJavascript("window." + fn + " && window." + fn + "(" + m.toString() + ")", null); }
+        catch (Exception ignored) { }
     }
 
     private void renderTabs(JSONArray games) {
@@ -269,8 +326,12 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
             JSONArray gs = m.optJSONArray("games");
             if (gs != null && gs.length() > 0) runOnUiThread(() -> renderTabs(gs));
             currentGame = m.optString("game", currentGame);
+            currentGameVersion = m.optInt("ver", currentGameVersion);
             String url = m.optString("url", "");
             if (!url.equals(currentUrl)) runOnUiThread(() -> loadGame(url));
+        } else if ("drawguess_state".equals(t) || "drawguess_stroke".equals(t)
+                || "drawguess_guess".equals(t) || "drawguess_round_end".equals(t)) {
+            runOnUiThread(() -> forwardDraw(m));
         } else if ("arcade_board".equals(t)) {
             final JSONArray board = m.optJSONArray("board");
             runOnUiThread(() -> renderBoard(board));
@@ -279,18 +340,31 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
             if (peers != null && voice.isStarted()) {
                 for (int i = 0; i < peers.length(); i++) {
                     String pid = peers.optString(i);
-                    if (pid != null && !pid.equals(myId)) voice.peerJoined(pid, true, "room");
+                    if (pid != null && !pid.equals(myPublicId)) voice.peerJoined(pid, true, "room");
                 }
             }
         } else if ("room_member_joined".equals(t)) {
-            if (voice.isStarted()) voice.peerJoined(m.optString("id"), true, "room");
+            if (voice.isStarted()) voice.peerJoined(m.optString("publicId", m.optString("id")), true, "room");
         } else if ("room_member_left".equals(t)) {
-            voice.peerLeft(m.optString("id"), "room");
+            voice.peerLeft(m.optString("publicId", m.optString("id")), "room");
         } else if ("signal".equals(t)) {
             voice.onSignal(m.optString("from"), m.optJSONObject("data"), m.optString("channel", "room"));
         }
     }
-    @Override public void onOpen() { send("arcade_sync", null); }
+    private void sendRequestedGame() {
+        // 由首页玩法卡指定首个游戏；服务端仍会校验房主身份和内置白名单。
+        if (isHost && !requestedGame.isEmpty() && !requestedGameSent) {
+            requestedGameSent = true;
+            JSONObject o = new JSONObject();
+            try { o.put("game", requestedGame); } catch (Exception ignored) { }
+            send("arcade_open", o);
+        }
+    }
+
+    @Override public void onOpen() {
+        send("arcade_sync", null);
+        sendRequestedGame();
+    }
     @Override public void onClosed(String reason) { }
     @Override public void onError(String reason) { }
 

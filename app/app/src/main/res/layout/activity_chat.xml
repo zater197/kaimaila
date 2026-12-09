@@ -3,23 +3,28 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="vertical" android:background="@color/bg_page">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp">
-        <TextView android:id="@+id/chatBack" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="‹" android:textColor="@color/txt" android:textSize="30sp" android:paddingEnd="8dp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_top_bar"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="@dimen/kai_block_gap">
+        <TextView style="@style/KaiToolbarAction" android:id="@+id/chatBack" android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min"
+            android:text="‹" android:textColor="@color/txt" android:textSize="30sp" />
+        <TextView android:id="@+id/chatProfileAvatar" android:layout_width="38dp" android:layout_height="38dp"
+            android:gravity="center" android:text="?" android:textColor="@color/green" android:textSize="14sp"
+            android:background="@drawable/bg_avatar_circle" android:layout_marginEnd="10dp" />
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
             android:orientation="vertical">
             <TextView android:id="@+id/chatTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:text="聊天" android:textColor="@color/txt" android:textSize="16sp" android:textStyle="bold" />
             <TextView android:id="@+id/chatSub" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="在线" android:textColor="@color/txt2" android:textSize="11sp" />
+                android:text="在线" android:textColor="@color/txt2" android:textSize="@dimen/kai_micro_size" />
         </LinearLayout>
+        <TextView style="@style/KaiToolbarAction" android:id="@+id/chatSafety" android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min"
+            android:gravity="center" android:text="⋯" android:textColor="@color/txt2" android:textSize="22sp" />
     </LinearLayout>
 
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="安全提示：请勿谈论低俗色情、涉赌涉政等违法违规内容，注意财产安全，谨防网络诈骗"
-        android:textColor="@color/txt2" android:textSize="11sp" android:background="@drawable/dm_card2"
-        android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:padding="10dp" />
+        android:textColor="@color/txt2" android:textSize="@dimen/kai_micro_size" android:background="@drawable/dm_card2"
+        android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:padding="@dimen/kai_block_gap" />
 
     <ListView android:id="@+id/chatList" android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp"
@@ -28,22 +33,22 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical" android:padding="8dp"
         android:background="#0C0D10">
-        <EditText android:id="@+id/chatInput" android:layout_width="0dp" android:layout_height="wrap_content"
+        <EditText android:id="@+id/chatInput" android:layout_width="0dp" android:layout_height="@dimen/kai_touch_min"
             android:layout_weight="1" android:hint="请输入内容..." android:textColor="@color/txt"
             android:textColorHint="@color/txt2" android:background="@drawable/dm_pill"
             android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="8dp"
             android:maxLines="4" />
-        <TextView android:id="@+id/chatSend" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        <TextView style="@style/KaiToolbarAction" android:id="@+id/chatSend" android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min"
             android:text="发送" android:textColor="#111114" android:textSize="13sp"
             android:background="@drawable/dm_green_btn" android:layout_marginStart="8dp"
-            android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="8dp" />
+            android:paddingStart="4dp" android:paddingEnd="4dp" />
     </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="44dp"
+    <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_compact_bar"
         android:orientation="horizontal" android:gravity="center_vertical" android:background="#0C0D10"
-        android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingBottom="6dp">
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="😊" android:textSize="20sp" android:layout_marginEnd="20dp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🖼" android:textSize="20sp" android:layout_marginEnd="20dp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎙" android:textSize="20sp" android:layout_marginEnd="20dp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎁" android:textSize="20sp" />
+        android:paddingStart="@dimen/kai_page_edge" android:paddingEnd="@dimen/kai_page_edge" android:paddingBottom="@dimen/kai_text_gap">
+        <TextView android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min" android:gravity="center" android:text="😊" android:textSize="20sp" android:layout_marginEnd="@dimen/kai_item_gap" />
+        <TextView android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min" android:gravity="center" android:text="🖼" android:textSize="20sp" android:layout_marginEnd="@dimen/kai_item_gap" />
+        <TextView android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min" android:gravity="center" android:text="🎙" android:textSize="20sp" android:layout_marginEnd="@dimen/kai_item_gap" />
+        <TextView android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min" android:gravity="center" android:text="🎁" android:textSize="20sp" />
     </LinearLayout>
 </LinearLayout>

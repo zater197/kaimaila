@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>你画我猜</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1117;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif}
+body{display:flex;flex-direction:column;touch-action:none}
+.top{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #202938;background:#111722}
+.title{font-weight:800;font-size:16px;flex:1}.muted{font-size:11px;color:#9aa6bd}
+.badge{padding:5px 8px;border-radius:99px;background:#263248;color:#ffc978;font-size:11px;white-space:nowrap}
+#start{border:0;border-radius:9px;background:#22e3a6;color:#08130f;font-weight:800;padding:8px 11px;font-size:12px;display:none}
+.canvas-wrap{position:relative;flex:1;min-height:0;margin:10px 12px 8px;border:1px solid #2d3b52;border-radius:12px;background:#111722;overflow:hidden}
+canvas{display:block;width:100%;height:100%;background:#151c28;touch-action:none}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#75839b;font-size:13px;pointer-events:none;padding:30px}
+.bottom{padding:8px 12px 12px;background:#111722;border-top:1px solid #202938}
+.line{display:flex;align-items:center;gap:7px}.line+.line{margin-top:7px}
+.word{flex:1;font-size:12px;color:#ffc978;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.colors{display:flex;gap:6px}.color{width:24px;height:24px;border-radius:50%;border:2px solid transparent}.color.sel{border-color:#fff}
+input{flex:1;min-width:0;height:38px;border:1px solid #324057;border-radius:9px;background:#0d1117;color:#fff;padding:0 10px;font-size:13px;outline:none}
+button{border:0;border-radius:9px;height:38px;padding:0 14px;background:#2a3951;color:#e8ecf4;font-weight:700}
+#guessBtn{background:#ffca78;color:#16110a}.scores{font-size:11px;color:#9aa6bd;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log{height:28px;font-size:11px;color:#9aa6bd;overflow:hidden;line-height:28px}
+</style>
+</head>
+<body>
+<div class="top"><div class="title">🎨 你画我猜</div><div id="status" class="badge">等房主开始</div><button id="start" onclick="startRound()">开始本轮</button></div>
+<div class="canvas-wrap"><canvas id="board"></canvas><div id="empty" class="empty">房主开始后，轮到画手时请用手指画画<br>其他玩家可以边语音边猜词</div></div>
+<div class="bottom">
+  <div class="line"><div id="word" class="word">词语：—</div><div id="scores" class="scores">积分：—</div></div>
+  <div class="line"><div class="colors"><span class="color sel" style="background:#f8fafc" data-c="#f8fafc"></span><span class="color" style="background:#ff647c" data-c="#ff647c"></span><span class="color" style="background:#ffc978" data-c="#ffc978"></span><span class="color" style="background:#22e3a6" data-c="#22e3a6"></span><span class="color" style="background:#8b7bff" data-c="#8b7bff"></span></div><input id="guess" maxlength="40" placeholder="输入你的答案"><button id="guessBtn" onclick="sendGuess()">猜一下</button></div>
+  <div id="log" class="log">进入房间后等待开局</div>
+</div>
+<script>
+var c=document.getElementById('board'),ctx=c.getContext('2d'),me='',drawer='',round=0,isDrawer=false,drawing=false,last=null,color='#f8fafc',size=5;
+var $=function(id){return document.getElementById(id)};
+function nativeCall(name,arg){try{if(window.KML&&window.KML[name]){arg===undefined?window.KML[name]():window.KML[name](arg)}}catch(e){}}
+function fit(){var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1;c.width=Math.max(1,Math.floor(r.width*d));c.height=Math.max(1,Math.floor(r.height*d));ctx.setTransform(d,0,0,d,0,0);ctx.lineCap='round';ctx.lineJoin='round'}
+function xy(e){var r=c.getBoundingClientRect();return {x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))}}
+function drawStroke(s){if(!s)return;var r=c.getBoundingClientRect();ctx.strokeStyle=s.color||'#f8fafc';ctx.lineWidth=(Number(s.size)||5)*(r.width/360);ctx.beginPath();ctx.moveTo(s.x0*r.width,s.y0*r.height);ctx.lineTo(s.x1*r.width,s.y1*r.height);ctx.stroke()}
+function clearBoard(){var r=c.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height)}
+function applyState(s){
+  if(!s)return;me=s.viewer||me;drawer=s.drawer||'';round=s.round||0;isDrawer=!!drawer&&drawer===me;
+  fit();clearBoard();(s.strokes||[]).forEach(drawStroke);
+  $('start').style.display=s.canStart&&s.status!=='playing'?'block':'none';
+  $('guess').disabled=isDrawer||s.status!=='playing';$('guessBtn').disabled=isDrawer||s.status!=='playing';
+  $('word').textContent=isDrawer&&s.word?'词语：'+s.word:(s.status==='playing'?'提示：'+(s.hint||'＿ ＿'):'词语：—');
+  $('empty').style.display=s.status==='playing'?'none':'flex';
+  $('status').textContent=s.status==='playing'?(isDrawer?'你来画':'轮到 '+(s.drawerName||'画手')):(s.status==='round_end'?'本轮结束':'等房主开始');
+  var list=s.scores||[];$('scores').textContent='积分：'+(list.length?list.map(function(x){return x.name+' '+x.score}).join(' · '):'暂无');
+}
+function receiveDrawState(s){applyState(s);if(s.status==='round_end')$('log').textContent='本轮结束，等房主开始下一轮'}
+function receiveDrawStroke(s){if(!s||s.round!==round)return;drawStroke(s.stroke)}
+function receiveDrawGuess(g){if(!g)return;$('log').textContent=g.name+'：'+g.text+(g.correct?' ✓':'')}
+function receiveDrawRoundEnd(e){if(!e)return;$('log').textContent=e.reason==='correct'?(e.winner+' 猜中了！答案：'+e.word):'时间到，答案是：'+e.word;nativeCall('onDrawSync')}
+function startRound(){nativeCall('onDrawStart')}
+function sendGuess(){var v=$('guess').value.trim();if(!v)return;nativeCall('onDrawGuess',v);$('guess').value=''}
+c.addEventListener('pointerdown',function(e){if(!isDrawer)return;drawing=true;c.setPointerCapture(e.pointerId);last=xy(e)});
+c.addEventListener('pointermove',function(e){if(!drawing||!isDrawer)return;var p=xy(e),s={x0:last.x,y0:last.y,x1:p.x,y1:p.y,color:color,size:size};drawStroke(s);nativeCall('onDrawStroke',JSON.stringify(s));last=p});
+c.addEventListener('pointerup',function(){drawing=false;last=null});c.addEventListener('pointercancel',function(){drawing=false;last=null});
+document.querySelectorAll('.color').forEach(function(el){el.addEventListener('click',function(){document.querySelectorAll('.color').forEach(function(x){x.classList.remove('sel')});el.classList.add('sel');color=el.dataset.c})});
+window.addEventListener('resize',function(){var keep=[];});fit();setTimeout(function(){nativeCall('onDrawSync')},300);
+</script>
+</body>
+</html>

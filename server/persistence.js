@@ -1,0 +1,128 @@
+/*
+ * 开麦啦本机权威持久化层。
+ * 所有钱包、关系、资料、订单和平台状态最终由 server/data/store.json 保存。
+ * 本模块不连接任何第三方云服务；未来迁移自有服务器时只需迁移 server/data。
+ */
+'use strict';
+
+const crypto = require('crypto');
+
+function storeRef() { return require('./store'); }
+function platformOf(store) {
+  const p = store.state.platform || (store.state.platform = {});
+  if (!p.walletBuckets || typeof p.walletBuckets !== 'object') p.walletBuckets = {};
+  if (!p.orders || typeof p.orders !== 'object') p.orders = {};
+  return p;
+}
+
+function hydrate(store, walletHydrate) {
+  const p = platformOf(store);
+  if (walletHydrate) {
+    for (const [uid, w] of Object.entries(p.walletBuckets)) {
+      if (w && typeof w === 'object') walletHydrate(uid, w);
+    }
+  }
+  return Promise.resolve({ ok: true, local: true, reason: 'local_authoritative' });
+}
+
+function flush() { return Promise.resolve(); }
+function noop() {}
+function upsertPlatform() {}
+
+function upsertWallet(uid, wallet) {
+  if (!uid || !wallet) return;
+  const store = storeRef();
+  const p = platformOf(store);
+  p.walletBuckets[String(uid)] = {
+    diamonds: Math.max(0, Math.trunc(Number(wallet.diamonds) || 0)),
+    expirable: Math.max(0, Math.trunc(Number(wallet.expirable) || 0)),
+    expireAt: Math.max(0, Number(wallet.expireAt) || 0),
+    sent: Math.max(0, Math.trunc(Number(wallet.sent) || 0)),
+    received: Math.max(0, Math.trunc(Number(wallet.received) || 0)),
+    giftIncomeDiamonds: Math.max(0, Math.trunc(Number(wallet.giftIncomeDiamonds) || 0)),
+  };
+  store.saveSoon();
+}
+
+function insertOrder(orderId, uid, giftId, cost, cnt, toUid, receiverIncomeDiamonds = 0) {
+  if (!orderId) return;
+  const store = storeRef();
+  const p = platformOf(store);
+  p.orders[String(orderId)] = { order_id: String(orderId), uid: String(uid || ''),
+    gift_id: String(giftId || ''), cost: Math.max(0, Number(cost) || 0),
+    cnt: Math.max(0, Number(cnt) || 0), to_uid: String(toUid || ''),
+    receiver_income_diamonds: Math.max(0, Math.trunc(Number(receiverIncomeDiamonds) || 0)),
+    created_at: Date.now() };
+  const entries = Object.entries(p.orders);
+  if (entries.length > 5000) {
+    entries.sort((a, b) => (Number(a[1].created_at) || 0) - (Number(b[1].created_at) || 0));
+    for (const [key] of entries.slice(0, entries.length - 5000)) delete p.orders[key];
+  }
+  store.saveSoon();
+}
+
+/**
+ * 统一钱包流水：只在服务端快照中保存，供财务/审计对账。
+ *
+ * 这里不把流水当作客户端余额来源；余额仍由 walletBuckets 投影，
+ * 流水用于发现“钱包变化但没有业务来源”或“同一业务重复记账”。
+ * reference + uid + bucket 是幂等键，进程重启/回调重放不会重复追加。
+ */
+function appendWalletLedger(entry) {
+  const source = entry && typeof entry === 'object' ? entry : {};
+  const uid = String(source.uid || '').trim();
+  const reference = String(source.reference || '').trim().slice(0, 192);
+  const bucket = String(source.bucket || 'diamonds').trim().slice(0, 48);
+  const delta = Math.trunc(Number(source.delta));
+  if (!uid || !reference || !bucket || !Number.isInteger(delta) || delta === 0) {
+    return { ok: false, err: 'wallet ledger entry invalid' };
+  }
+  const store = storeRef();
+  const p = platformOf(store);
+  if (!Array.isArray(p.walletLedger)) p.walletLedger = [];
+  const duplicate = p.walletLedger.find(row => row
+    && String(row.uid || '') === uid
+    && String(row.reference || '') === reference
+    && String(row.bucket || '') === bucket);
+  if (duplicate) return { ok: true, duplicate: true, entry: { ...duplicate } };
+  let safeMeta = {};
+  try {
+    const encoded = JSON.stringify(source.meta && typeof source.meta === 'object' ? source.meta : {});
+    if (encoded && encoded.length <= 2000) safeMeta = JSON.parse(encoded);
+  } catch (_) { safeMeta = {}; }
+  const row = {
+    ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'),
+    uid, bucket, delta, reference,
+    kind: String(source.kind || 'wallet_change').trim().slice(0, 64),
+    counterpartUid: String(source.counterpartUid || '').trim().slice(0, 96),
+    meta: safeMeta,
+    at: Number(source.at) > 0 ? Number(source.at) : Date.now(),
+  };
+  p.walletLedger.push(row);
+  if (p.walletLedger.length > 20000) p.walletLedger.splice(0, p.walletLedger.length - 20000);
+  store.saveSoon();
+  return { ok: true, duplicate: false, entry: { ...row } };
+}
+
+function listWalletLedger(filter = {}) {
+  const p = platformOf(storeRef());
+  const uid = String(filter.uid || '').trim();
+  const reference = String(filter.reference || '').trim();
+  const limit = Math.max(1, Math.min(500, Math.trunc(Number(filter.limit) || 100)));
+  return p.walletLedger.filter(row => row
+    && (!uid || String(row.uid || '') === uid)
+    && (!reference || String(row.reference || '') === reference))
+    .slice(-limit).reverse().map(row => ({ ...row, meta: row.meta && typeof row.meta === 'object' ? { ...row.meta } : {} }));
+}
+
+function loadOrderKeys() {
+  const p = platformOf(storeRef());
+  return Object.values(p.orders).filter(o => o && o.order_id)
+    .map(o => ({ key: String(o.order_id), at: Number(o.created_at) || Date.now() }));
+}
+
+module.exports = {
+  available: false, local: true, hydrate, flush, loadOrderKeys,
+  upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
+  upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
+};

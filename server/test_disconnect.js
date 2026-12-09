@@ -25,7 +25,7 @@ class Bot {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       this.msgs.push(m);
       const idx = this.msgs.length - 1;
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.publicId || m.id;
       for (const w of [...this.waiters]) {
         if (w.p(m)) {
           this.waiters.splice(this.waiters.indexOf(w), 1);
@@ -155,7 +155,7 @@ function deadCount(dawn) { return dawn && dawn.dead ? dawn.dead.length : -1; }
         witch.send({ t: 'ww_action', act: 'witch' });
         const dawn = await wolves[0].wait(m => m.t === 'ww_phase' && m.phase === 'dawn', 6000);
         check('刀人只生效一次（天亮死者仍是首个目标）',
-          !!dawn && deadCount(dawn) === 1 && dawn.dead[0].id === victim.id,
+          !!dawn && deadCount(dawn) === 1 && dawn.dead[0].publicId === victim.id,
           dawn && JSON.stringify(dawn.dead));
       }
       b.forEach(x => x.close());
@@ -342,6 +342,9 @@ function deadCount(dawn) { return dawn && dawn.dead ? dawn.dead.length : -1; }
       else {
         await waitPrompt(wolves[0], 'kill');
         wolves[0].send({ t: 'ww_action', act: 'kill', target: victim.id });
+        // 先确认服务端已经落账，再模拟 ACK 后的瞬断；否则 TCP 可能在服务端
+        // 处理动作前就收到 close，测试到的是“消息未送达”，不是“提交后掉线”。
+        await wolves[0].wait(m => m.t === 'ww_speech' && m.text === '狼人已做出决定', 1500);
         wolves[0].terminate(); // 刀完立即断网
         await waitPrompt(seer, 'check', 5000);
         seer.send({ t: 'ww_action', act: 'check', target: wolves[1] ? wolves[1].id : seer.id });
@@ -349,7 +352,7 @@ function deadCount(dawn) { return dawn && dawn.dead ? dawn.dead.length : -1; }
         witch.send({ t: 'ww_action', act: 'witch' });
         const dawn = await seer.wait(m => m.t === 'ww_phase' && m.phase === 'dawn', 6000);
         check('刀人提交后掉线，袭击目标唯一且夜晚正常天亮',
-          !!dawn && deadCount(dawn) === 1 && dawn.dead[0].id === victim.id,
+          !!dawn && deadCount(dawn) === 1 && dawn.dead[0].publicId === victim.id,
           dawn && JSON.stringify(dawn.dead));
       }
       b.forEach(x => x.close());

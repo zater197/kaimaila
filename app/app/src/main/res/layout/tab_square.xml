@@ -3,21 +3,21 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="vertical" android:background="@color/bg_page">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="14dp"
-        android:paddingEnd="14dp" android:paddingTop="14dp" android:paddingBottom="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_top_bar"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge" android:paddingTop="0dp" android:paddingBottom="0dp">
         <TextView android:id="@+id/sqTabMoments" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="朋友圈" android:textColor="@color/green" android:textSize="16sp" android:textStyle="bold" />
+            android:text="朋友圈" android:textColor="@color/green" android:textSize="@dimen/kai_section_title_size" android:textStyle="bold" />
         <TextView android:id="@+id/sqTabRec" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="　推荐" android:textColor="@color/txt2" android:textSize="16sp" android:layout_marginStart="8dp" />
+            android:text="推荐" android:textColor="@color/txt2" android:textSize="@dimen/kai_section_title_size" android:layout_marginStart="20dp" />
         <TextView android:id="@+id/sqTabNew" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="　最新" android:textColor="@color/txt2" android:textSize="16sp" android:layout_marginStart="8dp" />
+            android:text="最新" android:textColor="@color/txt2" android:textSize="@dimen/kai_section_title_size" android:layout_marginStart="20dp" />
         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔔" android:textSize="20sp" />
     </LinearLayout>
 
     <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:scrollbars="none" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingBottom="8dp">
+        android:scrollbars="none" android:paddingStart="@dimen/kai_page_edge" android:paddingEnd="@dimen/kai_page_edge" android:paddingBottom="@dimen/kai_text_gap">
         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="# 开麦啦日常"
                 android:textColor="@color/green" android:textSize="13sp" android:background="@drawable/dm_pill"
@@ -31,10 +31,10 @@
 
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <ListView android:id="@+id/momentList" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:divider="@null" android:dividerHeight="0dp" android:paddingStart="10dp" android:paddingEnd="10dp"
+            android:divider="@null" android:dividerHeight="0dp" android:paddingStart="@dimen/kai_page_edge" android:paddingEnd="@dimen/kai_page_edge"
             android:clipToPadding="false" />
         <TextView android:id="@+id/btnPost" android:layout_width="56dp" android:layout_height="56dp"
-            android:layout_gravity="bottom|end" android:layout_marginEnd="16dp" android:layout_marginBottom="16dp"
+            android:layout_gravity="bottom|end" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginBottom="@dimen/kai_page_edge"
             android:background="@drawable/dm_green_btn" android:gravity="center"
             android:text="＋" android:textColor="#111114" android:textSize="30sp" android:elevation="6dp" />
 
@@ -42,7 +42,7 @@
         <LinearLayout android:id="@+id/postBar" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_gravity="bottom" android:layout_marginBottom="64dp"
             android:orientation="horizontal" android:gravity="center_vertical"
-            android:background="@color/bg_card" android:padding="8dp" android:visibility="gone">
+            android:background="@color/bg_card" android:padding="@dimen/kai_block_gap" android:visibility="gone">
             <EditText android:id="@+id/postInput" android:layout_width="0dp" android:layout_height="40dp"
                 android:layout_weight="1" android:hint="说说你的想法..." android:background="@drawable/dm_pill"
                 android:paddingStart="12dp" android:textColor="@color/txt" android:textColorHint="@color/faint"

@@ -15,6 +15,8 @@ import android.widget.TextView;
 
 import java.util.LinkedList;
 import java.util.Queue;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * 通用"钱被看见"表现层：全屏礼物特效 + 顶部全服飘屏 + 进场特效。
@@ -25,11 +27,13 @@ public final class FxOverlay {
     private final Activity act;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Queue<String[]> fxQueue = new LinkedList<>();
+    private static final int MAX_FX_QUEUE = 6;
     private boolean playing = false;
     private volatile boolean fxPending = false; // 已 post nextFx 但尚未执行，防止重复 post
     private int seq = 0;
     // 飘屏队列：密集大额礼物时排队播放，避免旧定时器提前隐藏新飘屏
     private final Queue<String> barrageQueue = new LinkedList<>();
+    private final Map<String, Runnable> barrageClicks = new HashMap<>();
     private boolean barragePlaying = false;
     private int barrageSeq = 0;
     private String lastBarrage = "";
@@ -38,6 +42,7 @@ public final class FxOverlay {
     private TextView fxIcon, fxTitle, fxSub;
     private FrameLayout barrageRoot;
     private TextView barrageText;
+    private GiftFxLayer giftFx;   // 礼物连击栏 + 飘心（参考 RewardLayout/GiftSurfaceView 重写）
 
     public FxOverlay(Activity act) { this.act = act; }
 
@@ -103,19 +108,83 @@ public final class FxOverlay {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         barrageRoot.setVisibility(View.GONE);
+        barrageRoot.setOnClickListener(v -> {
+            Runnable click = barrageClicks.remove(lastBarrage);
+            if (click != null) click.run();
+            barrageSeq++;
+            barragePlaying = false;
+            barrageRoot.setVisibility(View.GONE);
+            barrageRoot.clearAnimation();
+            nextBarrage();
+        });
+
+        // ---- 礼物连击栏 + 飘心层（挂在同一 DecorView 顶层，不拦截触摸） ----
+        FrameLayout giftLayer = new FrameLayout(act);
+        giftLayer.setLayoutParams(new FrameLayout.LayoutParams(dw, dh));
+        giftLayer.setClickable(false);
+        decor.addView(giftLayer);
+        giftFx = new GiftFxLayer(act, giftLayer);
+    }
+
+    /**
+     * 礼物完整表现：居中大字 + 左侧连击栏 + 图标飘心。
+     * 由房间/狼人杀页的 onGiftReceived 调用，传入服务端权威广播。
+     */
+    public void showGiftDetail(org.json.JSONObject b, String sub) {
+        if (act == null || act.isFinishing() || b == null) return;
+        h.post(() -> {
+            ensure();
+            String emoji = b.optString("emoji", "🎁");
+            String name = b.optString("name", "礼物");
+            String color = b.optString("color", "#FFC107");
+            String effect = b.optString("effect", "float");
+            String fxStyle = b.optString("fxStyle", "spark");
+            String from = b.optString("fromName", "玩家");
+            String to = b.optString("toName", "");
+            int count = Math.max(1, b.optInt("count", 1));
+            if (giftFx != null) {
+                giftFx.showCombo(from, to, emoji, name, color, count); // 连击栏
+                giftFx.showFloat(emoji, Math.min(count, "float".equals(effect) ? 4 : 8), color);
+            }
+            // 礼物分层：普通礼物不遮挡游戏画面；横幅礼物走顶部飘屏；
+            // 只有服务端标记 fullscreen 的礼物才打开全屏层。
+            if ("float".equals(effect)) return;
+            if ("banner".equals(effect)) {
+                showBarrage("🎁 " + sub);
+                return;
+            }
+            showGift(emoji, name, sub, color, effect, fxStyle);
+            // 礼物绽放粒子（借鉴 VAP 视觉思路，纯 Canvas）：大额礼物更华丽
+            if (fxRoot != null) {
+                GiftBurstView burst = new GiftBurstView(act);
+                burst.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+                ((android.view.ViewGroup) fxRoot).addView(burst);
+                burst.post(() -> burst.burst(color, fxStyle));
+            }
+        });
     }
 
     /** 全屏礼物特效：emoji + 礼物名 + 送出者→接收者，按 color 着色 */
     public void showGift(String emoji, String title, String subtitle, String color) {
+        showGift(emoji, title, subtitle, color, "fullscreen", "spark");
+    }
+
+    private void showGift(String emoji, String title, String subtitle, String color,
+                          String effect, String fxStyle) {
         if (act == null || act.isFinishing()) return;
         h.post(() -> {
             ensure();
             String[] item = {emoji == null ? "🎁" : emoji,
                     title == null ? "礼物" : title,
                     subtitle == null ? "" : subtitle,
-                    color == null ? "#FFC107" : color};
+                    color == null ? "#FFC107" : color,
+                    effect == null ? "fullscreen" : effect,
+                    fxStyle == null ? "spark" : fxStyle};
             synchronized (fxQueue) {
                 for (String[] q : fxQueue) if (q[1].equals(item[1]) && q[2].equals(item[2])) return;
+                if (fxQueue.size() >= MAX_FX_QUEUE) fxQueue.poll();
                 fxQueue.add(item);
             }
             if (!playing && !fxPending) {
@@ -135,9 +204,15 @@ public final class FxOverlay {
 
     /** 全服飘屏：入队串行播放，从右向左滚动一次；短窗口内相同文案去重 */
     public void showBarrage(String text) {
+        showBarrage(text, null);
+    }
+
+    /** 带点击动作的飘屏：例如大额礼物点击进入发生房间。 */
+    public void showBarrage(String text, Runnable click) {
         if (act == null || act.isFinishing() || text == null || text.isEmpty()) return;
         h.post(() -> {
             ensure();
+            if (click != null) barrageClicks.put(text, click);
             synchronized (barrageQueue) {
                 if (text.equals(lastBarrage) && barragePlaying) return; // 同内容正在播，不重复
                 if (barrageQueue.size() >= 6) return;                    // 高峰期限长，避免堆积
@@ -172,6 +247,7 @@ public final class FxOverlay {
             if (mySeq != barrageSeq) return; // 已被新一条接管，不误隐藏
             barrageRoot.setVisibility(View.GONE);
             barrageRoot.clearAnimation();
+            barrageClicks.remove(lastBarrage);
             nextBarrage();
         }, 4600);
     }
@@ -220,5 +296,6 @@ public final class FxOverlay {
         synchronized (fxQueue) { fxQueue.clear(); }
         synchronized (barrageQueue) { barrageQueue.clear(); }
         h.removeCallbacksAndMessages(null);
+        if (giftFx != null) { giftFx.clear(); giftFx = null; }
     }
 }

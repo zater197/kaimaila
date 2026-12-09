@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方块准备页：图2风格的全屏游戏机界面。模式卡片 + 准备按钮 + 头像绿勾 + 1号位开始 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#140E28">
+
+    <!-- 背景光晕 -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/tl_bg_glow" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingTop="@dimen/kai_screen_top"
+        android:paddingBottom="@dimen/kai_block_gap">
+
+        <!-- 顶栏 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tlBack"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_icon_circle"
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="#FFFFFFFF"
+                android:textSize="26sp" />
+            <TextView
+                android:id="@+id/tlRoomName"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="方块对战"
+                android:textColor="#FFFFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tlRoomNo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="房间号 —"
+                android:textColor="#FFA49EC4"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- 霓虹标题 -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:text="多人俄罗斯方块"
+            android:textColor="#FF4DE8FF"
+            android:textSize="26sp"
+            android:textStyle="bold"
+            android:shadowColor="#FF8B5CF6"
+            android:shadowDx="0"
+            android:shadowDy="0"
+            android:shadowRadius="12" />
+
+        <!-- 模式选择：对战 / 合作 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tlModeVs"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/tl_mode_sel"
+                android:gravity="center"
+                android:text="⚔ 对战模式"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tlModeCoop"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/tl_mode_unsel"
+                android:gravity="center"
+                android:text="🤝 合作模式"
+                android:textColor="#FFC9C2E0"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 人数卡片：1v1 / 2v2 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+            <LinearLayout
+                android:id="@+id/tlCard1v1"
+                android:layout_width="0dp"
+                android:layout_height="110dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/tl_card_sel"
+                android:gravity="center"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="◼ ◼"
+                    android:textColor="#FF4DE8FF"
+                    android:textSize="30sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="1 v 1"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="各自一块 10×20"
+                    android:textColor="#FFA49EC4"
+                    android:textSize="@dimen/kai_micro_size" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/tlCard2v2"
+                android:layout_width="0dp"
+                android:layout_height="110dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/tl_card_unsel"
+                android:gravity="center"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="◼◼ ◼◼"
+                    android:textColor="#FFFF8AB4"
+                    android:textSize="26sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="2 v 2"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="双人共用 20×20"
+                    android:textColor="#FFA49EC4"
+                    android:textSize="@dimen/kai_micro_size" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 准备 / 开始 大按钮 -->
+        <TextView
+            android:id="@+id/tlReadyBtn"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/tl_ready_btn"
+            android:gravity="center"
+            android:text="准 备"
+            android:textColor="#FFFFFFFF"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <!-- 玩家座位区：1v1 两个 / 2v2 四个，动态填充。无横向滑动条 -->
+        <LinearLayout
+            android:id="@+id/tlSeats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:orientation="vertical" />
+
+        <!-- 状态提示 -->
+        <TextView
+            android:id="@+id/tlHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:text="点「准备」后头像显示绿色对号"
+            android:textColor="#FFA49EC4"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!-- 房间公屏：旁观者可打字，可见飘屏/礼物播报 -->
+        <ScrollView
+            android:id="@+id/tlScrollChat"
+            android:layout_width="match_parent"
+            android:layout_height="96dp"
+            android:padding="6dp"
+            android:background="@drawable/bg_glass_card">
+            <TextView
+                android:id="@+id/tlChat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12sp"
+                android:textColor="#FFFFCE7A"
+                android:lineSpacingExtra="2dp" />
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_glass_card"
+            android:paddingStart="8dp"
+            android:paddingEnd="4dp">
+            <EditText
+                android:id="@+id/tlInput"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="说点什么…（旁观也能打字）"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/faint"
+                android:textSize="12sp"
+                android:singleLine="true" />
+            <TextView
+                android:id="@+id/tlSend"
+                android:layout_width="64dp"
+                android:layout_height="30dp"
+                android:background="@drawable/dm_green_outline"
+                android:gravity="center"
+                android:text="发送"
+                android:textColor="@color/green"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 底部说明 -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="按住 ◀ ▶ 可快速连续移动"
+            android:textColor="#FF7C74A0"
+            android:textSize="11sp" />
+    </LinearLayout>
+</FrameLayout>

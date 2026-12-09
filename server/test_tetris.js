@@ -6,7 +6,10 @@
  */
 'use strict';
 const WebSocket = require('ws');
-const URL = 'ws://127.0.0.1:3000';
+const { spawn } = require('child_process');
+const path = require('path');
+const PORT = 3301;
+const URL = 'ws://127.0.0.1:' + PORT;
 
 let pass = 0, fail = 0;
 function ok(cond, name) {
@@ -14,6 +17,16 @@ function ok(cond, name) {
   else { fail++; console.log('  ✗ ' + name); }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitHealth() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const response = await fetch('http://127.0.0.1:' + PORT + '/health');
+      if (response.ok) return true;
+    } catch (_) {}
+    await sleep(50);
+  }
+  return false;
+}
 
 function makeClient(name) {
   const c = { name, msgs: [], ws: new WebSocket(URL), waiters: [] };
@@ -34,8 +47,16 @@ function makeClient(name) {
 }
 const last = (c, t) => [...c.msgs].reverse().find(m => m.t === t);
 
+let srv;
 (async () => {
-  await sleep(600);
+  // 方块测试必须自带隔离服务端，不能污染用户正在运行的 3000 端口。
+  srv = spawn(process.execPath, ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0',
+      KM_DATA_FILE: path.join(__dirname, 'data', 'test-tetris-' + PORT + '.json') },
+    stdio: 'ignore',
+  });
+  if (!await waitHealth()) { srv.kill(); throw new Error('俄罗斯方块测试服务启动失败'); }
 
   // ============ 测试 1：1v1 ============
   console.log('\n[1] 1v1 单挑');
@@ -179,5 +200,6 @@ const last = (c, t) => [...c.msgs].reverse().find(m => m.t === t);
   console.log('\n========== 结果: ' + pass + ' 通过 / ' + fail + ' 失败 ==========');
   const score = Math.round(pass / (pass + fail) * 100);
   console.log('得分: ' + score);
+  if (srv) srv.kill();
   process.exit(fail > 0 ? 1 : 0);
-})().catch(e => { console.error('测试异常:', e.message); process.exit(1); });
+})().catch(e => { if (srv) srv.kill(); console.error('测试异常:', e.message); process.exit(1); });

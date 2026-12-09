@@ -173,12 +173,14 @@ function settle(gameId, winner /* 'good' | 'wolf' | 'abort' */, sideOf) {
         if (p.normalStreak >= NORMAL_TO_UNFREEZE) p.normalStreak = 0;
       }
     }
-    out.push({ id, gained, reason, score: p.score });
+    out.push({ id, gained, reason, score: p.score, won: !!(valid && sideOf && sideOf(id) && winner === sideOf(id)) });
   }
 
   // 结算后清理 live 记录（保留最近20条便于审计）
   st.history = (st.history || []).concat([{ gameId: rec.gameId, at: Date.now(),
     players: out, elapsed, valid, winner }]).slice(-20);
+  // 单独的狼人杀结算事件供排行榜读取；不复用 game_end，避免重复推进任务/称号。
+  events.emit('wolf_game_end', { gameId: rec.gameId, valid, winner, results: out });
   delete st.live[String(gameId)];
   store.saveSoon();
   return { valid, elapsed, rule: rec.rule, results: out };
@@ -196,8 +198,12 @@ function board(scope) {
     snap = st[scope === 'week' ? 'week' : 'day'] = { key: got, board: [] };
   }
   const rows = Object.entries(st.players)
-    .map(([id, p]) => ({ id, score: p[field] || 0, games: p.games, wins: p.wins,
-      valid: p.valid, freezeLeft: p.freezeLeft, escapeCount: p.escapeCount }))
+    .map(([id, p]) => {
+      const prof = store.getProfile(id) || {};
+      return { id, name: prof.name || p.name || '玩家', avatar: prof.avatar || '',
+        score: p[field] || 0, games: p.games, wins: p.wins,
+        valid: p.valid, freezeLeft: p.freezeLeft, escapeCount: p.escapeCount };
+    })
     .filter(r => r.score > 0 || r.games > 0)
     .sort((a, b) => b.score - a.score || b.wins - a.wins)
     .slice(0, 50);

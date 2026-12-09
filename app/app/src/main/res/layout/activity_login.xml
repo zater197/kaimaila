@@ -1,0 +1,440 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_aurora_home"
+    android:fillViewport="true"
+    android:overScrollMode="never">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingTop="@dimen/kai_screen_top"
+        android:paddingBottom="28dp">
+
+        <TextView
+            android:id="@+id/accountBack"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:contentDescription="返回"
+            android:gravity="center"
+            android:text="‹"
+            android:textColor="@color/txt"
+            android:textSize="32sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:background="@drawable/bg_login_logo"
+                android:gravity="center"
+                android:text="开"
+                android:textColor="#081B18"
+                android:textSize="26sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="开麦啦"
+                    android:textColor="@color/txt"
+                    android:textSize="25sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="和朋友一起，开麦就开局"
+                    android:textColor="@color/txt2"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:text="登录开麦啦"
+            android:textColor="@color/txt"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:text="好友关系、房间权限与资产记录都以服务端为准。"
+            android:textColor="@color/txt2"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/bg_login_status"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_login_badge"
+                android:paddingStart="9dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp"
+                android:text="安全登录"
+                android:textColor="@color/green"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/accountBindingHint"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="未登录 · 登录凭证只保存在本机安全区"
+                android:textColor="@color/txt2"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:text="选择登录方式"
+            android:textColor="@color/txt"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/loginWechat"
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_login_provider"
+                android:clickable="true"
+                android:contentDescription="微信登录"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="微\n微信"
+                android:textColor="@color/txt2"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/loginQQ"
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_login_provider"
+                android:clickable="true"
+                android:contentDescription="QQ登录"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="Q\nQQ"
+                android:textColor="@color/txt2"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/loginPhone"
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_login_provider_active"
+                android:clickable="true"
+                android:contentDescription="手机号登录"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="☎\n手机号"
+                android:textColor="@color/green"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/accountPhonePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_login_panel"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/accountFormTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="手机号登录"
+                android:textColor="@color/txt"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/accountFormHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="验证码由服务端发送，核验成功后才建立登录会话。"
+                android:textColor="@color/gold"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/accountLoginId"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="13dp"
+                android:autofillHints="phone"
+                android:background="@drawable/bg_login_input"
+                android:hint="手机号或开麦账号"
+                android:inputType="phone"
+                android:maxLines="1"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/faint"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/accountOtpRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/accountOtp"
+                    android:layout_width="0dp"
+                    android:layout_height="50dp"
+                    android:layout_weight="1"
+                    android:autofillHints="smsOtp"
+                    android:background="@drawable/bg_login_input"
+                    android:hint="短信验证码"
+                    android:inputType="number"
+                    android:maxLength="6"
+                    android:maxLines="1"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:textColor="@color/txt"
+                    android:textColorHint="@color/faint"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/accountSendOtp"
+                    android:layout_width="112dp"
+                    android:layout_height="50dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/dm_green_outline"
+                    android:minHeight="0dp"
+                    android:text="获取验证码"
+                    android:textAllCaps="false"
+                    android:textColor="@color/green"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/accountPassword"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="10dp"
+                android:autofillHints="password"
+                android:background="@drawable/bg_login_input"
+                android:hint="密码（至少 8 位）"
+                android:inputType="textPassword"
+                android:maxLines="1"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/faint"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <EditText
+                android:id="@+id/accountDisplayName"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="10dp"
+                android:autofillHints="name"
+                android:background="@drawable/bg_login_input"
+                android:hint="昵称（注册时选填）"
+                android:inputType="textPersonName"
+                android:maxLength="16"
+                android:maxLines="1"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/faint"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/accountLogin"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/dm_green_btn"
+                    android:minHeight="0dp"
+                    android:text="手机号登录 / 注册"
+                    android:textAllCaps="false"
+                    android:textColor="#04231A"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/accountRegister"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/dm_green_outline"
+                    android:minHeight="0dp"
+                    android:text="注册新账号"
+                    android:textAllCaps="false"
+                    android:textColor="@color/green"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/accountPasswordMode"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/kai_touch_min"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="@dimen/kai_item_gap"
+                android:gravity="center"
+                android:text="使用账号密码登录 ›"
+                android:textColor="@color/txt2"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/accountProviderPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_login_panel"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/accountProviderTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="微信授权登录"
+                android:textColor="@color/txt"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/accountProviderBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:lineSpacingExtra="2dp"
+                android:text="授权必须由服务端完成 code 校验、账号绑定和会话签发。当前 APK 未内置微信 SDK，不会在手机端伪造登录成功。"
+                android:textColor="@color/txt2"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/accountProviderAuthorize"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/dm_green_outline"
+                android:minHeight="0dp"
+                android:text="向服务端申请授权"
+                android:textAllCaps="false"
+                android:textColor="@color/green"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/accountStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="15dp"
+            android:gravity="center"
+            android:text="正在检查服务器连接…"
+            android:textColor="@color/txt2"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/accountLogout"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/dm_pill"
+            android:gravity="center"
+            android:text="退出当前账号"
+            android:textColor="@color/pink"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/accountDeleteRequest"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/dm_pill"
+            android:gravity="center"
+            android:text="申请注销账号"
+            android:textColor="@color/pink"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="继续即表示你同意遵守社区规则。账号、关系与资产均由服务端核验。"
+            android:textColor="@color/faint"
+            android:textSize="@dimen/kai_micro_size" />
+    </LinearLayout>
+</ScrollView>

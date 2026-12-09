@@ -28,7 +28,7 @@ class Bot {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       this.msgs.push(m);
       const idx = this.msgs.length - 1;
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.publicId || m.id;
       for (const w of [...this.waiters]) if (w.p(m)) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
         clearTimeout(w.tm);
@@ -172,11 +172,11 @@ function checkSeqFinal() {
       const left = await b[0].wait(m => m.t === 'room_seats' && m.seats.filter(Boolean).length === 3, 2000);
       check('主动下麦后麦位释放', !!left);
       b[3].send({ t: 'room_take_seat', seat: 2 });
-      const got = await b[3].wait(m => m.t === 'room_seats' && m.seats[1] && m.seats[1].id === b[3].id, 1500);
+      const got = await b[3].wait(m => m.t === 'room_seats' && m.seats[1] && m.seats[1].publicId === b[3].id, 1500);
       if (!got) console.log('    抢座反馈:', b[3].all('err').map(x => x.msg).join('|'));
       // 等房间内其他人也收到抢座快照，避免拿到下麦时的旧广播
       const snap = await b[0].wait(m => m.t === 'room_seats'
-        && m.seats[1] && m.seats[1].id === b[3].id, 1500);
+        && m.seats[1] && m.seats[1].publicId === b[3].id, 1500);
       check('其他玩家可以抢到空出的麦位', !!snap,
         b[0].all('room_seats').pop() && JSON.stringify(b[0].all('room_seats').pop().seats));
       b.forEach(x => x.close());

@@ -1,26 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal" android:background="@drawable/dm_card"
-    android:gravity="center_vertical" android:padding="12dp" android:layout_marginBottom="10dp">
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/dm_card"
+    android:padding="@dimen/kai_card_padding"
+    android:layout_marginBottom="@dimen/kai_item_gap">
 
-    <TextView android:id="@+id/rcAvatar" android:layout_width="56dp" android:layout_height="56dp"
-        android:background="@drawable/dm_green_outline" android:gravity="center"
-        android:text="房" android:textColor="@color/green" android:textSize="20sp" />
-    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-        android:orientation="vertical" android:layout_marginStart="12dp">
-        <TextView android:id="@+id/rcName" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="房间" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold"
-            android:maxLines="1" android:ellipsize="end" />
-        <TextView android:id="@+id/rcHost" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="房主" android:textColor="@color/txt2" android:textSize="12sp" android:layout_marginTop="4dp"
-            android:maxLines="1" android:ellipsize="end" />
-    </LinearLayout>
-    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical"
-        android:gravity="center">
-        <TextView android:id="@+id/rcCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="0 人" android:textColor="@color/green" android:textSize="14sp" />
-        <TextView android:id="@+id/rcStatus" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="空闲" android:textColor="@color/txt2" android:textSize="11sp" android:layout_marginTop="2dp" />
-    </LinearLayout>
-</LinearLayout>
+    <ImageView
+        android:id="@+id/rcCover"
+        android:layout_width="76dp"
+        android:layout_height="52dp"
+        android:alpha="0.16"
+        android:contentDescription=""
+        android:scaleType="centerCrop"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <TextView
+        android:id="@+id/rcAvatar"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/dm_green_outline"
+        android:gravity="center"
+        android:text="房"
+        android:textColor="@color/green"
+        android:textSize="17sp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
+    <TextView
+        android:id="@+id/rcName"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/kai_block_gap"
+        android:layout_marginEnd="@dimen/kai_chip_gap"
+        android:text="房间"
+        android:textColor="@color/txt"
+        android:textSize="@dimen/kai_section_title_size"
+        android:textStyle="bold"
+        android:maxLines="1"
+        android:ellipsize="end"
+        app:layout_constraintStart_toEndOf="@id/rcAvatar"
+        app:layout_constraintEnd_toStartOf="@id/rcCount"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/rcHost" />
+
+    <TextView
+        android:id="@+id/rcHost"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/kai_block_gap"
+        android:layout_marginEnd="@dimen/kai_chip_gap"
+        android:layout_marginTop="@dimen/kai_text_gap"
+        android:text="房主"
+        android:textColor="@color/txt2"
+        android:textSize="@dimen/kai_meta_size"
+        android:maxLines="1"
+        android:ellipsize="end"
+        app:layout_constraintStart_toEndOf="@id/rcAvatar"
+        app:layout_constraintEnd_toStartOf="@id/rcCount"
+        app:layout_constraintTop_toBottomOf="@id/rcName"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
+    <TextView
+        android:id="@+id/rcCount"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:text="0 人"
+        android:textColor="@color/green"
+        android:textSize="@dimen/kai_body_size"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/rcStatus" />
+
+    <TextView
+        android:id="@+id/rcStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="end"
+        android:text="空闲"
+        android:textColor="@color/txt2"
+        android:textSize="@dimen/kai_meta_size"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/rcCount"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

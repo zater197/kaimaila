@@ -13,7 +13,9 @@
 
         <!-- 首页 -->
         <include layout="@layout/tab_home" android:id="@+id/tabHome" />
-        <!-- 房间 -->
+        <!-- 游戏大厅：与参考四页一致，房间目录仍作为广场二级页保留。 -->
+        <include layout="@layout/tab_games" android:id="@+id/tabGames" android:visibility="gone" />
+        <!-- 房间目录（二级页） -->
         <include layout="@layout/tab_rooms" android:id="@+id/tabRooms" android:visibility="gone" />
         <!-- 消息 -->
         <include layout="@layout/tab_msgs" android:id="@+id/tabMsgs" android:visibility="gone" />
@@ -25,40 +27,40 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="60dp"
+        android:layout_height="@dimen/kai_bottom_nav"
         android:orientation="horizontal"
         android:background="@drawable/bg_nav_bar"
-        android:elevation="8dp">
+        android:elevation="8dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
-        <!-- 墨刀设计稿 4 Tab：广场 / 游戏 / 消息 / 我的。房间、广场两页保留但收进「游戏」入口 -->
+        <!-- 主导航四栏：广场 / 游戏 / 消息 / 我的。房间目录从广场进入。 -->
         <LinearLayout android:id="@+id/navHome" android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-            <TextView android:id="@+id/navIcon0" android:layout_width="34dp" android:layout_height="24dp" android:background="@drawable/nav_house"
-                android:textSize="20sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel0" android:text="广场" android:textSize="11sp" android:textColor="@color/green" />
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:minHeight="48dp" android:paddingTop="1dp" android:paddingBottom="1dp">
+            <TextView android:id="@+id/navIcon0" android:layout_width="@dimen/kai_nav_icon" android:layout_height="@dimen/kai_nav_icon" android:background="@drawable/nav_house" />
+            <TextView style="@style/KaiNavLabel" android:layout_width="wrap_content" android:layout_height="20dp" android:id="@+id/navLabel0" android:text="广场" android:textColor="@color/green" />
         </LinearLayout>
         <LinearLayout android:id="@+id/navRooms" android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-            <TextView android:id="@+id/navIcon1" android:layout_width="34dp" android:layout_height="24dp" android:background="@drawable/nav_game"
-                android:textSize="20sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel1" android:text="游戏" android:textSize="11sp" android:textColor="@color/txt2" />
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:minHeight="48dp" android:paddingTop="1dp" android:paddingBottom="1dp">
+            <TextView android:id="@+id/navIcon1" android:layout_width="@dimen/kai_nav_icon" android:layout_height="@dimen/kai_nav_icon" android:background="@drawable/nav_game" />
+            <TextView style="@style/KaiNavLabel" android:layout_width="wrap_content" android:layout_height="20dp" android:id="@+id/navLabel1" android:text="游戏" android:textColor="@color/txt2" />
         </LinearLayout>
         <LinearLayout android:id="@+id/navMsgs" android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-            <TextView android:id="@+id/navIcon2" android:layout_width="34dp" android:layout_height="24dp" android:background="@drawable/nav_msg"
-                android:textSize="20sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel2" android:text="消息" android:textSize="11sp" android:textColor="@color/txt2" />
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:minHeight="48dp" android:paddingTop="1dp" android:paddingBottom="1dp">
+            <TextView android:id="@+id/navIcon2" android:layout_width="@dimen/kai_nav_icon" android:layout_height="@dimen/kai_nav_icon" android:background="@drawable/nav_msg" />
+            <TextView style="@style/KaiNavLabel" android:layout_width="wrap_content" android:layout_height="20dp" android:id="@+id/navLabel2" android:text="消息" android:textColor="@color/txt2" />
         </LinearLayout>
-        <LinearLayout android:id="@+id/navSquare" android:layout_width="0dp" android:layout_height="0dp"
-            android:layout_weight="0" android:visibility="gone" android:orientation="vertical" android:gravity="center">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🌐" android:textSize="20sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel3" android:text="广场" android:textSize="11sp" android:textColor="@color/txt2" />
+        <LinearLayout android:id="@+id/navSquare" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center"
+            android:visibility="gone">
+            <TextView android:id="@+id/navIcon3" android:layout_width="28dp" android:layout_height="24dp"
+                android:gravity="center" android:text="✦" android:textSize="20sp" android:textColor="@color/txt2" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel3" android:text="动态" android:textSize="@dimen/kai_nav_label_size" android:textColor="@color/txt2" />
         </LinearLayout>
         <LinearLayout android:id="@+id/navMe" android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-            <TextView android:id="@+id/navIcon4" android:layout_width="34dp" android:layout_height="24dp" android:background="@drawable/nav_user"
-                android:textSize="20sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/navLabel4" android:text="我的" android:textSize="11sp" android:textColor="@color/txt2" />
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:minHeight="48dp" android:paddingTop="1dp" android:paddingBottom="1dp">
+            <TextView android:id="@+id/navIcon4" android:layout_width="@dimen/kai_nav_icon" android:layout_height="@dimen/kai_nav_icon" android:background="@drawable/nav_user" />
+            <TextView style="@style/KaiNavLabel" android:layout_width="wrap_content" android:layout_height="20dp" android:id="@+id/navLabel4" android:text="我的" android:textColor="@color/txt2" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

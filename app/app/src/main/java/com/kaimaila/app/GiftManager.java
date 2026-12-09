@@ -20,11 +20,11 @@ public final class GiftManager {
     private static final String TAG = "Gift";
 
     public static class Gift {
-        public final String id, name, emoji, effect;
+        public final String id, name, emoji, effect, fxStyle;
         public final int price;
-        Gift(String id, String name, String emoji, String effect, int price) {
+        Gift(String id, String name, String emoji, String effect, String fxStyle, int price) {
             this.id = id; this.name = name; this.emoji = emoji;
-            this.effect = effect; this.price = price;
+            this.effect = effect; this.fxStyle = fxStyle; this.price = price;
         }
         public String label() { return emoji + " " + name + " · " + price + "钻"; }
     }
@@ -55,6 +55,7 @@ public final class GiftManager {
     public int diamonds() { return diamonds; }
     public int sent() { return sent; }
     public int received() { return received; }
+    public boolean isPending() { return pendingOrderId != null; }
 
     /** 请求礼物目录 + 余额 */
     public void requestCatalog() { Net.get().send(new JSONObjectSafe().put("t", "gift_list").get()); }
@@ -64,11 +65,21 @@ public final class GiftManager {
 
     /** 送礼：to 可为空（送全房间）；每次生成唯一订单号防重放重复扣款 */
     public void sendGift(Gift gift, String to, int count) {
+        sendGiftRequest(gift, to, "", count);
+    }
+
+    /** 房间社交目标优先使用开麦号，服务端解析真实 UID。 */
+    public void sendGiftPublicId(Gift gift, String toPublicId, int count) {
+        sendGiftRequest(gift, "", toPublicId, count);
+    }
+
+    private void sendGiftRequest(Gift gift, String to, String toPublicId, int count) {
         if (gift == null || count < 1) return;
         JSONObjectSafe o = new JSONObjectSafe();
         o.put("t", "gift_send");
         o.put("giftId", gift.id);
-        o.put("to", to == null ? "" : to);
+        if (toPublicId != null && !toPublicId.isEmpty()) o.put("toPublicId", toPublicId);
+        else o.put("to", to == null ? "" : to);
         o.put("count", count);
         // 同一笔礼物未回执前复用订单号，避免连点产生两笔真实扣款
         if (pendingOrderId == null) pendingOrderId = UUID.randomUUID().toString();
@@ -93,6 +104,7 @@ public final class GiftManager {
                         gifts.add(new Gift(
                                 g.optString("id"), g.optString("name"),
                                 g.optString("emoji"), g.optString("effect", "float"),
+                                g.optString("fxStyle", "spark"),
                                 g.optInt("price")));
                     }
                     applyWallet(m.optJSONObject("wallet"));
@@ -118,6 +130,13 @@ public final class GiftManager {
                     if (!oid.isEmpty() && oid.equals(lastBroadcastOrder) && now - lastBroadcastAt < 6000) break;
                     lastBroadcastOrder = oid;
                     lastBroadcastAt = now;
+                    // 收礼人收到礼物后主动刷新服务端钱包；客户端不自行计算资产。
+                    // 新协议只下发公开开麦号；旧字段仅作升级期兼容，不再由服务端生成。
+                    String targetPublicId = m.optString("toPublicId", "");
+                    boolean mine = !targetPublicId.isEmpty()
+                            ? targetPublicId.equals(Net.get().myPublicId)
+                            : m.optString("to", "").equals(Net.get().myId);
+                    if (mine) requestWallet();
                     if (listener != null) listener.onGiftReceived(m);
                     break;
                 }

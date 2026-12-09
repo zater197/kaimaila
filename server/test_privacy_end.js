@@ -98,8 +98,16 @@ function waitPrompt(b, act, ms = 4000) { return b.wait(m => m.t === 'ww_prompt' 
     const promptIdx = wolf.indexOf('case "ww_prompt"');
     const promptBlock = wolf.slice(promptIdx, promptIdx + 500);
     check('轮到行动时不会自动开麦', promptIdx >= 0 && !/setMicEnabled\(true\)/.test(promptBlock));
+    // 旧判据按调用次数判断，无法区分“用户点击时按 micOn 切换”和
+    // “进房/拿到权限后显式关闭”。现在检查行为边界：不存在自动开麦，
+    // 且真正的开关调用位于麦克风按钮监听器中。
+    const micClickIdx = wolf.indexOf('btnMic.setOnClickListener');
+    const micClickBlock = micClickIdx >= 0 ? wolf.slice(micClickIdx, micClickIdx + 900) : '';
     check('开麦只发生在用户点击麦克风按钮处',
-      (wolf.match(/setMicEnabled\(/g) || []).length === 1);
+      micClickIdx >= 0
+      && /voice\.setMicEnabled\(micOn\)/.test(micClickBlock)
+      && /ZegoAudio\.get\(this\)\.setMicEnabled\(micOn\)/.test(micClickBlock)
+      && !/setMicEnabled\(true\)/.test(wolf));
   }
 
   const srv = spawn('node', ['server.js'], {

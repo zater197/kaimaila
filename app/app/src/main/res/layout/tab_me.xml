@@ -1,270 +1,828 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true"
-    android:background="@drawable/bg_aurora_home" android:scrollbars="none">
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_aurora_home"
+    android:fillViewport="true"
+    android:scrollbars="none">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:paddingBottom="20dp">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="@dimen/kai_content_bottom">
 
-        <!-- 星空封面（墨刀设计稿） -->
-        <FrameLayout android:layout_width="match_parent" android:layout_height="122dp"
+        <!-- 顶部星空 Header (profHead) -->
+        <FrameLayout
+            android:layout_width="match_parent"
+                android:layout_height="@dimen/kai_profile_cover_height"
             android:background="@drawable/bg_profile_cover">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:gravity="end" android:paddingStart="14dp" android:paddingEnd="14dp"
-                android:paddingTop="12dp">
-                <TextView android:id="@+id/btnSettings" android:layout_width="36dp" android:layout_height="36dp"
-                    android:gravity="center" android:background="@drawable/bg_glass_card"
-                    android:text="⚙" android:textSize="17sp" android:textColor="@color/txt" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="end"
+                android:paddingStart="@dimen/kai_page_edge"
+                android:paddingEnd="@dimen/kai_page_edge"
+                 android:paddingTop="@dimen/kai_screen_top">
+
+                <TextView
+                    android:id="@+id/btnSettings"
+                     android:layout_width="@dimen/kai_header_icon"
+                     android:layout_height="@dimen/kai_header_icon"
+                     android:minWidth="@dimen/kai_touch_min"
+                     android:minHeight="@dimen/kai_touch_min"
+                    android:background="@drawable/bg_glass_card"
+                    android:gravity="center"
+                    android:text="⚙"
+                    android:textColor="@color/txt"
+                    android:textSize="17sp" />
             </LinearLayout>
         </FrameLayout>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="18dp"
-            android:paddingEnd="18dp" android:layout_marginTop="-34dp">
-            <TextView android:id="@+id/meAvatar" android:layout_width="74dp" android:layout_height="74dp"
-                android:background="@drawable/bg_avatar_circle" android:gravity="center"
-                android:text="🦊" android:textColor="#FFFFFF" android:textSize="30sp" />
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:layout_marginStart="12dp" android:layout_marginTop="26dp">
-                <TextView android:id="@+id/meName" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="开麦啦" android:textColor="@color/txt" android:textSize="19sp" android:textStyle="bold" />
-                <TextView android:id="@+id/meId" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="ID --" android:textColor="@color/faint" android:textSize="11sp" android:layout_marginTop="4dp" />
+        <!-- 头像与基本资料行 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/kai_page_edge"
+            android:paddingEnd="@dimen/kai_page_edge"
+             android:paddingBottom="@dimen/kai_item_gap"
+             android:layout_marginTop="@dimen/kai_profile_overlap">
+
+            <TextView
+                android:id="@+id/meAvatar"
+                 android:layout_width="@dimen/kai_profile_avatar"
+                android:layout_height="@dimen/kai_profile_avatar"
+                android:background="@drawable/bg_avatar_circle"
+                android:gravity="center"
+                android:text="🦊"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                 android:layout_marginStart="@dimen/kai_block_gap"
+                android:layout_marginTop="0dp">
+
+                <TextView
+                    android:id="@+id/meName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                     android:text="开麦用户"
+                    android:textColor="@color/txt"
+                    android:textSize="@dimen/kai_title_size"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
+
+                <TextView
+                    android:id="@+id/btnEditProfile"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/bg_cat_off"
+                    android:gravity="center"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="编辑资料"
+                    android:textColor="@color/green"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/meId"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                     android:text="开麦号同步中…"
+                    android:textColor="@color/txt2"
+                    android:textSize="12sp"
+                    android:layout_marginTop="3dp"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 标签 -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:paddingStart="18dp" android:paddingEnd="18dp" android:layout_marginTop="12dp">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:background="@drawable/bg_glass_card" android:paddingStart="8dp" android:paddingEnd="8dp"
-                android:paddingTop="3dp" android:paddingBottom="3dp" android:layout_marginEnd="6dp"
-                android:text="声音好听" android:textColor="@color/aurora_purple" android:textSize="10sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:background="@drawable/bg_glass_card" android:paddingStart="8dp" android:paddingEnd="8dp"
-                android:paddingTop="3dp" android:paddingBottom="3dp" android:layout_marginEnd="6dp"
-                android:text="深夜常驻" android:textColor="@color/green" android:textSize="10sp" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:background="@drawable/bg_glass_card" android:paddingStart="8dp" android:paddingEnd="8dp"
-                android:paddingTop="3dp" android:paddingBottom="3dp"
-                android:text="狼人杀 200 局" android:textColor="@color/gold" android:textSize="10sp" />
+        <!-- 清晰的资料提示：没有服务端资料时不显示空白胶囊 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/kai_page_edge"
+            android:paddingEnd="@dimen/kai_page_edge"
+             android:paddingTop="@dimen/kai_item_gap"
+             android:paddingBottom="@dimen/kai_text_gap"
+             android:layout_marginTop="@dimen/kai_text_gap">
+
+            <TextView
+                android:id="@+id/meSignature"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="欢迎来到开麦啦 · 去房间认识新朋友"
+                android:textColor="@color/txt2"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 身份资产条：服务端权威数值，触屏卡片展示（点击进成长中心） -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:visibility="gone">        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:background="@drawable/bg_glass_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="10dp"
-            android:padding="14dp">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <!-- 账号入口保持在资料首屏：登录/退出是高风险状态，不应藏在设置深层。 -->
+        <TextView
+            android:id="@+id/btnAccountQuick"
+            android:layout_width="match_parent"
+             android:layout_height="@dimen/kai_touch_min"
+            android:layout_marginStart="@dimen/kai_page_edge"
+             android:layout_marginTop="@dimen/kai_item_gap"
+            android:layout_marginEnd="@dimen/kai_page_edge"
+            android:background="@drawable/dm_green_outline"
+            android:gravity="center"
+            android:text="登录 / 注册账号"
+            android:textColor="@color/green"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <!-- 统计卡片 (statCard: 好友/关注/粉丝/访客) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="@drawable/bg_glass_card"
+            android:layout_marginStart="@dimen/kai_page_edge"
+            android:layout_marginEnd="@dimen/kai_page_edge"
+             android:layout_marginTop="@dimen/kai_item_gap"
+             android:paddingTop="@dimen/kai_card_padding"
+             android:paddingBottom="@dimen/kai_card_padding">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center">
+                <TextView
+                    android:id="@+id/meFriendNum"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:textColor="@color/txt"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="好友"
+                    android:textColor="@color/txt2"
+                    android:textSize="@dimen/kai_meta_size"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center">
+                <TextView
+                    android:id="@+id/meFollowNum"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:textColor="@color/txt"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="关注"
+                    android:textColor="@color/txt2"
+                    android:textSize="@dimen/kai_meta_size"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center">
+                <TextView
+                    android:id="@+id/meFansNum"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:textColor="@color/txt"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="粉丝"
+                    android:textColor="@color/txt2"
+                    android:textSize="@dimen/kai_meta_size"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center">
+                <TextView
+                    android:id="@+id/meVisitorNum"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:textColor="@color/txt"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="访客"
+                    android:textColor="@color/txt2"
+                    android:textSize="@dimen/kai_meta_size"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 钱包与资产卡片 -->
+        <LinearLayout
+            android:id="@+id/meAssetCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_glass_card"
+             android:layout_marginStart="@dimen/kai_page_edge"
+             android:layout_marginEnd="@dimen/kai_page_edge"
+             android:layout_marginTop="@dimen/kai_block_gap"
+             android:padding="@dimen/kai_card_padding"
+            android:visibility="visible">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <TextView
+                        android:id="@+id/meDiamond"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="💎 8,820"
+                        android:textColor="@color/gold"
+                        android:textSize="20sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="可用余额 · 用于礼物与房间"
+                        android:textColor="@color/txt2"
+                        android:textSize="12sp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/btnRecharge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:background="@drawable/dm_green_btn"
+                    android:gravity="center"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+            android:text="充值"
+                    android:textColor="#04231A"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                 android:layout_marginTop="@dimen/kai_block_gap">
+                <TextView
+                    android:id="@+id/pmeVip"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="VIP 0"
+                    android:textColor="@color/gold"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center" />
+                <TextView
+                    android:id="@+id/pmePop"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="人气 1K"
+                    android:textColor="@color/pink"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center" />
+                <TextView
+                    android:id="@+id/pmeGlory"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="荣耀 680"
+                    android:textColor="@color/aurora_blue"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center" />
+                <TextView
+                    android:id="@+id/pmeGold"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="金币 880"
+                    android:textColor="@color/txt"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/pmeTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="游客"
+                android:textColor="@color/txt2"
+                android:textSize="@dimen/kai_meta_size"
+                android:gravity="center"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="12dp">
+                <TextView
+                    android:id="@+id/btnSignIn"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:text="每日签到"
+                    android:textColor="#04231A"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/dm_green_btn" />
+                <TextView
+                    android:id="@+id/btnGrowth"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:text="成长中心 ›"
+                    android:textColor="@color/green"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="center"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/dm_green_outline" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 空数据不占首屏：完成首局后由服务端统计替换为真实战绩。 -->
+        <LinearLayout
+            android:id="@+id/meGameEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginStart="@dimen/kai_page_edge"
+            android:layout_marginEnd="@dimen/kai_page_edge"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:background="@drawable/bg_glass_card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/kai_card_padding"
+            android:paddingEnd="@dimen/kai_card_padding">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="🐺 狼人杀战绩"
+                android:textColor="@color/txt"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/kai_touch_min"
+                android:gravity="center"
+                android:text="完成首局解锁  ›"
+                android:textColor="@color/txt2"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 功能入口网格 (4 Columns x 2 Rows) -->
+        <LinearLayout
+            android:id="@+id/meEntryGrid"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_glass_card"
+            android:layout_marginStart="@dimen/kai_page_edge"
+            android:layout_marginEnd="@dimen/kai_page_edge"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:padding="@dimen/kai_card_padding"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:orientation="horizontal">
-                <TextView android:id="@+id/pmeVip" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="VIP 0" android:textColor="@color/gold"
-                    android:textSize="14sp" android:textStyle="bold" android:gravity="center" />
-                <TextView android:id="@+id/pmePop" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="人气 0" android:textColor="@color/pink"
-                    android:textSize="14sp" android:textStyle="bold" android:gravity="center" />
-                <TextView android:id="@+id/pmeGlory" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="荣耀 0" android:textColor="@color/aurora_blue"
-                    android:textSize="14sp" android:textStyle="bold" android:gravity="center" />
-                <TextView android:id="@+id/pmeGold" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="金币 0" android:textColor="@color/txt"
-                    android:textSize="14sp" android:textStyle="bold" android:gravity="center" />
-            </LinearLayout>
-            <TextView android:id="@+id/pmeTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="游客" android:textColor="@color/txt2" android:textSize="12sp"
-                android:gravity="center" android:layout_marginTop="6dp" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginTop="12dp">
-                <TextView android:id="@+id/btnSignIn" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="每日签到" android:textColor="#FF111114"
-                    android:textSize="13sp" android:gravity="center" android:paddingTop="8dp" android:paddingBottom="8dp"
-                    android:layout_marginEnd="6dp" android:background="@drawable/dm_green_btn" />
-                <TextView android:id="@+id/btnGrowth" android:layout_width="0dp" android:layout_height="wrap_content"
-                    android:layout_weight="1" android:text="成长中心 ›" android:textColor="@color/green"
-                    android:textSize="13sp" android:gravity="center" android:paddingTop="8dp" android:paddingBottom="8dp"
-                    android:layout_marginStart="6dp" android:background="@drawable/dm_green_outline" />
-            </LinearLayout></LinearLayout>
-        </LinearLayout>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:background="@drawable/bg_glass_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:paddingTop="14dp"
-            android:paddingBottom="14dp">
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center">
-                <TextView android:id="@+id/meFriendNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="@color/txt" android:textSize="18sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="好友" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center">
-                <TextView android:id="@+id/meFollowNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="@color/txt" android:textSize="18sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="关注" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center">
-                <TextView android:id="@+id/meFansNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="@color/txt" android:textSize="18sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="粉丝" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="@color/txt" android:textSize="18sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="访客" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/entBag"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🎒"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="背包"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
 
-        <!-- 狼人杀战绩（墨刀设计稿） -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:background="@drawable/bg_glass_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                    android:text="狼人杀战绩" android:textColor="@color/txt" android:textSize="14sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="近 30 天 ›" android:textColor="@color/faint" android:textSize="10sp" />
-            </LinearLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="12dp">
-                <TextView android:layout_width="60dp" android:layout_height="60dp"
-                    android:background="@drawable/bg_table_center" android:gravity="center"
-                    android:text="68%\n胜率" android:textColor="@color/green" android:textSize="12sp" android:textStyle="bold" />
-                <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:layout_marginStart="12dp">
-                    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="128" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="场次" android:textColor="@color/faint" android:textSize="10sp" />
-                    </LinearLayout>
-                    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="87" android:textColor="@color/green" android:textSize="15sp" android:textStyle="bold" />
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="胜场" android:textColor="@color/faint" android:textSize="10sp" />
-                    </LinearLayout>
-                    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="41" android:textColor="@color/pink" android:textSize="15sp" android:textStyle="bold" />
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="败场" android:textColor="@color/faint" android:textSize="10sp" />
-                    </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/entShop"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🛍"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="商城"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/entIntimacy"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="💞"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="亲密"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/entShare"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🎁"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="分享"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
                 </LinearLayout>
             </LinearLayout>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp"
-                android:text="最近 6 局：胜 胜 负 胜 胜 负" android:textColor="@color/txt2" android:textSize="10sp" />
-        </LinearLayout>
 
-        <!-- 我的装扮（墨刀 design）：三张横向装扮卡 -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:gravity="center_vertical"
-            android:layout_marginStart="18dp" android:layout_marginEnd="18dp" android:layout_marginTop="16dp">
-            <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                android:text="我的装扮" android:textColor="@color/txt" android:textSize="14sp" android:textStyle="bold" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="全部 ›" android:textColor="@color/faint" android:textSize="11sp" />
-        </LinearLayout>
-        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:scrollbars="none" android:paddingStart="18dp" android:paddingEnd="18dp" android:layout_marginTop="8dp">
-            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
-                <LinearLayout android:layout_width="112dp" android:layout_height="wrap_content" android:layout_marginEnd="10dp"
-                    android:orientation="vertical" android:background="@drawable/bg_glass_card" android:padding="10dp">
-                    <TextView android:layout_width="match_parent" android:layout_height="58dp" android:gravity="center"
-                        android:background="@drawable/bg_game_wolf" android:text="🌙" android:textSize="26sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                        android:text="月光头像框" android:textColor="@color/txt" android:textSize="11sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                        android:text="已装备" android:textColor="@color/green" android:textSize="10sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="6dp">
+
+                <LinearLayout
+                    android:id="@+id/entClub"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="👑"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="贵族"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
                 </LinearLayout>
-                <LinearLayout android:layout_width="112dp" android:layout_height="wrap_content" android:layout_marginEnd="10dp"
-                    android:orientation="vertical" android:background="@drawable/bg_glass_card" android:padding="10dp">
-                    <TextView android:layout_width="match_parent" android:layout_height="58dp" android:gravity="center"
-                        android:background="@drawable/bg_game_sign" android:text="🎙" android:textSize="26sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                        android:text="樱桃麦克风" android:textColor="@color/txt" android:textSize="11sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                        android:text="未装备" android:textColor="@color/faint" android:textSize="10sp" />
-                </LinearLayout>
-                <LinearLayout android:layout_width="112dp" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:background="@drawable/bg_glass_card" android:padding="10dp">
-                    <TextView android:layout_width="match_parent" android:layout_height="58dp" android:gravity="center"
-                        android:background="@drawable/bg_game_wolf" android:text="✨" android:textSize="26sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                        android:text="极光入场" android:textColor="@color/txt" android:textSize="11sp" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                        android:text="未装备" android:textColor="@color/faint" android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
-        </HorizontalScrollView>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
-            android:layout_marginTop="12dp">
-            <LinearLayout android:id="@+id/entBag" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_glass_card"
-                android:paddingTop="12dp" android:paddingBottom="12dp" android:layout_marginEnd="6dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎒" android:textSize="22sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="背包" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:id="@+id/entShop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_glass_card"
-                android:paddingTop="12dp" android:paddingBottom="12dp" android:layout_marginStart="6dp" android:layout_marginEnd="6dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🛍" android:textSize="22sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="商城" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:id="@+id/entIntimacy" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_glass_card"
-                android:paddingTop="12dp" android:paddingBottom="12dp" android:layout_marginStart="6dp" android:layout_marginEnd="6dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="💞" android:textSize="22sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="亲密关系" android:textColor="@color/txt2" android:textSize="12sp" />
-            </LinearLayout>
-            <LinearLayout android:id="@+id/entShare" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_glass_card"
-                android:paddingTop="12dp" android:paddingBottom="12dp" android:layout_marginStart="6dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎁" android:textSize="22sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="分享有礼" android:textColor="@color/txt2" android:textSize="12sp" />
+                <LinearLayout
+                    android:id="@+id/entTask"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🎁"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="任务"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/entUnion"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🛡"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="联盟"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/btnServer"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="⚙"
+                        android:textSize="22sp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="设置"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:visibility="gone">        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:gravity="center_vertical"
-            android:background="@drawable/bg_glass_card" android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
-            android:layout_marginTop="12dp" android:paddingStart="14dp" android:paddingEnd="14dp"
-            android:paddingTop="14dp" android:paddingBottom="14dp">
-            <TextView android:id="@+id/meDiamond" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="我的账户：💎 --" android:textColor="@color/txt" android:textSize="15sp" />
-            <TextView android:id="@+id/btnRecharge" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="余额充值" android:textColor="#111114" android:textSize="13sp"
-                android:background="@drawable/dm_green_btn" android:paddingStart="14dp" android:paddingEnd="14dp"
-                android:paddingTop="6dp" android:paddingBottom="6dp" />
-        </LinearLayout></LinearLayout>
+        <!-- 隐藏的旧功能兼容 View 占位 -->
+        <View android:id="@+id/entMentor" android:layout_width="0dp" android:layout_height="0dp" android:visibility="gone" />
+        <View android:id="@+id/entEvent" android:layout_width="0dp" android:layout_height="0dp" android:visibility="gone" />
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:visibility="gone">        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:background="@drawable/bg_glass_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp">
-            <TextView android:id="@+id/entClub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="S俱乐部（贵族家族）　›"
-                android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-            <TextView android:id="@+id/entTask" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="任务中心（签到宝箱）　›"
-                android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-            <TextView android:id="@+id/entUnion" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="联盟（家族车队）　›"
-                android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-            <TextView android:id="@+id/entMentor" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="师徒　　　　›"
-                android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-            <TextView android:id="@+id/entEvent" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="活动（成长福利）　›"
-                android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-            <TextView android:id="@+id/btnServer" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="服务器设置　›" android:textColor="@color/txt" android:textSize="14sp" android:padding="14dp" />
-        </LinearLayout></LinearLayout>
+        <!-- 服务器/账号设置展开面板 (settingsPanel) -->
+        <LinearLayout
+            android:id="@+id/settingsPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_glass_card"
+            android:layout_marginStart="@dimen/kai_page_edge"
+            android:layout_marginEnd="@dimen/kai_page_edge"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:padding="@dimen/kai_card_padding"
+            android:visibility="gone">
 
-        <!-- 触屏设置：点齿轮/服务器设置就在本页展开，不弹系统对话框 -->
-        <LinearLayout android:id="@+id/settingsPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:background="@drawable/bg_glass_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp" android:visibility="gone">
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="账号与服务器" android:textColor="@color/txt" android:textSize="15sp"
-                android:textStyle="bold" android:layout_marginBottom="8dp" />
-            <EditText android:id="@+id/dlgName" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="昵称" android:textColor="@color/txt" android:textColorHint="@color/txt2" />
-            <EditText android:id="@+id/dlgServer" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="服务器地址 ws://..." android:textColor="@color/txt" android:textColorHint="@color/txt2"
-                android:inputType="textUri" android:layout_marginTop="8dp" />
-            <Button android:id="@+id/btnSaveSettings" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp" android:background="@drawable/dm_green_btn"
-                android:text="保存并重连" android:textColor="#FF111114" android:textSize="14sp" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="账号与服务器"
+                android:textColor="@color/txt"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/btnAccount"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:background="@drawable/dm_green_outline"
+                android:gravity="center"
+                android:text="登录 / 注册账号"
+                android:textColor="@color/green"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:id="@+id/btnSupport"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:background="@drawable/dm_pill"
+                android:gravity="center"
+                android:text="联系客服 / 问题反馈"
+                android:textColor="@color/txt"
+                android:textSize="13sp"
+                android:layout_marginBottom="10dp" />
+
+            <!-- 界面配色：夜间（默认，现有配色）/ 白天 -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="界面配色"
+                android:textColor="@color/txt2"
+                android:textSize="12sp"
+                android:layout_marginBottom="4dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/kai_compact_bar"
+                android:minHeight="@dimen/kai_touch_min"
+                android:orientation="horizontal"
+                android:background="@drawable/bg_glass_card"
+                android:padding="3dp">
+
+                <TextView
+                    android:id="@+id/btnThemeNight"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="🌙 夜间"
+                    android:textColor="@color/txt"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnThemeDay"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="☀ 白天"
+                    android:textColor="@color/txt"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/dlgName"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:hint="昵称"
+                android:background="@drawable/bg_seat_no"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/txt2"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/dlgServer"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:hint="服务器地址 ws://..."
+                android:background="@drawable/bg_seat_no"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/txt2"
+                android:inputType="textUri"
+                android:textSize="13sp"
+                android:layout_marginTop="8dp" />
+
+            <Button
+                android:id="@+id/btnSaveSettings"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/dm_green_btn"
+                android:text="保存并重连"
+                android:textColor="#04231A"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <!-- ZEGO 实时语音（可选，凭证仅保存在本机，不写入代码） -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/line"
+                android:layout_marginTop="14dp"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="ZEGO 实时语音（可选）"
+                android:textColor="@color/txt"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/zegoStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="未配置"
+                android:textColor="@color/txt2"
+                android:textSize="12sp"
+                android:layout_marginTop="4dp" />
+
+            <EditText
+                android:id="@+id/zegoAppId"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:hint="AppID（数字，从 ZEGO 控制台获取）"
+                android:background="@drawable/bg_seat_no"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/txt2"
+                android:inputType="number"
+                android:textSize="13sp"
+                android:layout_marginTop="8dp" />
+
+            <EditText
+                android:id="@+id/zegoAppSign"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:hint="AppSign（从 ZEGO 控制台获取）"
+                android:background="@drawable/bg_seat_no"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:textColor="@color/txt"
+                android:textColorHint="@color/txt2"
+                android:textSize="13sp"
+                android:layout_marginTop="8dp" />
+
+            <Button
+                android:id="@+id/btnSaveZego"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_glass_card"
+                android:text="保存 ZEGO 凭证"
+                android:textColor="@color/green"
+                android:textSize="13sp" />
         </LinearLayout>
+
     </LinearLayout>
 </ScrollView>

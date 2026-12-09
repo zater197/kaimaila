@@ -5,14 +5,16 @@
  */
 'use strict';
 process.env.PORT = '3294';
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-screen.json');
-try { require('fs').unlinkSync(require('path').join(__dirname, 'data', 'test-screen.json')); } catch (_) {}
+const path = require('path');
+const os = require('os');
+const SCREEN_DATA = path.join(os.tmpdir(), 'kaimaila-screen-' + process.pid + '.json');
+process.env.KM_DATA_FILE = SCREEN_DATA;
+try { require('fs').unlinkSync(SCREEN_DATA); } catch (_) {}
 process.env.SOCIAL_BOTS = '0';
 process.env.KM_CLOUD = '0';
 
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
-const path = require('path');
 const Screen = require('./screen');
 
 const PORT = 3294;
@@ -22,6 +24,16 @@ function check(name, ok, detail) {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
 }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function waitHealth() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${PORT}/health`);
+      if (response.ok) return true;
+    } catch (_) {}
+    await sleep(50);
+  }
+  return false;
+}
 
 class Client {
   constructor() {
@@ -63,7 +75,10 @@ class Client {
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
     env: process.env, stdio: 'ignore',
   });
-  await sleep(600);
+  if (!await waitHealth()) {
+    srv.kill();
+    throw new Error('屏幕共享测试服务启动失败');
+  }
 
   const host = new Client(), guest = new Client(), outsider = new Client();
   try {
@@ -71,7 +86,11 @@ class Client {
     host.send({ t: 'hello', uid: 'scrHost', name: '共享者' });
     guest.send({ t: 'hello', uid: 'scrGuest', name: '观看者' });
     outsider.send({ t: 'hello', uid: 'scrOut', name: '房外人' });
-    await sleep(200);
+    // welcome 只代表 WebSocket 建立；必须等服务端 hello_ok 完成身份绑定，
+    // 否则紧接着创建房间会把临时 UID 当成房主，屏幕共享断言会出现竞态。
+    const helloRows = await Promise.all([host.wait('hello_ok'), guest.wait('hello_ok'), outsider.wait('hello_ok')]);
+    check('身份绑定完成', helloRows[0].id === 'scrHost' && helloRows[1].id === 'scrGuest' && helloRows[2].id === 'scrOut',
+      helloRows.map(x => x.id).join(','));
 
     host.send({ t: 'room_create', name: '屏幕测试房', kind: 'chat' });
     const joined = await host.wait('room_joined');
@@ -95,10 +114,11 @@ class Client {
     host.drain(); guest.drain();
     host.send({ t: 'screen_publish', w: 960, h: 540 });
     const pub = await host.wait('screen_state');
-    check('房主发布共享成功', pub.on === true && pub.sharer === 'scrHost' && pub.w === 960,
+    const hostPublicId = helloRows[0].publicId;
+    check('房主发布共享成功', pub.on === true && pub.sharer === hostPublicId && pub.w === 960,
       JSON.stringify(pub));
     const pubGuest = await guest.wait('screen_state');
-    check('共享状态广播到房间', pubGuest.on === true && pubGuest.sharer === 'scrHost');
+    check('共享状态广播到房间', pubGuest.on === true && pubGuest.sharer === hostPublicId);
 
     // 普通成员不能顶掉共享者
     guest.send({ t: 'screen_publish', w: 100, h: 100 });

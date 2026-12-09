@@ -8,10 +8,14 @@ const WebSocket = require('ws');
 const ROOM = process.argv[2];
 const COUNT = parseInt(process.argv[3] || '1', 10);
 const NAME_OFFSET = parseInt(process.argv[4] || '0', 10);
+// 仅用于本地演示：设置 DEMO_SPARE_NAME 后 AI 不会把该真人玩家列为技能/投票目标，
+// 方便完整验证真人在发言阶段的文字/语音链路。正式运行不设置该变量。
+const SPARE_NAME = process.env.DEMO_SPARE_NAME || '';
 if (!ROOM) { console.error('用法: node wolf_bots.js <房间号> [人数] [名字序号]'); process.exit(1); }
 
 const NAMES = ['AI·阿尔法', 'AI·布拉沃', 'AI·查理', 'AI·德尔塔', 'AI·艾cho',
-               'AI·狐狸', 'AI·戈壁', 'AI·亨利', 'AI·艾薇', 'AI·朱莉'];
+               'AI·狐狸', 'AI·戈壁', 'AI·亨利', 'AI·艾薇', 'AI·朱莉',
+               'AI·柯基', 'AI·麒麟', 'AI·白桦', 'AI·柠檬'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 class Bot {
@@ -37,6 +41,29 @@ class Bot {
     });
   }
   send(o) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
+  /** 警长流程：上警、投票、移交都用简单策略，保证少人局也能自动推进。 */
+  onBadge(m) {
+    if (m.t === 'ww_phase' && m.phase === 'badge' && m.step === 'signup') {
+      // 神职和有查验结果的玩家更愿意上警；其他 AI 随机。
+      const signup = ['seer', 'witch', 'hunter', 'guard'].includes(this.role) || Math.random() < 0.4;
+      setTimeout(() => this.send({ t: 'ww_badge_action', act: 'signup', signup }), 300 + Math.random() * 700);
+      return;
+    }
+    if (m.t === 'ww_phase' && m.phase === 'badge_vote') {
+      const cands = m.badge?.candidates || [];
+      const me = this.players.find(p => p.id === this.id);
+      if (!me || !me.alive || cands.includes(this.id) || !cands.length) return;
+      const target = cands[Math.floor(Math.random() * cands.length)];
+      setTimeout(() => this.send({ t: 'ww_badge_action', act: 'vote', target }), 300 + Math.random() * 700);
+      return;
+    }
+    if (m.t === 'ww_phase' && m.phase === 'badge_transfer' && m.badge?.holder === this.id) {
+      const alive = this.players.filter(p => p.alive && p.id !== this.id);
+      const target = alive.length ? alive[Math.floor(Math.random() * alive.length)].id : null;
+      setTimeout(() => this.send({ t: 'ww_badge_action', act: 'transfer',
+        target, destroy: !target }), 300 + Math.random() * 700);
+    }
+  }
   onMsg(m) {
     switch (m.t) {
       case 'ww_role':
@@ -54,16 +81,19 @@ class Bot {
         console.log(`  🔮 ${this.name} 查 ${m.target} → ${m.isWolf ? '狼人' : '好人'}`);
         break;
       case 'ww_phase':
-        if (m.phase === 'speech') {
+        if (m.phase === 'speech' || m.phase === 'badge_speech') {
           const me = this.players.find(p => p.id === this.id);
-          if (!me || me.alive) {
+          if (me && me.alive) {
             const known = this.finds.find(x => x.isWolf);
-            this.send({ t: 'ww_speak', text: known ? `查杀 ${known.name}！` :
-              this.role === 'werewolf' ? '我村民，先听大家说' : '过，听发言' });
+            const prefix = m.phase === 'badge_speech' ? '【警上】' : '';
+            this.send({ t: 'ww_speak', text: prefix + (known ? `查杀 ${known.name}！` :
+              this.role === 'werewolf' ? '我村民，先听大家说' : '过，听发言') });
           }
         }
+        if (m.t === 'ww_badge' || m.t === 'ww_phase') this.onBadge(m);
         if (m.phase === 'gameover') console.log(`  🏁 ${this.name}: ${m.text}`);
         break;
+      case 'ww_badge': this.onBadge(m); break;
       case 'ww_prompt': this.act(m); break;
       case 'err': console.log(`  ⚠️ ${this.name}: ${m.msg}`); break;
     }
@@ -71,10 +101,23 @@ class Bot {
   act(m) {
     const targets = m.targets || [];
     const pick = () => {
-      const cand = targets.filter(t => t.id !== this.id);
-      return (cand.length ? cand : targets)[0]?.id || null;
+      // 随机选目标：旧实现固定取第一个候选（通常是 1 号真人座位），
+      // 导致真人玩家每局先被刀/被投，既不公平也体验不到完整发言流程。
+      let cand = targets.filter(t => t.id !== this.id);
+      if (SPARE_NAME) {
+        const spared = cand.filter(t => t.name !== SPARE_NAME);
+        if (spared.length) cand = spared;
+      }
+      const arr = cand.length ? cand : targets;
+      return arr[Math.floor(Math.random() * arr.length)]?.id || null;
     };
     switch (m.act) {
+      case 'guard': {
+        const cand = targets.filter(t => t.id !== (m.lastGuard || null));
+        const arr = cand.length ? cand : targets;
+        this.send({ t: 'ww_action', act: 'guard', target: arr[Math.floor(Math.random() * arr.length)]?.id });
+        break;
+      }
       case 'kill':
         this.send({ t: 'ww_action', act: 'kill', target: pick() }); break;
       case 'check':

@@ -62,7 +62,6 @@ Gift.hydrateWallet('old', { diamonds: 888, sent: 3, received: 2 });
 const ov = Gift.view('old');
 ok(ov.diamonds === 888 && ov.expirable === 0, '旧钱包数据向后兼容');
 
-// 云往返用例在 test_cloud.js 中做：本套件 KM_CLOUD=0，若在这里 hydrate
-// 会因为云被显式关闭而直接返回，得到的是假验证。真实链路必须走真实云。
+// 本机权威持久化由 test_persistence.js 覆盖；本套件只验证双桶业务规则。
 console.log(`\n结果: ${pass}/${pass + fail}`);
 process.exit(fail === 0 ? 0 : 1);

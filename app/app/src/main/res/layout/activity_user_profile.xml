@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg_page" android:fillViewport="true">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingStart="@dimen/kai_page_edge" android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingBottom="@dimen/kai_content_bottom">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_top_bar"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <TextView style="@style/KaiToolbarAction" android:id="@+id/profileBack" android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min"
+                android:gravity="center" android:text="‹" android:textColor="@color/txt"
+                android:textSize="32sp" />
+            <TextView android:id="@+id/profileTopTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                 android:layout_weight="1" android:text="个人资料" android:textColor="@color/txt"
+                 android:textSize="@dimen/kai_section_title_size" android:textStyle="bold" />
+            <TextView style="@style/KaiToolbarAction" android:id="@+id/profileMore" android:layout_width="@dimen/kai_touch_min" android:layout_height="@dimen/kai_touch_min"
+                android:gravity="center" android:text="⋯" android:textColor="@color/txt2" android:textSize="24sp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/profileHero" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:padding="@dimen/kai_card_padding"
+            android:background="@drawable/dm_card">
+            <TextView android:id="@+id/profileAvatar" android:layout_width="@dimen/kai_profile_avatar" android:layout_height="@dimen/kai_profile_avatar"
+                android:gravity="center" android:text="?" android:textColor="@color/green" android:textSize="26sp"
+                android:background="@drawable/bg_avatar_circle" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:orientation="vertical" android:layout_marginStart="@dimen/kai_block_gap">
+                <TextView android:id="@+id/profileName" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="玩家" android:textColor="@color/txt" android:textSize="18sp" android:textStyle="bold"
+                    android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/profileId" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="开麦号 · —" android:textColor="@color/txt2" android:textSize="12sp" android:layout_marginTop="5dp" />
+                <TextView android:id="@+id/profileOnline" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="在线" android:textColor="@color/green" android:textSize="@dimen/kai_micro_size" android:layout_marginTop="@dimen/kai_item_gap" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView android:id="@+id/profileBio" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" android:paddingStart="4dp" android:paddingEnd="4dp"
+            android:text="这个人还没有写介绍" android:textColor="@color/txt2" android:textSize="13sp"
+            android:maxLines="2" android:ellipsize="end" />
+
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:scrollbars="none">
+            <LinearLayout android:id="@+id/profileTags" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <LinearLayout android:id="@+id/profileBadges" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingTop="10dp" android:paddingBottom="2dp">
+            <TextView android:id="@+id/profileVipBadge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:background="@drawable/bg_badge_gold" android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="5dp" android:paddingBottom="5dp" android:text="VIP 0" android:textColor="@color/txt"
+                android:textSize="@dimen/kai_micro_size" />
+            <TextView android:id="@+id/profileNobleBadge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:background="@drawable/bg_badge_pink" android:paddingStart="10dp"
+                android:paddingEnd="10dp" android:paddingTop="5dp" android:paddingBottom="5dp" android:text="无爵位"
+                android:textColor="@color/txt" android:textSize="@dimen/kai_micro_size" />
+            <TextView android:id="@+id/profileRelationBadge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:background="@drawable/bg_pill_purple" android:paddingStart="10dp"
+                android:paddingEnd="10dp" android:paddingTop="5dp" android:paddingBottom="5dp" android:text="陌生"
+                android:textColor="@color/txt" android:textSize="@dimen/kai_micro_size" />
+        </LinearLayout>
+
+         <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_touch_min" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginTop="10dp">
+            <TextView android:id="@+id/profileFollow" android:layout_width="0dp" android:layout_height="@dimen/kai_action_height"
+                android:layout_weight="1" android:gravity="center" android:text="＋ 关注" android:textColor="#111114"
+                android:textSize="14sp" android:textStyle="bold" android:background="@drawable/dm_green_btn" />
+            <TextView android:id="@+id/profileMessage" android:layout_width="0dp" android:layout_height="@dimen/kai_action_height"
+                android:layout_weight="1" android:layout_marginStart="10dp" android:gravity="center" android:text="私聊"
+                android:textColor="@color/txt" android:textSize="14sp" android:background="@drawable/dm_pill" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:layout_marginTop="8dp" android:padding="12dp" android:background="@drawable/dm_card">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="关系进度"
+                android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+            <TextView android:id="@+id/profileRelation" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="还没有互动，从关注开始认识" android:textColor="@color/txt2" android:textSize="12sp" android:layout_marginTop="8dp" />
+            <TextView android:id="@+id/profileRelationNext" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" android:layout_marginTop="@dimen/kai_item_gap" />
+            <TextView android:id="@+id/profileRelationship" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="关系资产：尚未建立" android:textColor="@color/gold" android:textSize="12sp" android:layout_marginTop="8dp" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal"
+                android:layout_marginTop="7dp">
+                <TextView android:id="@+id/profileCpAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                    android:layout_weight="1" android:gravity="center" android:text="申请 CP" android:textColor="@color/green"
+                    android:textSize="12sp" android:background="@drawable/dm_green_outline" />
+                <TextView android:id="@+id/profileBrotherAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                    android:layout_weight="1" android:layout_marginStart="7dp" android:gravity="center" android:text="兄弟关系"
+                    android:textColor="@color/txt" android:textSize="12sp" android:background="@drawable/dm_pill" />
+                <TextView android:id="@+id/profileRingAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                    android:layout_weight="1" android:layout_marginStart="7dp" android:gravity="center" android:text="绑定戒指"
+                    android:textColor="@color/gold" android:textSize="12sp" android:background="@drawable/dm_pill" />
+            </LinearLayout>
+            <TextView android:id="@+id/profileWeddingAction" android:layout_width="match_parent" android:layout_height="44dp"
+                android:layout_marginTop="8dp" android:gravity="center" android:text="筹备婚礼"
+                android:textColor="@color/gold" android:textSize="13sp" android:textStyle="bold"
+                android:background="@drawable/dm_pill" android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:layout_marginTop="8dp" android:padding="12dp" android:background="@drawable/dm_card">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="身份成长"
+                android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+                android:layout_marginTop="12dp">
+                <TextView android:id="@+id/profileVip" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="消费 VIP\nLv.0" android:textColor="@color/gold" android:textSize="12sp" />
+                <TextView android:id="@+id/profilePop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="魅力 人气\nLv.0" android:textColor="@color/pink" android:textSize="12sp" />
+                <TextView android:id="@+id/profileGlory" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="活跃 荣耀\nLv.0" android:textColor="@color/aurora_blue" android:textSize="12sp" />
+                <TextView android:id="@+id/profileNoble" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="爵位\n未开通" android:textColor="@color/aurora_purple" android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:layout_marginTop="8dp" android:padding="12dp" android:background="@drawable/dm_card">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="展示资产"
+                android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+            <LinearLayout android:id="@+id/profileAssets" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:layout_marginTop="9dp" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:layout_marginTop="8dp" android:padding="12dp" android:background="@drawable/dm_card">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="礼物图鉴"
+                    android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+                <TextView android:id="@+id/profileGiftCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="0 / 17 已点亮" android:textColor="@color/gold" android:textSize="@dimen/kai_micro_size" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/profileGiftAlbum" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:layout_marginTop="8dp" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/profileSafety" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:text="资料页只展示公开身份与成长信息；生日、钱包余额和设备信息不会对外展示。"
+            android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
+
+        <TextView android:id="@+id/profileBlock" android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_marginTop="10dp" android:gravity="center" android:text="拉黑 / 解除拉黑" android:textColor="@color/pink"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

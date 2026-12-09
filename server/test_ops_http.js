@@ -1,0 +1,157 @@
+/* 运营 HTTP 边界回归：后台令牌、角色回包和越权处置必须在接入层生效。 */
+'use strict';
+
+const assert = require('assert');
+const http = require('http');
+const OpsHttp = require('./ops_http');
+
+const previous = {
+  token: process.env.KM_ADMIN_TOKEN,
+  principals: process.env.KM_ADMIN_PRINCIPALS,
+};
+delete process.env.KM_ADMIN_TOKEN;
+process.env.KM_ADMIN_PRINCIPALS = JSON.stringify([
+  { token: 'cs-secret', adminId: 'cs-01', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
+  { token: 'mod-secret', adminId: 'mod-01', roles: ['room_moderator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
+  { token: 'activity-secret', adminId: 'activity-01', roles: ['activity_operator'], tenantId: 'kaimaila', orgIds: ['activity'] },
+  { token: 'privacy-secret', adminId: 'privacy-01', roles: ['privacy_operator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
+  { token: 'finance-secret', adminId: 'finance-01', roles: ['finance_operator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
+]);
+
+const calls = [];
+const ops = {
+  overview(actor, rooms) { return { actor: actor.adminId, rooms: rooms.length }; },
+  lookupUser(actor, publicId, ticketId) { return { actor: actor.adminId, publicId, ticketId }; },
+  listLiveRooms(actor, rooms) { return rooms; },
+  listActivities(actor) { return [{ actor: actor.adminId, scope: actor.orgIds[0] }]; },
+  listPromotions(actor) { return [{ actor: actor.adminId, scope: actor.orgIds[0] }]; },
+  publishPromotion(actor, body) { return { actor: actor.adminId, promotion: { id: body.id || 'promo-1' } }; },
+  archivePromotion(actor, id) { return { actor: actor.adminId, id, status: 'archived' }; },
+  listPrivacyRequests(actor) { return [{ actor: actor.adminId, status: 'PENDING' }]; },
+  reviewPrivacyRequest(actor, requestId, decision) { return { actor: actor.adminId, requestId, decision }; },
+  executePrivacyRequest(actor, requestId) { return { actor: actor.adminId, requestId, status: 'EXECUTED' }; },
+  walletLedger(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', rows: [] }; },
+  moderateRoom(actor, roomId, action) {
+    if (!actor.roles.includes('room_moderator')) {
+      const e = new Error('缺少后台权限'); e.code = 'FORBIDDEN'; throw e;
+    }
+    calls.push({ actor: actor.adminId, roomId, action });
+    return { ok: true, roomId, action };
+  },
+};
+
+const handler = OpsHttp.createHandler({
+  ops,
+  roomList: () => [{ id: 'room-1', orgId: 'kaimaila', name: '测试房' }],
+  roomSnapshot: () => [{ id: 'room-1', orgId: 'kaimaila', name: '测试房', members: [] }],
+});
+const server = http.createServer((req, res) => Promise.resolve(handler(req, res)).catch((error) => {
+  res.statusCode = 500; res.end(String(error && error.message || error));
+}));
+
+function request(port, path, token, options = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = { ...(options.headers || {}) };
+    if (token != null) headers.Authorization = 'Bearer ' + token;
+    const req = http.request({ port, path, method: options.method || 'GET', headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => {
+        let json = {};
+        try { json = JSON.parse(body); } catch (_) {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('error', reject);
+    if (options.body) req.write(options.body);
+    req.end();
+  });
+}
+
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const noAuth = await request(port, '/ops/me');
+    assert.strictEqual(noAuth.status, 401);
+    const badAuth = await request(port, '/ops/me', 'wrong-secret');
+    assert.strictEqual(badAuth.status, 401);
+
+    const me = await request(port, '/ops/me', 'cs-secret');
+    assert.strictEqual(me.status, 200);
+    assert.strictEqual(me.json.data.adminId, 'cs-01');
+    assert.ok(me.json.data.roles.includes('customer_service'));
+
+    const overview = await request(port, '/ops/overview', 'cs-secret');
+    assert.strictEqual(overview.status, 200);
+    assert.strictEqual(overview.json.data.rooms, 1);
+
+    const userLookup = await request(port, '/ops/users/lookup?publicId=4016&ticketId=ticket-1', 'cs-secret');
+    assert.strictEqual(userLookup.status, 200);
+    assert.strictEqual(userLookup.json.data.actor, 'cs-01');
+    assert.strictEqual(userLookup.json.data.publicId, '4016');
+
+    const activities = await request(port, '/ops/activity', 'activity-secret');
+    assert.strictEqual(activities.status, 200);
+    assert.strictEqual(activities.json.data[0].actor, 'activity-01');
+
+    const promotions = await request(port, '/ops/promotions', 'activity-secret');
+    assert.strictEqual(promotions.status, 200);
+    assert.strictEqual(promotions.json.data[0].actor, 'activity-01');
+
+    const finance = await request(port, '/ops/finance/wallet-ledger?publicId=4016&limit=10', 'finance-secret');
+    assert.strictEqual(finance.status, 200);
+    assert.strictEqual(finance.json.data.actor, 'finance-01');
+    assert.strictEqual(finance.json.data.publicId, '4016');
+    const published = await request(port, '/ops/promotion/publish', 'activity-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'promo-1' }),
+    });
+    assert.strictEqual(published.status, 200);
+    const archived = await request(port, '/ops/promotions/promo-1/archive', 'activity-secret', { method: 'POST' });
+    assert.strictEqual(archived.status, 200);
+
+    const privacy = await request(port, '/ops/privacy/deletion-requests', 'privacy-secret');
+    assert.strictEqual(privacy.status, 200);
+    assert.strictEqual(privacy.json.data[0].status, 'PENDING');
+    const privacyReview = await request(port, '/ops/privacy/deletion-requests/review', 'privacy-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: 'del-1', decision: 'APPROVE', note: '已核验' }),
+    });
+    assert.strictEqual(privacyReview.status, 200);
+    const privacyExecute = await request(port, '/ops/privacy/deletion-requests/execute', 'privacy-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: 'del-1' }),
+    });
+    assert.strictEqual(privacyExecute.status, 200);
+
+    const forbidden = await request(port, '/ops/rooms/room-1/action', 'cs-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'freeze', reason: '违规房间' }),
+    });
+    assert.strictEqual(forbidden.status, 403);
+
+    const allowed = await request(port, '/ops/rooms/room-1/action', 'mod-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'freeze', reason: '确认违规' }),
+    });
+    assert.strictEqual(allowed.status, 200);
+    assert.strictEqual(calls[0].actor, 'mod-01');
+
+    for (let i = 0; i < 20; i++) await request(port, '/ops/me', 'wrong-secret-' + i);
+    const limited = await request(port, '/ops/me', 'wrong-secret-final');
+    assert.strictEqual(limited.status, 429);
+    console.log('ops_http tests: ok');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    if (previous.token == null) delete process.env.KM_ADMIN_TOKEN;
+    else process.env.KM_ADMIN_TOKEN = previous.token;
+    if (previous.principals == null) delete process.env.KM_ADMIN_PRINCIPALS;
+    else process.env.KM_ADMIN_PRINCIPALS = previous.principals;
+  }
+})().catch((error) => {
+  console.error(error && error.stack || error);
+  try { server.close(); } catch (_) {}
+  process.exitCode = 1;
+});

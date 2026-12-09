@@ -29,22 +29,22 @@ public class TetrisGameView extends View {
     public void setGesture(GestureDetector g) { gesture = g; }
     public void setOwner(TetrisActivity o) { owner = o; }
 
-    public float cellW() { return Math.min(getWidth() / (float) TetrisActivity.COLS, getHeight() / (float) TetrisActivity.ROWS); }
+    public float cellW() { return Math.min(getWidth() / (float) (owner != null ? owner.cols : TetrisActivity.COLS), getHeight() / (float) TetrisActivity.ROWS); }
 
     @Override protected void onDraw(Canvas canvas) {
         if (owner == null) return;
         TetrisActivity g = owner;
         float cw = cellW();
-        float ox = (getWidth() - cw * TetrisActivity.COLS) / 2f, oy = (getHeight() - cw * TetrisActivity.ROWS) / 2f;
+        float ox = (getWidth() - cw * g.cols) / 2f, oy = (getHeight() - cw * TetrisActivity.ROWS) / 2f;
 
         // 背景与网格
         pGrid.setColor(Color.rgb(28, 32, 38));
-        canvas.drawRect(ox, oy, ox + cw * TetrisActivity.COLS, oy + cw * TetrisActivity.ROWS, pGrid);
+        canvas.drawRect(ox, oy, ox + cw * g.cols, oy + cw * TetrisActivity.ROWS, pGrid);
         pGrid.setColor(Color.rgb(45, 50, 60));
         pGrid.setStrokeWidth(1);
         pGrid.setStyle(Paint.Style.STROKE);
-        for (int x = 0; x <= TetrisActivity.COLS; x++) canvas.drawLine(ox + x * cw, oy, ox + x * cw, oy + cw * TetrisActivity.ROWS, pGrid);
-        for (int y = 0; y <= TetrisActivity.ROWS; y++) canvas.drawLine(ox, oy + y * cw, ox + cw * TetrisActivity.COLS, oy + y * cw, pGrid);
+        for (int x = 0; x <= g.cols; x++) canvas.drawLine(ox + x * cw, oy, ox + x * cw, oy + cw * TetrisActivity.ROWS, pGrid);
+        for (int y = 0; y <= TetrisActivity.ROWS; y++) canvas.drawLine(ox, oy + y * cw, ox + cw * g.cols, oy + y * cw, pGrid);
         pGrid.setStyle(Paint.Style.FILL);
 
             // 已锁定块（8 = 对面攻击垫进来的行，白色；普通块用我的专属队伍色）
@@ -54,11 +54,11 @@ public class TetrisGameView extends View {
                 if (clearing && g.flashWhite) {
                     // 整行白色光板
                     pCell.setColor(Color.WHITE);
-                    rect.set(ox, oy + y * cw + 1, ox + cw * TetrisActivity.COLS - 1, oy + (y + 1) * cw - 1);
+                    rect.set(ox, oy + y * cw + 1, ox + cw * g.cols - 1, oy + (y + 1) * cw - 1);
                     canvas.drawRoundRect(rect, 4, 4, pCell);
                     continue;
                 }
-                for (int x = 0; x < TetrisActivity.COLS; x++) {
+                for (int x = 0; x < g.cols; x++) {
                     int v = g.board[y][x];
                     if (v == 0) continue;
                     if (clearing) {

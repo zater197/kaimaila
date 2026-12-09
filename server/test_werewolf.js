@@ -20,6 +20,16 @@ function check(name, pass, detail = '') {
   console.log(`  ${pass ? '✅' : '❌'} ${name}${detail ? ' — ' + detail : ''}`);
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitHealth() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const response = await fetch('http://127.0.0.1:' + PORT + '/health');
+      if (response.ok) return true;
+    } catch (_) {}
+    await sleep(50);
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------- AI 玩家
 class AIPlayer {
@@ -51,6 +61,7 @@ class AIPlayer {
   onMsg(m) {
     switch (m.t) {
       case 'welcome': this.id = m.id; break;
+      case 'hello_ok': this.publicId = m.publicId || this.publicId || ''; break;
       case 'ww_role':
         this.role = m.role; this.seat = m.seat; this.players = m.players;
         this.roleSnapshot = JSON.parse(JSON.stringify(m.players));  // 开局瞬间快照（之后身份公开是合法的）
@@ -77,7 +88,7 @@ class AIPlayer {
     this.phaseLog.push(m.phase);
     if (m.phase === 'speech') {
       // 出局玩家不能发言（遗言在 ww_prompt.lastword 中单独处理）
-      const me = this.players.find(p => p.id === this.id);
+      const me = this.players.find(p => (this.publicId && p.publicId === this.publicId) || p.id === this.id);
       if (me && !me.alive) return;
       // 不同角色使用不同「话术」，模拟真实玩家发言
       const known = this.wolfFinds.find(x => x.isWolf);
@@ -91,7 +102,7 @@ class AIPlayer {
   onPrompt(m) {
     const alive = m.targets || [];
     const pick = (excludeSelf = true) => {
-      const cand = alive.filter(t => t.id !== this.id);
+      const cand = alive.filter(t => t.id !== this.id && t.publicId !== this.publicId);
       return (cand.length ? cand : alive)[0]?.id || null;
     };
     let resp = null;
@@ -238,10 +249,10 @@ async function runRound(gameserver, roundNo) {
 (async () => {
   const srv = spawn('node', ['server.js'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: String(PORT), WW_FAST: '1', WW_RELAX_START: '1', SOCIAL_BOTS: '0', KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-' + PORT + '.json') },  // 测试专用加速与关闭陪玩机器人，正式游戏不受影响
+    env: { ...process.env, PORT: String(PORT), WW_FAST: '1', WW_RELAX_START: '1', SOCIAL_BOTS: '0', KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-werewolf-' + PORT + '.json') },  // 测试专用加速与关闭陪玩机器人，正式游戏不受影响
     stdio: 'ignore',
   });
-  await sleep(700);
+  if (!await waitHealth()) { srv.kill(); throw new Error('狼人杀测试服务启动失败'); }
   try {
     for (let i = 1; i <= ROUNDS; i++) await runRound(srv, i);
     runRuleChecks(check);

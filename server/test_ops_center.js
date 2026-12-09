@@ -1,0 +1,86 @@
+'use strict';
+
+const assert = require('assert');
+const { OpsCenter } = require('./ops_center');
+const PublicId = require('./public_id');
+
+const store = { state: { platform: {}, users: { u2: { createdAt: 1, name: '测试用户' } }, reports: [] }, saveSoon() {} };
+const root = { adminId: 'root', roles: ['super_admin'], global: true };
+const ops = new OpsCenter(store);
+const u2PublicId = PublicId.ensure(store, 'u2', 1);
+
+const sku = ops.createSku(root, {
+  tenantId: 'kaimaila', orgId: 'product', type: 'gift', name: '星河礼物',
+  price: { currency: 'DIAMOND', amount: 99 }, assets: { icon: 'asset://gift/star' },
+});
+assert.strictEqual(sku.status, 'DRAFT');
+assert.strictEqual(ops.submitSku(root, sku.skuId).status, 'IN_REVIEW');
+assert.strictEqual(ops.reviewSku(root, sku.skuId, 'APPROVE').status, 'APPROVED');
+const release = ops.createRelease(root, {
+  tenantId: 'kaimaila', orgId: 'product', name: '首发批次', batch: '2026.12.07', skuIds: [sku.skuId],
+});
+assert.strictEqual(ops.publishRelease(root, release.releaseId).status, 'ACTIVE');
+assert.strictEqual(ops.visibleCatalog(root, { tenantId: 'kaimaila', userId: 'u1' }).length, 1);
+
+const now = Date.now();
+assert.strictEqual(ops.publishActivity(root, {
+  id: 'first_topup', tenantId: 'kaimaila', orgId: 'activity', title: '首充活动', startsAt: now - 1,
+  endsAt: now + 60000, tasks: [{ id: 'open', target: 1, reward: { diamonds: 10 } }],
+  pool: [{ id: 'small', weight: 1, reward: { diamonds: 1 } }],
+}).ok, true);
+assert.strictEqual(ops.publishActivity(root, {
+  id: 'first_topup', tenantId: 'kaimaila', orgId: 'activity', title: '重复活动', startsAt: now,
+  endsAt: now + 60000, tasks: [{ id: 'open', target: 1, reward: { diamonds: 1 } }],
+}).ok, false);
+assert.strictEqual(ops.listActivities(root).length, 1);
+assert.strictEqual(ops.activityProgress(root, 'u1', 'first_topup', 'open', 1).ok, true);
+assert.strictEqual(ops.activityClaim(root, 'u1', 'first_topup', 'open').ok, true);
+assert.strictEqual(ops.activityDraw(root, 'u1', 'first_topup').ok, true);
+const activityOperator = { adminId: 'activity-1', roles: ['activity_operator'], tenantId: 'kaimaila', orgIds: ['activity'] };
+assert.strictEqual(ops.activitySnapshot(activityOperator, 'u1', 'first_topup').activity.id, 'first_topup');
+const otherTenant = { adminId: 'activity-2', roles: ['activity_operator'], tenantId: 'other', orgIds: ['activity'] };
+assert.throws(() => ops.activitySnapshot(otherTenant, 'u1', 'first_topup'), error => error && error.code === 'FORBIDDEN');
+
+const promo = ops.publishPromotion(root, {
+  id: 'ops_home_promo', tenantId: 'kaimaila', orgId: 'marketing',
+  title: '运营位测试', subtitle: '只进入成长中心', actionType: 'growth',
+  startsAt: now - 1, endsAt: now + 60000,
+});
+assert.strictEqual(promo.ok, true);
+const promoOperator = { adminId: 'marketing-1', roles: ['activity_operator'], tenantId: 'kaimaila', orgIds: ['marketing'] };
+assert.strictEqual(ops.listPromotions(promoOperator).length, 1);
+assert.strictEqual(ops.publicPromotions('u1', { tenantId: 'kaimaila', orgId: 'marketing', now }).length, 1);
+assert.strictEqual(ops.recordPromotionEvent('u1', 'ops_home_promo', 'impression').ok, true);
+assert.strictEqual(ops.archivePromotion(promoOperator, 'ops_home_promo').ok, true);
+
+assert.strictEqual(ops.setCommissionPlan(root, 'sales-1', { rateBps: 500, holdMs: 0, enabled: true }).rateBps, 500);
+assert.strictEqual(ops.bindSales(root, 'sales-1', u2PublicId, 'invite').ok, true);
+assert.strictEqual(ops.recordOrder(root, 'order-1', u2PublicId, 10000).ok, true);
+assert.strictEqual(ops.bindSales(root, 'sales-2', '999999', 'invite').ok, false);
+assert.strictEqual(ops.recordOrder(root, 'order-ghost', '999999', 10000).ok, false);
+assert.strictEqual(ops.commissionSummary(root, 'sales-1').pending, 500);
+
+// 生产开关打开时，高风险发布必须先由另一名管理员审批，再由发起人重试一次消费批准。
+const releaseSku2 = ops.createSku(root, {
+  tenantId: 'kaimaila', orgId: 'product', type: 'gift', name: '审批礼物',
+  price: { currency: 'DIAMOND', amount: 120 }, assets: { icon: 'asset://gift/approval' },
+});
+ops.submitSku(root, releaseSku2.skuId); ops.reviewSku(root, releaseSku2.skuId, 'APPROVE');
+const release2 = ops.createRelease(root, {
+  tenantId: 'kaimaila', orgId: 'product', name: '审批批次', batch: 'approval-1', skuIds: [releaseSku2.skuId],
+});
+const releaseManager = { adminId: 'release-1', roles: ['release_manager'], tenantId: 'kaimaila', orgIds: ['product'] };
+const approvalOfficer = { adminId: 'approval-1', roles: ['approval_officer'], tenantId: 'kaimaila', orgIds: ['product'] };
+const oldDualApproval = process.env.KM_REQUIRE_DUAL_APPROVAL;
+process.env.KM_REQUIRE_DUAL_APPROVAL = '1';
+const pending = ops.publishRelease(releaseManager, release2.releaseId);
+assert.strictEqual(pending.pendingApproval, true);
+assert.strictEqual(ops.approveApproval(approvalOfficer, pending.approval.approvalId, '已复核商品和价格').status, 'APPROVED');
+assert.strictEqual(ops.publishRelease(releaseManager, release2.releaseId).status, 'ACTIVE');
+if (oldDualApproval == null) delete process.env.KM_REQUIRE_DUAL_APPROVAL;
+else process.env.KM_REQUIRE_DUAL_APPROVAL = oldDualApproval;
+
+assert.ok(ops.auditQuery(root).length >= 5);
+assert.ok(ops.auditQuery(root, { action: 'sales.attribution.bind' }).length >= 1);
+assert.ok(ops.auditQuery(root, { action: 'sales.commission.order_record' }).length >= 1);
+console.log('ops_center tests: ok');

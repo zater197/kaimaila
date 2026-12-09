@@ -23,15 +23,36 @@
 const store = require('./store');
 const events = require('./events');
 const Gift = require('./gift');
+const PublicId = require('./public_id');
+const crypto = require('crypto');
+const RelationAuction = require('./relation_auction');
+const ContentPolicy = require('./content_policy');
+const security = require('./security_log');
+const AgePolicy = require('./age_policy');
 
 const P = () => store.state.platform;
+// 运营活动引擎由 server.js 注入；平台层只把已验证的业务事件推进给它。
+let activityEngine = null;
+
+/** 新增生态状态都集中在 platform，旧快照启动时由这里惰性补齐。 */
+function ensureStores() {
+  const p = P();
+  for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats',
+    'fans', 'mentors', 'families', 'guards', 'roomLevels', 'familyTasks', 'relationAuctions']) {
+    if (!p[k] || typeof p[k] !== 'object') p[k] = {};
+  }
+  return p;
+}
 
 // ---------------------------------------------------------------- 配置（服务端权威）
 const VIP_LEVELS = [0, 100, 300, 700, 1500, 3000, 6000, 12000, 25000, 50000]; // 消费钻石累计
 const POP_LEVELS = [0, 50, 150, 400, 900, 2000, 5000];                          // 人气（收礼钻石）
 const GLORY_LEVELS = [0, 30, 100, 250, 600, 1200, 2500];                        // 荣耀（活跃度）
-const NOBILITY = { price: 6000, name: '贵族', dailyPop: 100 };                   // 累计充值6000解锁贵族（测试模拟）
-const ROOM_LEVELS = [0, 100, 300, 700, 1500, 3000];                             // 房间经验6档(0~5)
+const NOBILITY = { price: 6000, name: '贵族', dailyPop: 100 };                   // 6000钻解锁首档爵位（测试模拟）
+// 爵位是服务端读模型：开通后由可审计的服务端事件自动升星/升档。
+const NOBILITY_LEVELS = [0, 6000, 30000, 100000, 300000, 1000000];
+const NOBILITY_NAMES = ['无爵位', '青铜爵', '白银爵', '黄金爵', '铂金爵', '星耀爵'];
+const ROOM_LEVELS = [0, 100, 300, 700, 1500, 3000, 6000, 12000, 30000, 100000];  // 房间经验10档(0~9)
 const INTIMACY_DEGREE = [0, 100, 199, 520, 1314];                               // 陌生/好友/可求婚/CP/伴侣
 const DEGREE_NAME = ['陌生', '好友', '亲密', 'CP', '伴侣'];
 const FANS_STARS = [0, 30, 70, 120, 300, 600];
@@ -40,6 +61,195 @@ const CHEST_TIERS = [20, 50, 100, 200];                                         
 const SMALL_CHEST_REWARD = 60;                                                   // 每7天小宝箱（限时钻）
 const BIG_CHEST_REWARD = 500;                                                    // 每30天大宝箱（限时钻）
 const TITLES = ['新手上路', '活跃之星', '送礼达人', '人气王', '房主进阶', '狼人高手', '方块之王'];
+
+// 用户装扮目录：客户端只能读取这份服务端公开投影，资产拥有权和穿戴状态不可信于本地。
+// 正式运营时由商品目录发布流程替换/扩展；这些轻量内置条目仅用于本机闭环验收。
+const ASSET_SLOTS = ['frame', 'banner', 'mount', 'aura'];
+const ASSET_SLOT_NAMES = { frame: '头像框', banner: '入场横幅', mount: '座驾', aura: '光环' };
+const ASSET_CATALOG = [
+  { id: 'frame_basic', slot: 'frame', name: '基础星环', icon: '✦', price: 0, description: '默认头像框', source: 'starter' },
+  { id: 'frame_moon', slot: 'frame', name: '月光边框', icon: '☾', price: 199, description: '清冷月光头像框', source: 'shop' },
+  { id: 'frame_star', slot: 'frame', name: '星河流光', icon: '✧', price: 520, description: '入场与头像展示星光', source: 'shop' },
+  { id: 'banner_aurora', slot: 'banner', name: '极光入场', icon: '🌌', price: 299, description: '进入房间时显示', source: 'shop' },
+  { id: 'banner_spark', slot: 'banner', name: '星火入场', icon: '✨', price: 99, description: '轻量入场横幅', source: 'shop' },
+  { id: 'mount_cloud', slot: 'mount', name: '云朵座驾', icon: '☁', price: 699, description: '房间展示位座驾', source: 'shop' },
+  { id: 'mount_comet', slot: 'mount', name: '彗星座驾', icon: '☄', price: 1314, description: '房间展示位座驾', source: 'shop' },
+  { id: 'aura_ocean', slot: 'aura', name: '深海光环', icon: '◉', price: 399, description: '麦位周围的轻光效', source: 'shop' },
+  { id: 'aura_rose', slot: 'aura', name: '玫瑰光环', icon: '❀', price: 520, description: '麦位周围的轻光效', source: 'shop' },
+];
+
+// 后台商品中心发布的装扮会动态投影到用户端目录。
+// 这里只允许非礼物装扮进入这条读模型；礼物、戒指、称号和房间主题仍走各自的
+// 服务端协议，避免一个“商品目录”绕过它们自己的账本/关系规则。
+const OPS_ASSET_SLOTS = Object.freeze({
+  avatar_frame: 'frame',
+  banner: 'banner',
+  mount: 'mount',
+  aura: 'aura',
+  entry_effect: 'banner',
+});
+
+function catalogText(value, max = 256) {
+  return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function catalogIcon(sku) {
+  const raw = catalogText(sku && sku.assets && sku.assets.icon, 256);
+  // 商品目录禁止 data:，这里再做一次公开读模型白名单，避免后台误配把任意
+  // HTML/脚本或超长资源串下发给用户端。正式图片资源应使用受控 asset:// 或 HTTPS CDN。
+  if (!raw || /^data:/i.test(raw) || /[<>]/.test(raw)) return '✦';
+  if (/^(asset:\/\/|https:\/\/|http:\/\/)/i.test(raw) || raw.length <= 8) return raw;
+  return '✦';
+}
+
+function opsCatalogRows() {
+  const p = P();
+  const catalog = p && p.ops && p.ops.catalog;
+  return catalog && Array.isArray(catalog.skus) ? catalog.skus : [];
+}
+
+function publishedOpsAssets() {
+  const tenant = catalogText(process.env.KM_PUBLIC_CATALOG_TENANT || 'kaimaila', 128);
+  const org = catalogText(process.env.KM_PUBLIC_CATALOG_ORG || 'product', 128);
+  return opsCatalogRows()
+    .filter(sku => sku && sku.status === 'PUBLISHED' && OPS_ASSET_SLOTS[sku.type]
+      && (!tenant || catalogText(sku.tenantId, 128) === tenant)
+      && (!org || catalogText(sku.orgId, 128) === org))
+    .map(sku => {
+      const slot = OPS_ASSET_SLOTS[sku.type];
+      const amount = Number(sku.price && sku.price.amount);
+      return {
+        id: catalogText(sku.skuId, 160), slot,
+        name: catalogText(sku.name, 64) || '未命名装扮',
+        icon: catalogIcon(sku),
+        price: Number.isInteger(amount) && amount >= 0 ? amount : 0,
+        description: catalogText(sku.description, 160) || '后台发布的服务端装扮',
+        source: 'catalog',
+      };
+    })
+    .filter(item => item.id);
+}
+
+function activeAssetCatalog() {
+  const result = [];
+  const seen = new Set();
+  for (const item of [...ASSET_CATALOG, ...publishedOpsAssets()]) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
+function allAssetDefinitions() {
+  // 已拥有的商品即使被后台下架，也保留定义用于显示和穿戴；下架商品不再出现在
+  // 可购买目录中。这样“下架”不会静默抹掉用户已经获得的资产。
+  const result = [];
+  const seen = new Set();
+  for (const item of [...ASSET_CATALOG, ...publishedOpsAssets(), ...opsCatalogRows().map(sku => {
+    if (!sku || !OPS_ASSET_SLOTS[sku.type] || !sku.skuId) return null;
+    const amount = Number(sku.price && sku.price.amount);
+    return {
+      id: catalogText(sku.skuId, 160), slot: OPS_ASSET_SLOTS[sku.type],
+      name: catalogText(sku.name, 64) || '已下架装扮', icon: catalogIcon(sku),
+      price: Number.isInteger(amount) && amount >= 0 ? amount : 0,
+      description: catalogText(sku.description, 160) || '已拥有的历史装扮', source: 'catalog',
+    };
+  })]) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
+// 陪伴房奖励：只按服务端记录的真实停留时长结算；必须有另一位真实成员同时在房内。
+// 奖励为限时钻 + 透明的临时装扮，不要求充值，也不因未完成而扣除任何已有资产。
+const COMPANION_MILESTONES = [
+  { id: 'companion5',  seconds: 5 * 60,    name: '相遇5分钟',  reward: 5,  item: '陪伴小花',  frame: '' },
+  { id: 'companion10', seconds: 10 * 60,   name: '相伴10分钟', reward: 10, item: '陪伴星星',  frame: '' },
+  { id: 'companion30', seconds: 30 * 60,   name: '相知30分钟', reward: 25, item: '陪伴月光',  frame: '' },
+  { id: 'companion60', seconds: 60 * 60,   name: '相守60分钟', reward: 60, item: '夜伴星环',  frame: 'companion_night_ring' },
+];
+const COMPANION_FRAME_TTL_MS = 24 * 3600 * 1000;
+
+// 动态任务按 uid + 任务日稳定抽取，避免每次刷新页面任务内容跳变。
+const RANDOM_MISSIONS = [
+  { id: 'companion10', name: '和伙伴在陪伴房停留10分钟', target: 1, reward: 30, action: 'goCompanion', random: true },
+  { id: 'companion30', name: '和伙伴在陪伴房停留30分钟', target: 1, reward: 60, action: 'goCompanion', random: true },
+  { id: 'roomLike5', name: '为房间贡献5个赞', target: 5, reward: 30, action: 'goRoom', random: true },
+  { id: 'chat5', name: '和朋友互发5条消息', target: 5, reward: 25, action: 'goChat', random: true },
+  { id: 'familySign', name: '完成一次联盟签到', target: 1, reward: 25, action: 'goFamily', random: true },
+];
+
+// 联盟任务使用联盟币，不与钻石混用；扭蛋奖池为非现金、非充值随机奖励，并公开概率。
+const FAMILY_TASKS = [
+  { id: 'sign', name: '联盟签到', target: 1, coins: 3 },
+  { id: 'like', name: '贡献3个房间赞', target: 3, coins: 3 },
+  { id: 'chat', name: '和朋友聊天3次', target: 3, coins: 3 },
+  { id: 'gift', name: '在房间送礼1次', target: 1, coins: 5 },
+  { id: 'companion', name: '完成一次陪伴里程碑', target: 1, coins: 5 },
+];
+const FAMILY_SPIN_COST = 20;
+const familyChatHits = new Map();
+const FAMILY_SPIN_REWARDS = [
+  { id: 'diamonds20', name: '限时钻石×20', bps: 5000, kind: 'diamonds', amount: 20 },
+  { id: 'diamonds60', name: '限时钻石×60', bps: 2500, kind: 'diamonds', amount: 60 },
+  { id: 'freeGift2', name: '免费礼物券×2', bps: 2000, kind: 'tickets', amount: 2 },
+  { id: 'familyBadge', name: '联盟徽章24小时', bps: 500, kind: 'badge', amount: 24 * 3600 * 1000 },
+];
+
+// 关系资产目录：价格、等级、有效期均由服务端决定，客户端只拿到可展示的目录。
+const RING_GRADES = ['C', 'B', 'A', 'S', 'SS', 'SSS'];
+const RING_GRADE_NAMES = { C: 'C级', B: 'B级', A: 'A级', S: 'S级', SS: 'SS级', SSS: 'SSS级' };
+const RING_SHOP = [
+  { skuId: 'ring_shop_moon', name: '月光银戒', grade: 'C', price: 199, durationDays: 30, source: 'shop' },
+  { skuId: 'ring_shop_starlight', name: '星河相守', grade: 'B', price: 520, durationDays: 30, source: 'shop' },
+  { skuId: 'ring_shop_oath', name: '月桂誓约', grade: 'A', price: 1314, durationDays: 30, source: 'shop' },
+];
+
+function publishedOpsRings() {
+  const p = P();
+  const catalog = p && p.ops && p.ops.catalog;
+  const rows = catalog && Array.isArray(catalog.skus) ? catalog.skus : [];
+  const tenant = catalogText(process.env.KM_PUBLIC_CATALOG_TENANT || 'kaimaila', 128);
+  const org = catalogText(process.env.KM_PUBLIC_CATALOG_ORG || 'product', 128);
+  return rows.filter(sku => sku && sku.status === 'PUBLISHED' && sku.type === 'ring'
+    && (!tenant || catalogText(sku.tenantId, 128) === tenant)
+    && (!org || catalogText(sku.orgId, 128) === org))
+    .map(sku => {
+      const metadata = sku.metadata && typeof sku.metadata === 'object' ? sku.metadata : {};
+      const grade = RING_GRADES.includes(catalogText(metadata.grade, 8)) ? catalogText(metadata.grade, 8) : 'C';
+      const duration = Math.max(1, Math.min(365, Math.trunc(Number(metadata.durationDays) || 30)));
+      const price = Number(sku.price && sku.price.amount);
+      return {
+        skuId: catalogText(sku.skuId, 160), name: catalogText(sku.name, 64) || '未命名戒指',
+        grade, price: Number.isInteger(price) && price > 0 ? price : 0,
+        durationDays: duration, source: 'catalog',
+      };
+    })
+    .filter(item => item.skuId && item.price > 0);
+}
+
+function ringShopCatalog() {
+  const result = [];
+  const seen = new Set();
+  for (const ring of [...RING_SHOP, ...publishedOpsRings()]) {
+    if (!ring || seen.has(ring.skuId)) continue;
+    seen.add(ring.skuId);
+    result.push(ring);
+  }
+  return result;
+}
+const SPECIAL_RING_RULES = {
+  heart: { ringId: 'ring_gift_heart', name: '心动星轨', grade: 'C', durationDays: 30,
+    pity: 1000, chanceBps: 80, fragmentBps: 1200, giftName: '爱心' },
+};
+const RING_UPGRADE_COST = [10, 30, 90, 270, 810];
+const BOND_TYPES = {
+  cp: { name: 'CP', minScore: 520 },
+  brother: { name: '兄弟', minScore: 199 },
+};
 
 const MAX_TITLE_LEN = 8;
 const MAX_LABEL_LEN = 3;
@@ -119,9 +329,10 @@ function chestClaim(id, tier) {
 // ---------------------------------------------------------------- 档案
 function profile(id) {
   const k = String(id);
-  let p = P().profiles[k];
+  const platform = ensureStores();
+  let p = platform.profiles[k];
   if (!p) {
-    p = P().profiles[k] = {
+    p = platform.profiles[k] = {
       gold: 0,                 // 金币
       vipExp: 0,               // VIP=累计消费钻
       popularity: 0,           // 人气=累计收礼钻
@@ -129,45 +340,768 @@ function profile(id) {
       activity: 0,             // 今日活跃度
       activityDay: dayKey(),
       noble: false,            // 贵族（测试模拟开通）
+      nobleExp: 0,             // 开通后由服务端事件推动爵位星级
       titles: ['新手上路'],
       wearing: { home: '新手上路', room: '', wolf: '', turtle: '' },
+      assets: { frame: '基础星环', banner: '', mount: '', ring: '单身尾戒', aura: '' },
       fansLabel: '',
       sign: { streak: 0, last: '', cards: 2, total: 0, claimed: [] },
       chestTier: 0,
-      mission: { day: '', done: {}, claimed: {} },
+      mission: { day: '', done: {}, claimed: {}, random: [] },
+      companionRewards: {},      // taskDay -> milestone id -> claimed
+      temporaryAssets: {},        // 服务端发放的临时装扮，过期自动隐藏
+      freeGiftTickets: 0,
+      freeGiftDay: '',
+      activityPoints: 0,
+      giftValueSent: 0,
+      giftValueReceived: 0,
       totalGiftSent: 0, totalGiftRecv: 0,
     };
     store.saveSoon();
   }
+  // 兼容旧快照：新增字段只由服务端补齐，不相信客户端传入的资产/等级。
+  if (!Number.isFinite(Number(p.nobleExp))) p.nobleExp = p.noble ? NOBILITY.price : 0;
+  if (!p.assets || typeof p.assets !== 'object')
+    p.assets = { frame: '基础星环', banner: '', mount: '', ring: '单身尾戒', aura: '' };
+  for (const k of ['frame', 'banner', 'mount', 'ring', 'aura'])
+    if (p.assets[k] == null) p.assets[k] = '';
+  if (!p.giftReceived || typeof p.giftReceived !== 'object') p.giftReceived = {};
+  if (!p.giftSent || typeof p.giftSent !== 'object') p.giftSent = {};
+  if (!p.companionRewards || typeof p.companionRewards !== 'object') p.companionRewards = {};
+  if (!p.temporaryAssets || typeof p.temporaryAssets !== 'object') p.temporaryAssets = {};
+  if (!Number.isFinite(Number(p.freeGiftTickets))) p.freeGiftTickets = 0;
+  if (!p.freeGiftDay) p.freeGiftDay = '';
+  if (!Number.isFinite(Number(p.activityPoints))) p.activityPoints = Number(p.gloryExp) || 0;
+  if (!Number.isFinite(Number(p.giftValueSent))) p.giftValueSent = 0;
+  if (!Number.isFinite(Number(p.giftValueReceived))) p.giftValueReceived = 0;
+  if (!p.mission || typeof p.mission !== 'object') p.mission = { day: '', done: {}, claimed: {}, random: [] };
+  if (!p.mission.done || typeof p.mission.done !== 'object') p.mission.done = {};
+  if (!p.mission.claimed || typeof p.mission.claimed !== 'object') p.mission.claimed = {};
+  if (!Array.isArray(p.mission.random)) p.mission.random = [];
   // 活跃度按0点重置；每日任务按5点重置（两套独立键）
   const today = dayKey();
   if (p.activityDay !== today) { p.activityDay = today; p.activity = 0; }
   const taskDay = taskDayKey();
-  if (p.mission.day !== taskDay) { p.mission = { day: taskDay, done: {}, claimed: {} }; }
+  if (p.mission.day !== taskDay) { p.mission = { day: taskDay, done: {}, claimed: {}, random: [] }; }
   return p;
+}
+
+// ---------------------------------------------------------------- 装扮资产（目录 / 拥有权 / 穿戴）
+function assetInventoryOf(id) {
+  const platform = ensureStores();
+  const key = String(id);
+  let inv = platform.assetInventories[key];
+  if (!inv || typeof inv !== 'object') {
+    inv = platform.assetInventories[key] = { owned: ['frame_basic'], wearing: { frame: 'frame_basic', banner: '', mount: '', aura: '' } };
+  }
+  if (!Array.isArray(inv.owned)) inv.owned = [];
+  if (!inv.owned.includes('frame_basic')) inv.owned.unshift('frame_basic');
+  if (!inv.wearing || typeof inv.wearing !== 'object') inv.wearing = {};
+  for (const slot of ASSET_SLOTS) {
+    if (inv.wearing[slot] == null) inv.wearing[slot] = slot === 'frame' ? 'frame_basic' : '';
+  }
+  return inv;
+}
+
+function assetById(assetId) {
+  return activeAssetCatalog().find(x => x.id === String(assetId || '')) || null;
+}
+
+function assetItemView(item, inv, available = true) {
+  return {
+    id: item.id, slot: item.slot, slotName: ASSET_SLOT_NAMES[item.slot], name: item.name,
+    icon: item.icon, price: item.price, currency: 'DIAMOND', description: item.description,
+    source: item.source, available: !!available, owned: inv.owned.includes(item.id),
+    wearing: inv.wearing[item.slot] === item.id,
+  };
+}
+
+function assetInventoryView(uid) {
+  const inv = assetInventoryOf(uid);
+  const active = activeAssetCatalog();
+  const activeIds = new Set(active.map(item => item.id));
+  const definitions = [...active];
+  const seen = new Set(activeIds);
+  // 让已拥有但已下架的商品仍能展示/卸下，不能继续购买或重新穿戴。
+  for (const item of allAssetDefinitions()) {
+    if (inv.owned.includes(item.id) && !seen.has(item.id)) {
+      seen.add(item.id);
+      definitions.push(item);
+    }
+  }
+  return {
+    slots: ASSET_SLOTS.map(slot => ({ id: slot, name: ASSET_SLOT_NAMES[slot], wearing: inv.wearing[slot] || '' })),
+    wearing: { ...inv.wearing },
+    items: definitions.map(item => assetItemView(item, inv, activeIds.has(item.id))),
+  };
+}
+
+function assetCatalogView(uid) {
+  return assetInventoryView(uid);
+}
+
+function assetBuy(uid, assetId) {
+  const item = assetById(assetId);
+  if (!item) return { err: '装扮不存在或已下架' };
+  const inv = assetInventoryOf(uid);
+  if (inv.owned.includes(item.id)) return { ok: true, duplicate: true, wallet: Gift.view(uid), ...assetInventoryView(uid) };
+  if (item.price > 0) {
+    const charge = Gift.spendDiamonds(uid, item.price);
+    if (!charge.ok) return { err: charge.err };
+    // 装扮消费也沉淀到服务端 VIP/荣耀成长，避免商城与身份系统彼此割裂。
+    const p = profile(uid);
+    p.vipExp = Math.min(999999999999, (Number(p.vipExp) || 0) + item.price);
+    if (p.noble) p.nobleExp = Math.min(999999999999, (Number(p.nobleExp) || 0) + item.price);
+    touchActivity(uid, 1);
+  }
+  inv.owned.push(item.id);
+  store.saveSoon();
+  return { ok: true, asset: assetItemView(item, inv), wallet: Gift.view(uid), ...assetInventoryView(uid) };
+}
+
+function assetWear(uid, slot, assetId) {
+  const targetSlot = String(slot || '');
+  if (!ASSET_SLOTS.includes(targetSlot)) return { err: '装扮位置无效' };
+  const inv = assetInventoryOf(uid);
+  const id = String(assetId || '');
+  if (!id) {
+    inv.wearing[targetSlot] = targetSlot === 'frame' ? 'frame_basic' : '';
+  } else {
+    const item = assetById(id);
+    if (!item || item.slot !== targetSlot) return { err: '装扮与位置不匹配' };
+    if (!inv.owned.includes(id)) return { err: '你还没有获得这件装扮' };
+    inv.wearing[targetSlot] = id;
+  }
+  const p = profile(uid);
+  for (const currentSlot of ASSET_SLOTS) {
+    const current = assetById(inv.wearing[currentSlot]);
+    p.assets[currentSlot] = current ? current.name : (currentSlot === 'frame' ? '基础星环' : '');
+  }
+  store.saveSoon();
+  return { ok: true, wearing: { ...inv.wearing }, ...assetInventoryView(uid) };
 }
 function touchActivity(id, n) {
   const p = profile(id);
-  p.activity = Math.min(9999, p.activity + n);
-  p.gloryExp += n;
+  const delta = Math.max(0, Math.min(100, Math.floor(Number(n) || 0)));
+  p.activity = Math.min(9999, p.activity + delta);
+  p.activityPoints = Math.min(999999999, (Number(p.activityPoints) || 0) + delta);
+  p.gloryExp += delta;
   // 活跃度宝箱档位
   let tier = 0;
   for (let i = 0; i < CHEST_TIERS.length; i++) if (p.activity >= CHEST_TIERS[i]) tier = i + 1;
   p.chestTier = Math.max(p.chestTier, tier);
   store.saveSoon();
 }
+function cleanupTemporaryAssets(p) {
+  const now = Date.now();
+  for (const [id, asset] of Object.entries(p.temporaryAssets || {})) {
+    if (!asset || Number(asset.expiresAt) <= now) delete p.temporaryAssets[id];
+  }
+}
+function badgeView(p) {
+  const score = Number(p.activityPoints) || Number(p.gloryExp) || 0;
+  if (score >= 1200) return { key: 'veteran', name: '资深玩家', color: '#9B6BFF', score };
+  if (score >= 300) return { key: 'companion', name: '陪伴者', color: '#20BFA9', score };
+  if (score >= 60) return { key: 'regular', name: '常驻玩家', color: '#4285F4', score };
+  return { key: 'newcomer', name: '新朋友', color: '#8A94A6', score };
+}
+function temporaryAssetsView(p) {
+  cleanupTemporaryAssets(p);
+  return Object.values(p.temporaryAssets || {}).map(x => ({ ...x }));
+}
 function viewProfile(id) {
   const p = profile(id);
   return {
+    publicId: PublicId.publicIdOf(store, id),
     gold: p.gold,
     vip: levelOf(VIP_LEVELS, p.vipExp), vipExp: p.vipExp, vipNext: nextOf(VIP_LEVELS, p.vipExp),
     popularity: levelOf(POP_LEVELS, p.popularity), popExp: p.popularity, popNext: nextOf(POP_LEVELS, p.popularity),
     glory: levelOf(GLORY_LEVELS, p.gloryExp), gloryExp: p.gloryExp, gloryNext: nextOf(GLORY_LEVELS, p.gloryExp),
     noble: p.noble, titles: p.titles, wearing: p.wearing,
     fansLabel: p.fansLabel, activity: p.activity, chestTier: p.chestTier,
+    badge: badgeView(p), temporaryAssets: temporaryAssetsView(p),
+    freeGiftTickets: Number(p.freeGiftTickets) || 0,
     sign: { streak: p.sign.streak, total: p.sign.total, cards: p.sign.cards,
       today: p.sign.last === dayKey(), tomorrowReward: tomorrowReward(id) },
     chest: chestProgress(id),
+  };
+}
+
+function progressOf(table, exp) {
+  const lv = levelOf(table, exp);
+  const next = nextOf(table, exp);
+  if (next == null) return 1;
+  const start = table[lv] || 0;
+  return Math.max(0, Math.min(1, (exp - start) / Math.max(1, next - start)));
+}
+
+function nobleView(p) {
+  const exp = Number(p.nobleExp) || 0;
+  if (!p.noble) return {
+    enabled: false, level: 0, name: NOBILITY_NAMES[0], stars: 0,
+    exp: 0, next: NOBILITY_LEVELS[1], progress: 0,
+  };
+  const level = levelOf(NOBILITY_LEVELS, exp);
+  return {
+    enabled: true, level, name: NOBILITY_NAMES[level] || NOBILITY_NAMES[NOBILITY_NAMES.length - 1],
+    stars: level >= NOBILITY_LEVELS.length - 1
+      ? 5 : Math.max(1, Math.min(5, Math.floor(progressOf(NOBILITY_LEVELS, exp) * 5) + 1)),
+    exp, next: nextOf(NOBILITY_LEVELS, exp), progress: progressOf(NOBILITY_LEVELS, exp),
+  };
+}
+
+// ---------------------------------------------------------------- 关系资产（CP / 兄弟 / 戒指）
+function bondOf(a, b) {
+  ensureStores();
+  return P().bonds[key2(a, b)] || null;
+}
+function inventoryOf(id) {
+  ensureStores();
+  const k = String(id);
+  return P().ringInventories[k] || (P().ringInventories[k] = { items: [], fragments: 0 });
+}
+function ringOf(owner, ringId) {
+  const inv = inventoryOf(owner);
+  return inv.items.find(x => x && x.id === String(ringId)) || null;
+}
+function ringView(ring) {
+  if (!ring) return null;
+  const grade = RING_GRADES.includes(ring.grade) ? ring.grade : 'C';
+  return {
+    id: String(ring.id), name: String(ring.name || '未命名戒指'), grade,
+    gradeName: RING_GRADE_NAMES[grade], level: Number(ring.level) || 0,
+    expiresAt: Number(ring.expiresAt) || 0, active: Number(ring.expiresAt) > Date.now(),
+  };
+}
+function activeRingForBond(bond) {
+  if (!bond || !bond.ringId || !bond.ringOwner) return null;
+  const ring = ringOf(bond.ringOwner, bond.ringId);
+  if (!ring || Number(ring.expiresAt) <= Date.now() || ring.boundTo !== bond.key) return null;
+  return ring;
+}
+function relationshipView(a, b) {
+  const base = relationView(a, b);
+  const raw = bondOf(a, b);
+  const bond = raw && raw.status === 'active' && (!raw.expiresAt || raw.expiresAt > Date.now()) ? {
+    type: raw.type, typeName: BOND_TYPES[raw.type] ? BOND_TYPES[raw.type].name : raw.type,
+    status: raw.status, createdAt: raw.createdAt, expiresAt: raw.expiresAt || 0,
+    ring: ringView(activeRingForBond(raw)),
+  } : null;
+  const pending = raw && raw.status === 'pending' ? {
+    type: raw.type, typeName: BOND_TYPES[raw.type] ? BOND_TYPES[raw.type].name : raw.type,
+    fromPublicId: PublicId.publicIdOf(store, raw.requester),
+    toPublicId: PublicId.publicIdOf(store, raw.target),
+    forMe: String(raw.target) === String(a),
+  } : null;
+  return {
+    ...base, bond, pending,
+    canApplyCp: !bond && !pending && base.canCP,
+    canApplyBrother: !bond && !pending && base.score >= BOND_TYPES.brother.minScore,
+  };
+}
+function activeBondFor(uid, type) {
+  const id = String(uid);
+  return Object.values(P().bonds).find(x => x && x.status === 'active' && (!x.expiresAt || x.expiresAt > Date.now()) && x.type === type
+    && (x.requester === id || x.target === id)) || null;
+}
+function publicBondList(uid) {
+  const id = String(uid);
+  return Object.values(P().bonds).filter(x => x && x.status === 'active' && (!x.expiresAt || x.expiresAt > Date.now())
+    && (x.requester === id || x.target === id)).map(x => {
+      const other = x.requester === id ? x.target : x.requester;
+      const up = store.getProfile(other) || {};
+      return {
+        type: x.type, typeName: BOND_TYPES[x.type] ? BOND_TYPES[x.type].name : x.type,
+        targetPublicId: PublicId.publicIdOf(store, other),
+        targetName: String(up.name || '玩家'), expiresAt: x.expiresAt || 0,
+        ring: ringView(activeRingForBond(x)),
+      };
+    });
+}
+
+/**
+ * 关系中心安全摘要：只给当前用户自己可见的关系资产数量和公开名称，
+ * 不把家族成员内部 uid、钱包、任务明细或后台风控字段带进社交列表。
+ */
+function relationshipSummary(uid) {
+  const id = String(uid || '');
+  const bonds = publicBondList(id).map(x => ({
+    type: x.type, typeName: x.typeName, targetPublicId: x.targetPublicId,
+    targetName: x.targetName, expiresAt: x.expiresAt || 0,
+    ring: x.ring ? { name: x.ring.name, grade: x.ring.grade, active: !!x.ring.active } : null,
+  }));
+  const family = familyOf(id);
+  const familyView = family ? {
+    id: String(family.id), name: String(family.name || '联盟'),
+    memberCount: Array.isArray(family.members) ? family.members.length : 0,
+    isHost: String(family.host) === id,
+  } : null;
+  const mentorRows = [];
+  for (const [mentorId, rec] of Object.entries(P().mentors || {})) {
+    if (!rec || !Array.isArray(rec.apprentices)) continue;
+    if (String(mentorId) === id) {
+      mentorRows.push({ role: 'mentor', count: rec.apprentices.length, accepted: Object.values(rec.accepted || {}).filter(Boolean).length });
+    } else if (rec.apprentices.map(String).includes(id)) {
+      const mp = store.getProfile(mentorId) || {};
+      mentorRows.push({ role: 'apprentice', mentorName: String(mp.name || '师父'), mentorPublicId: PublicId.publicIdOf(store, mentorId), accepted: !!(rec.accepted && rec.accepted[id]) });
+    }
+  }
+  return {
+    bonds,
+    mentor: mentorRows[0] || null,
+    family: familyView,
+    guardCount: guardView(id).length,
+    weddingCount: weddingForUser(id).length,
+  };
+}
+function relationshipApplication(from, to, type) {
+  const a = String(from || ''), b = String(to || ''), kind = String(type || '');
+  const rule = BOND_TYPES[kind];
+  if (!a || !b || a === b || !rule) return { err: '关系类型或对象无效' };
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  if (store.isBlocked(a, b) || store.isBlocked(b, a)) return { err: '该用户暂时不可操作' };
+  if (!store.isFollowing(a, b) || !store.isFollowing(b, a)) return { err: '需要先互相关注' };
+  const rv = relationView(a, b);
+  if (rv.score < rule.minScore) return { err: `${rule.name}需要亲密值达到${rule.minScore}` };
+  const existing = bondOf(a, b);
+  if (existing && existing.status === 'active' && (!existing.expiresAt || existing.expiresAt > Date.now())) return { err: '你们已经有确认关系' };
+  if (existing && existing.status === 'pending') return { err: '这段关系已经在等待确认' };
+  if (kind === 'cp' && (activeBondFor(a, 'cp') || activeBondFor(b, 'cp'))) return { err: '每人只能有一段CP关系' };
+  const key = key2(a, b);
+  P().bonds[key] = { key, requester: a, target: b, type: kind, status: 'pending', createdAt: Date.now(), expiresAt: 0 };
+  store.saveSoon();
+  return { ok: true, view: relationshipView(a, b) };
+}
+function relationshipAccept(target, requester) {
+  const a = String(target || ''), b = String(requester || ''), k = key2(a, b);
+  const bond = bondOf(a, b);
+  if (!bond || bond.status !== 'pending' || bond.target !== a || bond.requester !== b)
+    return { err: '没有收到这段关系邀请' };
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  if (store.isBlocked(a, b) || store.isBlocked(b, a)) return { err: '该用户暂时不可操作' };
+  if (bond.type === 'cp' && (activeBondFor(a, 'cp') || activeBondFor(b, 'cp'))) return { err: '每人只能有一段CP关系' };
+  bond.status = 'active'; bond.acceptedAt = Date.now(); bond.expiresAt = Date.now() + 30 * 86400000;
+  store.saveSoon();
+  return { ok: true, view: relationshipView(a, b) };
+}
+function relationshipReject(target, requester) {
+  const a = String(target || ''), b = String(requester || ''), k = key2(a, b);
+  const bond = bondOf(a, b);
+  if (!bond || bond.status !== 'pending' || bond.target !== a) return { err: '没有收到这段关系邀请' };
+  delete P().bonds[k];
+  store.saveSoon();
+  return { ok: true, view: relationshipView(a, b) };
+}
+function ringCatalogView() {
+  return { shop: ringShopCatalog().map(x => ({ ...x })), special: Object.entries(SPECIAL_RING_RULES).map(([giftId, x]) => ({
+    giftId, giftName: x.giftName, name: x.name, grade: x.grade, pity: x.pity,
+  })), grades: RING_GRADES.map(x => ({ grade: x, name: RING_GRADE_NAMES[x] })), upgradeCost: RING_UPGRADE_COST.slice() };
+}
+function nextRingId(uid) { return 'ring_' + String(uid).slice(-8) + '_' + Date.now().toString(36) + '_' + crypto.randomBytes(6).toString('hex'); }
+function ringBuy(uid, skuId) {
+  const ageGate = AgePolicy.relationshipGate(store, uid, '');
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const sku = ringShopCatalog().find(x => x.skuId === String(skuId));
+  if (!sku) return { err: '戒指商品不存在' };
+  const paid = Gift.spendDiamonds(uid, sku.price);
+  if (!paid.ok) return { err: paid.err || '钻石不足' };
+  const ring = { id: nextRingId(uid), name: sku.name, grade: sku.grade, level: 0,
+    source: 'shop', owner: String(uid), boundTo: '', fragments: 0,
+    expiresAt: Date.now() + sku.durationDays * 86400000, createdAt: Date.now() };
+  inventoryOf(uid).items.push(ring);
+  store.saveSoon();
+  return { ok: true, ring: ringView(ring), wallet: Gift.view(uid) };
+}
+function ringBind(uid, ringId, partner) {
+  const a = String(uid || ''), b = String(partner || ''), k = key2(a, b);
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const bond = bondOf(a, b);
+  if (!bond || bond.status !== 'active' || (bond.expiresAt && bond.expiresAt <= Date.now())) return { err: '需要先拥有有效关系' };
+  const ring = ringOf(a, ringId);
+  if (!ring) return { err: '戒指不在你的库存中' };
+  if (Number(ring.expiresAt) <= Date.now()) return { err: '这枚戒指已过期' };
+  if (ring.boundTo && ring.boundTo !== k) return { err: '一枚戒指只能绑定一段关系' };
+  if (bond.ringId && !activeRingForBond(bond)) { bond.ringId = ''; bond.ringOwner = ''; }
+  if (bond.ringId && bond.ringId !== ring.id) return { err: '这段关系已经展示另一枚戒指' };
+  ring.boundTo = k; bond.ringId = ring.id; bond.ringOwner = a;
+  profile(a).assets.ring = ring.name;
+  profile(b).assets.ring = ring.name;
+  store.saveSoon();
+  return { ok: true, view: relationshipView(a, b) };
+}
+function ringUpgrade(uid, ringId, partner) {
+  const a = String(uid || ''), b = String(partner || ''), k = key2(a, b);
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const ring = ringOf(a, ringId);
+  if (!ring) return { err: '戒指不在你的库存中' };
+  if (ring.boundTo !== k) return { err: '只能升级已绑定这段关系的戒指' };
+  const idx = Math.max(0, RING_GRADES.indexOf(ring.grade));
+  if (idx >= RING_GRADES.length - 1) return { err: '戒指已经达到最高级' };
+  const inv = inventoryOf(a), cost = RING_UPGRADE_COST[idx];
+  if ((Number(inv.fragments) || 0) < cost) return { err: `碎片不足，还需要${cost}枚` };
+  inv.fragments -= cost; ring.grade = RING_GRADES[idx + 1]; ring.level = idx + 1;
+  store.saveSoon();
+  return { ok: true, ring: ringView(ring), fragments: inv.fragments, view: relationshipView(a, b) };
+}
+function ringInventoryView(uid) {
+  const inv = inventoryOf(uid);
+  return { fragments: Number(inv.fragments) || 0,
+    items: inv.items.map(r => ({ ...ringView(r), bound: !!r.boundTo })), catalog: ringCatalogView() };
+}
+/** 礼物事件驱动的特殊戒指：次数、概率、保底和碎片都在服务端推进。 */
+function giftRingDrop(from, to, giftId, count) {
+  const rule = SPECIAL_RING_RULES[String(giftId)];
+  if (!rule || !from || !to || String(from) === String(to)) return null;
+  const key = key2(from, to) + '|' + String(giftId);
+  const rec = P().ringDrops[key] || (P().ringDrops[key] = { giftCount: 0, pity: 0, drops: 0 });
+  const inv = inventoryOf(from), drops = [];
+  const n = Math.max(0, Math.min(99, Math.trunc(Number(count) || 0)));
+  for (let i = 0; i < n; i++) {
+    rec.giftCount++; rec.pity++;
+    const pity = rec.pity >= rule.pity;
+    const hit = pity || crypto.randomInt(10000) < rule.chanceBps;
+    if (hit) {
+      const ring = { id: nextRingId(from), name: rule.name, grade: rule.grade, level: 0,
+        source: 'gift', sourceGiftId: String(giftId), owner: String(from), boundTo: '', fragments: 0,
+        expiresAt: Date.now() + rule.durationDays * 86400000, createdAt: Date.now() };
+      inv.items.push(ring); rec.drops++; rec.pity = 0; drops.push(ringView(ring));
+    }
+    if (crypto.randomInt(10000) < rule.fragmentBps) inv.fragments++;
+  }
+  if (n) store.saveSoon();
+  return { giftId: String(giftId), giftCount: rec.giftCount, pity: rec.pity, pityTarget: rule.pity,
+    fragments: Number(inv.fragments) || 0, drops };
+}
+function roomStatOf(roomId) {
+  ensureStores();
+  const id = String(roomId || '');
+  const r = P().roomStats[id] || (P().roomStats[id] = { likes: 0, users: {} });
+  if (!r.users || typeof r.users !== 'object') r.users = {};
+  if (!r.likeCounts || typeof r.likeCounts !== 'object') r.likeCounts = {};
+  if (!r.giftCounts || typeof r.giftCounts !== 'object') r.giftCounts = {};
+  if (!r.receivedCounts || typeof r.receivedCounts !== 'object') r.receivedCounts = {};
+  if (!r.redPackets || typeof r.redPackets !== 'object') r.redPackets = {};
+  if (!r.likeChest || typeof r.likeChest !== 'object') r.likeChest = null;
+  if (!Array.isArray(r.activity)) r.activity = [];
+  r.giftTotal = Number(r.giftTotal) || 0;
+  return r;
+}
+function roomActivityUser(id, fallbackName) {
+  const uid = String(id || '');
+  if (!uid) return null;
+  const p = store.getProfile(uid) || {};
+  return {
+    publicId: PublicId.publicIdOf(store, uid),
+    name: String(p.name || fallbackName || '玩家').slice(0, 32),
+  };
+}
+// 房间动态只保留展示所需的公开字段；绝不把内部 uid、钱包或订单号写入房间事件。
+function roomActivityPush(roomId, type, data) {
+  const id = String(roomId || '');
+  if (!id) return null;
+  const r = roomStatOf(id);
+  const d = data || {};
+  const actor = roomActivityUser(d.actor, d.actorName);
+  const target = roomActivityUser(d.target, d.targetName);
+  const event = {
+    eventId: 'ra_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex'),
+    type: String(type || 'system').slice(0, 32),
+    actorPublicId: actor ? actor.publicId : '',
+    actorName: actor ? actor.name : '',
+    targetPublicId: target ? target.publicId : '',
+    targetName: target ? target.name : '',
+    text: String(d.text || '').replace(/[\r\n]+/g, ' ').slice(0, 120),
+    value: Number.isFinite(Number(d.value)) ? Math.max(0, Math.trunc(Number(d.value))) : 0,
+    createdAt: Date.now(),
+  };
+  r.activity.unshift(event);
+  r.activity = r.activity.slice(0, 60);
+  store.saveSoon();
+  return event;
+}
+function roomActivityView(roomId) {
+  const r = roomStatOf(roomId);
+  return (Array.isArray(r.activity) ? r.activity : []).slice(0, 30).map(e => ({
+    eventId: String(e.eventId || ''), type: String(e.type || 'system'),
+    actorPublicId: String(e.actorPublicId || ''), actorName: String(e.actorName || ''),
+    targetPublicId: String(e.targetPublicId || ''), targetName: String(e.targetName || ''),
+    text: String(e.text || '').slice(0, 120), value: Number(e.value) || 0,
+    createdAt: Number(e.createdAt) || 0,
+  }));
+}
+function roomLikeChestView(roomId) {
+  const r = roomStatOf(roomId), c = r.likeChest, now = Date.now();
+  if (!c || !c.id || Number(c.expiresAt) <= now) {
+    if (c && Number(c.expiresAt) <= now) r.likeChest = null;
+    return null;
+  }
+  const participantCount = Object.keys(c.participants || {}).length;
+  return { id: c.id, target: c.target, progress: Math.min(c.target, c.progress || 0),
+    state: c.state, participantCount, perUser: c.perUser || 0, rewardTotal: c.rewardTotal,
+    startedAt: c.startedAt, expiresAt: c.expiresAt };
+}
+function roomLikeChestStart(roomId, uid, roomLevelValue) {
+  const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id);
+  const lv = roomLevelValue == null ? roomLevelView(id).level : Number(roomLevelValue);
+  if (!id || !user) return { err: '房间或用户无效' };
+  if (!roomBenefits(lv).likeChest) return { err: '房间等级达到4级后才能发点赞宝箱' };
+  if (roomLikeChestView(id)) return { err: '当前已有点赞宝箱，请先完成或等待结束' };
+  const now = Date.now();
+  if (Number(r.lastChestAt) && now - Number(r.lastChestAt) < 10 * 60 * 1000)
+    return { err: '点赞宝箱每10分钟最多发起一次' };
+  const target = Math.min(60, 20 + Math.max(0, lv - 4) * 5);
+  r.lastChestAt = now;
+  r.likeChest = { id: 'lc_' + now.toString(36) + '_' + crypto.randomInt(1000, 9999),
+    roomId: id, target, progress: 0, participants: {}, claimed: {}, state: 'active',
+    rewardTotal: 100, perUser: 0, startedAt: now, expiresAt: now + 10 * 60 * 1000, createdBy: user };
+  store.saveSoon();
+  return { ok: true, chest: roomLikeChestView(id) };
+}
+function roomLike(roomId, uid) {
+  const id = String(roomId || ''), user = String(uid || '');
+  if (!id || !user) return { err: '房间或用户无效' };
+  const r = roomStatOf(id);
+  const last = Number(r.users[user] || 0);
+  if (Date.now() - last < 5 * 60 * 1000) return { err: '点赞太快了', cooldownMs: 5 * 60 * 1000 };
+  r.users[user] = Date.now(); r.likes = Math.min(999999999, (Number(r.likes) || 0) + 1);
+  r.likeCounts[user] = Math.min(999999999, (Number(r.likeCounts[user]) || 0) + 1);
+  const c = r.likeChest;
+  if (c && c.expiresAt > Date.now() && c.state === 'active') {
+    c.progress = Math.min(c.target, (Number(c.progress) || 0) + 1);
+    c.participants[user] = (Number(c.participants[user]) || 0) + 1;
+    if (c.progress >= c.target) {
+      c.state = 'ready';
+      const count = Math.max(1, Object.keys(c.participants).length);
+      c.perUser = Math.max(1, Math.floor(c.rewardTotal / count));
+    }
+  }
+  const roomProgress = addRoomExp(id, 1);
+  touchActivity(user, 1); missionTick(user, 'like3', 1); missionTick(user, 'roomLike5', 1);
+  familyTaskTick(user, 'like', 1); store.saveSoon();
+  return { ok: true, roomId: id, likes: r.likes, room: roomLevelView(id),
+    levelUp: !!(roomProgress && roomProgress.levelUp), chest: roomLikeChestView(id) };
+}
+function roomLikeView(roomId) {
+  const r = roomStatOf(roomId);
+  return { likes: Number(r.likes) || 0, nextLikeAt: 0, chest: roomLikeChestView(roomId) };
+}
+function roomLikeChestClaim(roomId, uid) {
+  const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id), c = r.likeChest;
+  if (!c || c.expiresAt <= Date.now()) return { err: '点赞宝箱不存在或已过期' };
+  if (c.state !== 'ready' || c.progress < c.target) return { err: '点赞宝箱还未集满' };
+  if (!c.participants[user]) return { err: '你需要先为这个宝箱贡献点赞' };
+  if (c.claimed[user]) return { err: '你已经领取过这个宝箱了' };
+  c.claimed[user] = Date.now();
+  const amount = Math.max(1, Number(c.perUser) || Math.floor(c.rewardTotal / Math.max(1, Object.keys(c.participants).length)));
+  const g = Gift.grantExpirable(user, amount);
+  store.saveSoon();
+  return { ok: true, amount, expirable: g.expirable, expireAt: g.expireAt,
+    chest: roomLikeChestView(id) };
+}
+function roomUserView(id, score) {
+  const p = store.getProfile(id) || {};
+  return { publicId: PublicId.publicIdOf(store, id), name: p.name || '玩家',
+    avatar: p.avatar || '', score: Number(score) || 0 };
+}
+function roomStatsView(roomId, memberIds) {
+  const r = roomStatOf(roomId);
+  const ids = Array.isArray(memberIds) ? memberIds.map(String) : [];
+  const top = (obj) => Object.entries(obj || {}).sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 5).map(([id, score]) => roomUserView(id, score));
+  const vipUsers = ids.filter(id => !!profile(id).noble).map(id => roomUserView(id, 1));
+  return { roomId: String(roomId), likes: Number(r.likes) || 0,
+    roomLevel: roomLevelView(roomId), giftTotal: Number(r.giftTotal) || 0,
+    topLikers: top(r.likeCounts), topGifters: top(r.giftCounts),
+    vipCount: vipUsers.length, vipUsers, likeChest: roomLikeChestView(roomId),
+    activity: roomActivityView(roomId) };
+}
+function roomGiftEvent(roomId, from, to, cost, giftId) {
+  if (!roomId || !from || !(cost > 0)) return null;
+  const r = roomStatOf(roomId);
+  r.giftTotal = Math.min(999999999999, r.giftTotal + Math.trunc(cost));
+  r.giftCounts[String(from)] = Math.min(999999999999, (Number(r.giftCounts[String(from)]) || 0) + Math.trunc(cost));
+  if (to) r.receivedCounts[String(to)] = Math.min(999999999999, (Number(r.receivedCounts[String(to)]) || 0) + Math.trunc(cost));
+  const lv = roomLevelView(roomId);
+  if (String(giftId) !== 'rocket' || !lv.benefits.canRocket) {
+    store.saveSoon();
+    return { roomId: String(roomId), blocked: String(giftId) === 'rocket' && !lv.benefits.canRocket };
+  }
+  const id = 'rp_' + Date.now().toString(36) + '_' + crypto.randomBytes(6).toString('hex');
+  const amount = Math.max(20, Math.min(500, Math.floor(Math.max(999, Number(cost)) * 0.05)));
+  const packet = { id, roomId: String(roomId), total: amount, remaining: amount,
+    openedCount: 0, maxRecipients: Math.min(20, Math.max(5, Math.floor(amount / 10))),
+    createdBy: String(from), expiresAt: Date.now() + 60 * 1000 };
+  r.redPackets[id] = { ...packet, opened: {} };
+  store.saveSoon();
+  return { roomId: String(roomId), packet: redPacketView(packet), rocket: true };
+}
+function redPacketView(p) {
+  return { id: p.id, roomId: p.roomId, total: p.total, remaining: p.remaining,
+    openedCount: p.openedCount, maxRecipients: p.maxRecipients, expiresAt: p.expiresAt };
+}
+function roomRedPacketsView(roomId) {
+  const r = roomStatOf(roomId), now = Date.now(), out = [];
+  for (const [id, p] of Object.entries(r.redPackets)) {
+    if (!p || p.expiresAt <= now || p.remaining <= 0 || p.openedCount >= p.maxRecipients) {
+      if (p && p.expiresAt <= now) delete r.redPackets[id];
+      continue;
+    }
+    out.push(redPacketView(p));
+  }
+  return out;
+}
+function redPacketOpen(uid, packetId, roomId) {
+  const r = roomStatOf(roomId), p = r.redPackets[String(packetId)];
+  if (!p || String(p.roomId) !== String(roomId)) return { err: '红包不存在或已过期' };
+  if (p.expiresAt <= Date.now() || p.remaining <= 0 || p.openedCount >= p.maxRecipients) return { err: '红包已结束' };
+  const id = String(uid || '');
+  if (p.opened[id]) return { err: '你已经抢过这个红包了' };
+  const slots = Math.max(1, p.maxRecipients - p.openedCount);
+  const amount = slots === 1 ? p.remaining : Math.max(1, Math.min(p.remaining, Math.ceil(p.remaining / slots)));
+  p.opened[id] = amount; p.openedCount++; p.remaining -= amount;
+  const grant = Gift.grantExpirable(id, amount);
+  store.saveSoon();
+  return { ok: true, amount, expirable: grant.expirable, expireAt: grant.expireAt,
+    packet: { id: p.id, remaining: p.remaining, openedCount: p.openedCount, expiresAt: p.expiresAt } };
+}
+function relationshipLinks(seats) {
+  const links = [];
+  if (!Array.isArray(seats)) return links;
+  for (let i = 0; i + 1 < seats.length; i++) {
+    const a = seats[i], b = seats[i + 1];
+    if (!a || !b) continue;
+    const rv = relationshipView(a, b);
+    if (!rv.bond || !rv.bond.ring) continue;
+    links.push({ fromSeat: i + 1, toSeat: i + 2, type: rv.bond.type, typeName: rv.bond.typeName,
+      ring: rv.bond.ring });
+  }
+  return links;
+}
+
+// ---------------------------------------------------------------- 婚礼计划（由已确认 CP 派生，不直接创建虚假婚姻状态）
+function weddingOfBond(a, b) {
+  const k = key2(a, b);
+  return Object.values(P().weddings).find(x => x && x.bondKey === k && x.status !== 'cancelled') || null;
+}
+function weddingView(w) {
+  if (!w) return null;
+  const publicOf = uid => PublicId.publicIdOf(store, uid);
+  return { id: w.id, status: w.status, pair: w.pair.map(publicOf), createdAt: w.createdAt,
+    ceremonyRoomId: w.ceremonyRoomId || '', startedAt: w.startedAt || 0,
+    roles: Object.fromEntries(Object.entries(w.roles || {}).map(([role, uid]) => [role, publicOf(uid)])),
+    invites: Object.values(w.invites || {}).map(x => ({ publicId: publicOf(x.uid), role: x.role, status: x.status })) };
+}
+function weddingCreate(uid, partner) {
+  const a = String(uid || ''), b = String(partner || ''), bond = bondOf(a, b);
+  if (!bond || bond.status !== 'active' || bond.type !== 'cp' || (bond.expiresAt && bond.expiresAt <= Date.now()))
+    return { err: '只有有效CP关系可以筹备婚礼' };
+  if (weddingOfBond(a, b)) return { err: '这段CP已经有婚礼计划' };
+  const id = 'wed_' + Date.now().toString(36) + '_' + crypto.randomBytes(6).toString('hex');
+  const w = { id, bondKey: key2(a, b), pair: [a, b], status: 'planning', createdAt: Date.now(),
+    ceremonyRoomId: '', startedAt: 0, roles: {}, invites: {} };
+  P().weddings[id] = w; store.saveSoon();
+  store.notify(b, 'wedding_created', { weddingId: id, fromPublicId: PublicId.publicIdOf(store, a), at: Date.now() });
+  return { ok: true, wedding: weddingView(w) };
+}
+function weddingInvite(uid, weddingId, target, role) {
+  const id = String(weddingId || ''), a = String(uid || ''), b = String(target || ''), r = String(role || '');
+  const w = P().weddings[id];
+  if (!w || w.status !== 'planning') return { err: '婚礼计划不存在或已开始' };
+  if (!w.pair.includes(a) || !b || w.pair.includes(b)) return { err: '只有新人可以邀请婚礼角色' };
+  if (store.isBlocked(a, b) || store.isBlocked(b, a)
+      || !store.isFollowing(a, b) || !store.isFollowing(b, a)) {
+    return { err: '只能邀请互相关注的好友参加婚礼' };
+  }
+  if (!['officiant', 'bridesmaid', 'groomsman'].includes(r)) return { err: '婚礼角色无效' };
+  if (w.invites[b] && w.invites[b].status !== 'rejected') return { err: '这个好友已经有婚礼角色' };
+  const sameRole = Object.values(w.invites).filter(x => x.role === r && x.status === 'accepted').length;
+  const max = r === 'officiant' ? 1 : 2;
+  if (sameRole >= max) return { err: '该角色名额已满' };
+  w.invites[b] = { uid: b, role: r, invitedBy: a, status: 'pending', at: Date.now() };
+  store.saveSoon();
+  store.notify(b, 'wedding_invite', { weddingId: id, fromPublicId: PublicId.publicIdOf(store, a), role: r, at: Date.now() });
+  return { ok: true, wedding: weddingView(w) };
+}
+function weddingRespond(uid, weddingId, accept) {
+  const id = String(weddingId || ''), a = String(uid || ''), w = P().weddings[id];
+  const invite = w && w.invites && w.invites[a];
+  if (!w || w.status !== 'planning' || !invite) return { err: '没有找到婚礼请柬' };
+  invite.status = accept === false ? 'rejected' : 'accepted'; invite.respondedAt = Date.now();
+  store.saveSoon();
+  for (const id2 of w.pair) store.notify(id2, 'wedding_response', {
+    weddingId: id, userPublicId: PublicId.publicIdOf(store, a),
+    accepted: invite.status === 'accepted', at: Date.now() });
+  return { ok: true, wedding: weddingView(w) };
+}
+function weddingStart(uid, weddingId) {
+  const id = String(weddingId || ''), a = String(uid || ''), w = P().weddings[id];
+  if (!w || w.status !== 'planning') return { err: '婚礼计划不存在或已开始' };
+  if (!w.pair.includes(a)) return { err: '只有新人可以开始婚礼' };
+  const officiant = Object.values(w.invites || {}).find(x => x.role === 'officiant' && x.status === 'accepted');
+  if (!officiant) return { err: '请先确认主持人' };
+  w.status = 'ceremony'; w.startedAt = Date.now(); w.ceremonyRoomId = 'wroom_' + id.slice(4);
+  const audience = new Set(w.pair);
+  for (const invite of Object.values(w.invites || {})) {
+    if (invite && invite.status === 'accepted') audience.add(invite.uid);
+  }
+  for (const target of audience) store.notify(target, 'wedding_ceremony_ready', {
+    weddingId: id, ceremonyRoomId: w.ceremonyRoomId, at: w.startedAt,
+  });
+  store.saveSoon(); return { ok: true, wedding: weddingView(w) };
+}
+function weddingForUser(uid) {
+  const id = String(uid);
+  return Object.values(P().weddings).filter(x => x && x.status !== 'cancelled'
+    && (x.pair.includes(id) || (x.invites && x.invites[id]))).map(weddingView);
+}
+
+// 公开资料只展示礼物图鉴的点亮状态和粗粒度档位，不把收礼账本精确下发。
+// 精确次数、收礼价值和结算数据只留在服务端，用于榜单、风控和分成核算。
+function publicGiftCount(value) {
+  const n = Math.max(0, Math.trunc(Number(value) || 0));
+  if (n <= 0) return { count: 0, countLabel: '未点亮' };
+  if (n < 10) return { count: 1, countLabel: '已点亮' };
+  if (n < 100) return { count: 10, countLabel: '10+' };
+  if (n < 1000) return { count: 100, countLabel: '100+' };
+  if (n < 10000) return { count: 1000, countLabel: '1000+' };
+  return { count: 10000, countLabel: '10000+' };
+}
+
+/** 公开资料专用视图：等级可以展示，钱包/任务/签到/精确消费不下发。 */
+function publicProfile(id) {
+  const p = profile(id);
+  const vip = levelOf(VIP_LEVELS, p.vipExp);
+  const pop = levelOf(POP_LEVELS, p.popularity);
+  const glory = levelOf(GLORY_LEVELS, p.gloryExp);
+  const gifts = Gift.CATALOG.map(g => {
+    const count = publicGiftCount(p.giftReceived[g.id]);
+    return { id: g.id, name: g.name, emoji: g.emoji, price: g.price,
+      lit: count.count > 0, ...count };
+  });
+  const relationships = publicBondList(id);
+  const activeRing = relationships.find(x => x.ring && x.ring.active);
+  const assets = { ...(p.assets || {}) };
+  assets.ring = activeRing ? activeRing.ring.name : '单身尾戒';
+  const badge = badgeView(p);
+  return {
+    publicId: PublicId.publicIdOf(store, id),
+    vip: { level: vip, next: nextOf(VIP_LEVELS, p.vipExp), progress: progressOf(VIP_LEVELS, p.vipExp) },
+    popularity: { level: pop, next: nextOf(POP_LEVELS, p.popularity), progress: progressOf(POP_LEVELS, p.popularity) },
+    glory: { level: glory, next: nextOf(GLORY_LEVELS, p.gloryExp), progress: progressOf(GLORY_LEVELS, p.gloryExp) },
+    badge,
+    noble: nobleView(p),
+    titles: Array.isArray(p.titles) ? p.titles.slice(0, 12) : [],
+    wearing: { ...(p.wearing || {}) },
+    assets,
+    relationships,
+    giftAlbum: gifts,
+    giftLitCount: gifts.filter(g => g.lit).length,
+    temporaryAssets: temporaryAssetsView(p),
+    relationDays: 0,
   };
 }
 
@@ -180,7 +1114,9 @@ function exchange(id, diamonds) {
   w.diamonds -= n;
   const p = profile(id);
   p.gold += n * 100;
-  require('./cloud_store').upsertWallet(id, w);
+  Gift.recordLedger({ uid: id, bucket: 'wallet', delta: -n,
+    reference: `exchange:${id}:${Date.now()}:${n}`, kind: 'diamond_exchange' });
+  require('./persistence').upsertWallet(id, w);
   store.saveSoon();
   return { ok: true, diamonds: w.diamonds, gold: p.gold, gained: n * 100 };
 }
@@ -245,7 +1181,15 @@ function roomLevelView(roomId) {
   return { exp: r.exp, level: r.level, next: nextOf(ROOM_LEVELS, r.exp), benefits: roomBenefits(r.level) };
 }
 function roomBenefits(lv) {
-  return { customBackground: lv >= 1, setAdmin: lv >= 2, giftLock: lv >= 3, invisibleRank: lv >= 4 };
+  const n = Math.max(0, Math.min(9, Number(lv) || 0));
+  return {
+    customBackground: n >= 1, customProfile: n >= 1, customChatBubble: n >= 2,
+    setAdmin: n >= 2, giftLock: n >= 3, canRocket: n >= 3, canRedPacket: n >= 3,
+    likeChest: n >= 4, invisibleRank: n >= 4,
+    adminLimit: [1, 1, 2, 3, 5, 8, 12, 16, 24, 32][n],
+    vipLimit: [0, 2, 3, 5, 8, 12, 20, 30, 50, 80][n],
+    displaySlots: [0, 0, 1, 2, 3, 5, 8, 12, 18, 24][n],
+  };
 }
 
 // ---------------------------------------------------------------- 签到
@@ -262,6 +1206,8 @@ function signDo(id) {
   const reward = SIGN_REWARD[dayIdx] + (p.noble ? 20 : 0);
   // 签到奖励进「限时钻」桶：2个月后回收，逼奖励回流成消费
   Gift.grantExpirable(id, reward);
+  missionTick(id, 'sign1', 1);
+  if (activityEngine) activityEngine.progressEvent(id, 'sign', { delta: 1 });
   const w = Gift.walletOf(id);
   touchActivity(id, 2);
   store.saveSoon();
@@ -292,11 +1238,35 @@ const DAILY_MISSIONS = [
   { id: 'gift3',   name: '在房间送他人礼物3次', target: 3, reward: 35, action: 'goGift' },
   { id: 'chat3',   name: '与推荐用户互发消息',   target: 3, reward: 40, action: 'goChat' },
   { id: 'moment10',name: '给不同最新动态点赞',   target: 10, reward: 15, action: 'goMoment' },
+  { id: 'sign1',   name: '完成今日签到',           target: 1, reward: 20, action: 'goGrowth' },
+  { id: 'game1',   name: '完成1局小游戏',          target: 1, reward: 50, action: 'goRoom' },
+  { id: 'companion5', name: '和伙伴在陪伴房停留5分钟', target: 1, reward: 25, action: 'goCompanion' },
 ];
+function missionSeed(id) {
+  const h = crypto.createHash('sha256').update(String(id) + '|' + taskDayKey()).digest();
+  return h.readUInt32BE(0);
+}
+function missionCatalog(id) {
+  const p = profile(id);
+  const all = RANDOM_MISSIONS.slice();
+  const seed = missionSeed(id);
+  const picked = [];
+  for (let i = 0; i < 2 && all.length; i++) {
+    const at = (seed + i * 7919) % all.length;
+    picked.push(all.splice(at, 1)[0]);
+  }
+  // 把当天选择持久化用于审计；内容仍由 uid+任务日决定，不能由客户端指定。
+  p.mission.random = picked.map(x => x.id);
+  return DAILY_MISSIONS.concat(picked);
+}
+function missionState(p) {
+  if (p.mission.day !== taskDayKey()) p.mission = { day: taskDayKey(), done: {}, claimed: {}, random: [] };
+  return p.mission;
+}
 function missionsView(id) {
   const p = profile(id);
-  if (p.mission.day !== taskDayKey()) p.mission = { day: taskDayKey(), done: {}, claimed: {} };
-  return DAILY_MISSIONS.map(m => ({
+  const state = missionState(p);
+  return missionCatalog(id).map(m => ({
     ...m, progress: Math.min(m.target, p.mission.done[m.id] || 0),
     claimed: !!p.mission.claimed[m.id],
     done: (p.mission.done[m.id] || 0) >= m.target,
@@ -306,21 +1276,101 @@ function missionsView(id) {
 function missionTick(id, key, n) {
   if (!id) return;
   const p = profile(id);
-  if (p.mission.day !== taskDayKey()) p.mission = { day: taskDayKey(), done: {}, claimed: {} };
-  p.mission.done[key] = (p.mission.done[key] || 0) + (n || 1);
+  const state = missionState(p);
+  const mission = missionCatalog(id).find(x => x.id === String(key));
+  if (!mission) return;
+  const delta = Math.max(0, Math.min(100, Math.floor(Number(n) || 1)));
+  state.done[key] = Math.min(mission.target, (state.done[key] || 0) + delta);
   store.saveSoon();
 }
 function missionClaim(id, key) {
   const p = profile(id);
-  if (p.mission.day !== taskDayKey()) p.mission = { day: taskDayKey(), done: {}, claimed: {} };
-  const m = DAILY_MISSIONS.find(x => x.id === key);
+  const state = missionState(p);
+  const m = missionCatalog(id).find(x => x.id === key);
   if (!m) return { err: '任务不存在' };
-  if ((p.mission.done[key] || 0) < m.target) return { err: '任务未完成' };
-  if (p.mission.claimed[key]) return { err: '今日已领取' };
-  p.mission.claimed[key] = true;
+  if ((state.done[key] || 0) < m.target) return { err: '任务未完成' };
+  if (state.claimed[key]) return { err: '今日已领取' };
+  state.claimed[key] = true;
   const g = Gift.grantExpirable(id, m.reward); // 奖励进限时钻
   store.saveSoon();
   return { ok: true, reward: m.reward, expirable: g.expirable, expireAt: g.expireAt };
+}
+
+// 每日免费礼物：领取和消耗都是服务器账本操作，客户端不能直接改券数。
+function freeGiftClaim(id) {
+  const p = profile(id), day = dayKey();
+  if (p.freeGiftDay === day) return { err: '今天已经领取过免费礼物了', tickets: p.freeGiftTickets };
+  p.freeGiftDay = day;
+  p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + 3);
+  touchActivity(id, 1);
+  store.saveSoon();
+  return { ok: true, tickets: p.freeGiftTickets, giftId: 'daily_rose' };
+}
+
+/** 活动奖励统一进入服务端账本；活动配置不能直接改钱包或库存。 */
+function grantActivityReward(id, reward) {
+  const r = reward && typeof reward === 'object' ? reward : {};
+  const diamonds = Math.floor(Number(r.diamonds) || 0);
+  const gold = Math.floor(Number(r.gold) || 0);
+  const tickets = Math.floor(Number(r.tickets) || 0);
+  if (diamonds < 0 || gold < 0 || tickets < 0 || diamonds + gold + tickets <= 0) {
+    return { ok: false, err: '活动奖励类型未配置' };
+  }
+  if (diamonds > 0) Gift.grantExpirable(id, Math.min(1000000, diamonds));
+  if (gold > 0) {
+    const p = profile(id);
+    p.gold = Math.min(999999999, (Number(p.gold) || 0) + Math.min(100000000, gold));
+  }
+  if (tickets > 0) {
+    const p = profile(id);
+    p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + Math.min(20, tickets));
+  }
+  store.saveSoon();
+  return { ok: true, diamonds, gold, tickets, wallet: Gift.view(id) };
+}
+function consumeFreeGift(id, count) {
+  const n = Math.trunc(Number(count) || 0), p = profile(id);
+  if (!Number.isInteger(n) || n < 1 || n > 99) return { ok: false, err: '免费礼物数量无效' };
+  if ((Number(p.freeGiftTickets) || 0) < n) return { ok: false, err: '免费礼物券不足，请先完成每日任务' };
+  p.freeGiftTickets -= n;
+  store.saveSoon();
+  return { ok: true, tickets: p.freeGiftTickets };
+}
+
+// 陪伴房离开时调用：joinedAt 在 server.js 计算，客户端没有可控的计时入口。
+function companionSessionEnd(uid, roomId, durationSec, peerIds) {
+  const id = String(uid || '');
+  const peers = Array.isArray(peerIds) ? peerIds.map(String).filter(x => x && x !== id && !x.startsWith('bot_')) : [];
+  const seconds = Math.max(0, Math.min(24 * 3600, Math.floor(Number(durationSec) || 0)));
+  if (!id || !roomId || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds)
+    return { ok: true, eligible: false, seconds, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
+  const p = profile(id), day = taskDayKey();
+  const claimed = p.companionRewards[day] || (p.companionRewards[day] = {});
+  const rewards = [];
+  for (const milestone of COMPANION_MILESTONES) {
+    if (seconds < milestone.seconds || claimed[milestone.id]) continue;
+    claimed[milestone.id] = { at: Date.now(), roomId: String(roomId), partner: peers[0] };
+    const g = Gift.grantExpirable(id, milestone.reward);
+    const reward = { id: milestone.id, name: milestone.name, item: milestone.item,
+      diamonds: milestone.reward, expirable: g.expirable, expireAt: g.expireAt };
+    if (milestone.frame) {
+      const frame = { id: milestone.frame, name: milestone.item, type: 'frame', expiresAt: Date.now() + COMPANION_FRAME_TTL_MS };
+      p.temporaryAssets[milestone.frame] = frame;
+      reward.asset = frame;
+    }
+    rewards.push(reward);
+    missionTick(id, milestone.id, 1);
+    if (milestone.id === 'companion5') touchActivity(id, 5);
+    else touchActivity(id, 2);
+  }
+  if (rewards.length) {
+    p.companionDays = (Number(p.companionDays) || 0) + 1;
+    familyTaskTick(id, 'companion', 1);
+    store.saveSoon();
+  }
+  return { ok: true, eligible: true, seconds, roomId: String(roomId),
+    partner: PublicId.publicIdOf(store, peers[0]), rewards,
+    next: COMPANION_MILESTONES.find(x => seconds < x.seconds)?.seconds || null };
 }
 
 // ---------------------------------------------------------------- 粉丝团
@@ -345,7 +1395,11 @@ function fansSign(roomId, uid) {
 }
 function fansRank(roomId) {
   const f = P().fans[String(roomId)] || {};
-  return Object.entries(f).map(([uid, v]) => ({ uid, points: v.points, label: v.label }))
+  return Object.entries(f).map(([uid, v]) => {
+    const p = store.getProfile(uid) || {};
+    return { publicId: PublicId.publicIdOf(store, uid), name: String(p.name || '玩家').slice(0, 16),
+      avatar: String(p.avatar || ''), points: v.points, label: v.label };
+  })
     .sort((a, b) => b.points - a.points).slice(0, 20);
 }
 
@@ -416,20 +1470,192 @@ function mentorLevel(exp) { return levelOf([0, 100, 300, 700, 1500], exp); }
 function familyCreate(hostId, name) {
   const nm = String(name || '').trim();
   if (nm.length < 2 || nm.length > 8) return { err: '家族名需2-8字' };
+  if (familyOf(hostId)) return { err: '你已经加入联盟，不能重复创建' };
   if (!profile(hostId).noble) return { err: '需要开通贵族才能创建家族' };
   const id = 'f' + Date.now().toString(36);
-  P().families[id] = { id, name: nm, host: String(hostId), members: [String(hostId)], gold: 0, active: 0 };
+  P().families[id] = { id, name: nm, host: String(hostId), members: [String(hostId)], gold: 0, coins: 0, active: 0 };
+  familyTaskState(id);
   store.saveSoon();
   return { ok: true, id, name: nm };
 }
 function familyJoin(familyId, uid) {
   const f = P().families[String(familyId)];
   if (!f) return { err: '家族不存在' };
+  if (familyOf(uid)) return { err: '你已经加入其他联盟' };
   if (f.members.includes(String(uid))) return { err: '已在家族中' };
   if (f.members.length >= 20) return { err: '家族已满' };
   f.members.push(String(uid));
+  familyTaskState(f.id);
   store.saveSoon();
   return { ok: true, id: f.id, name: f.name, members: f.members.length };
+}
+
+function familyMessageView(message) {
+  const from = String(message && message.from || '');
+  const p = store.getProfile(from) || {};
+  return {
+    messageId: String(message && message.messageId || ''),
+    fromPublicId: PublicId.publicIdOf(store, from),
+    fromName: String(p.name || '玩家').slice(0, 16),
+    fromAvatar: String(p.avatar || ''),
+    text: String(message && message.text || '').slice(0, 200),
+    at: Number(message && message.at) || 0,
+  };
+}
+
+function familyChatHistory(familyId, uid) {
+  const f = P().families[String(familyId)], user = String(uid || '');
+  if (!f || !Array.isArray(f.members) || !f.members.includes(user)) return { err: '你不在这个联盟中' };
+  if (!Array.isArray(f.messages)) f.messages = [];
+  return { ok: true, familyId: f.id,
+    messages: f.messages.slice(-80).map(familyMessageView), family: familyView(f.id, user) };
+}
+
+function familyChatSend(uid, rawText, clientMessageId) {
+  const user = String(uid || ''), f = familyOf(user);
+  if (!f) return { err: '请先加入联盟' };
+  const text = String(rawText || '').trim().slice(0, 200);
+  if (!text) return { err: '消息不能为空' };
+  const now = Date.now();
+  const recent = (familyChatHits.get(user) || []).filter(x => now - x < 10000);
+  if (recent.length >= 10) {
+    familyChatHits.set(user, recent);
+    return { err: '发送太快了，请稍后再试', code: 'rate_limited' };
+  }
+  recent.push(now); familyChatHits.set(user, recent);
+  const checked = ContentPolicy.evaluate(text);
+  if (checked.action !== 'allow') {
+    const risk = checked.action === 'block' ? 'high' : 'review';
+    security.record(checked.action === 'block' ? 'content_policy_blocked' : 'content_policy_review',
+      checked.action === 'block' ? 'critical' : 'warn', null, {
+        uid: user, target: `family:${f.id}`, channel: 'family_chat',
+        category: checked.category, length: checked.length, digest: checked.digest,
+      });
+    store.addReport(user, `family:${f.id}`, `内容安全：${checked.reason}`, '联盟群聊内容审核', {
+      orgId: process.env.KM_ORG_ID || 'kaimaila', category: checked.category,
+      source: 'content_policy', risk,
+    });
+    return { err: checked.userMessage, code: checked.action === 'block' ? 'content_blocked' : 'content_review' };
+  }
+  if (!Array.isArray(f.messages)) f.messages = [];
+  const key = String(clientMessageId || '').trim().slice(0, 80);
+  if (key) {
+    const old = f.messages.find(x => x && x.from === user && x.clientMessageId === key);
+    if (old) return { ok: true, duplicate: true, familyId: f.id, message: familyMessageView(old) };
+    if (f.messages.some(x => x && x.clientMessageId === key && x.from !== user)) return { err: '消息编号已被占用' };
+  }
+  const message = {
+    messageId: 'fc_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex'),
+    clientMessageId: key, from: user, text: checked.displayText, at: now,
+  };
+  f.messages.push(message);
+  if (f.messages.length > 200) f.messages.splice(0, f.messages.length - 200);
+  store.saveSoon();
+  return { ok: true, familyId: f.id, message: familyMessageView(message) };
+}
+
+function familyOf(uid) {
+  const id = String(uid || '');
+  return Object.values(P().families || {}).find(f => f && Array.isArray(f.members) && f.members.includes(id)) || null;
+}
+function familyTaskState(familyId) {
+  const id = String(familyId || ''), day = taskDayKey();
+  const all = P().familyTasks || (P().familyTasks = {});
+  let s = all[id] || (all[id] = { day, coins: 0, signins: {}, members: {}, spins: 0 });
+  if (s.day !== day) {
+    s.day = day; s.signins = {}; s.members = {};
+  }
+  if (!s.signins || typeof s.signins !== 'object') s.signins = {};
+  if (!s.members || typeof s.members !== 'object') s.members = {};
+  s.coins = Math.max(0, Number(s.coins || 0));
+  s.spins = Math.max(0, Number(s.spins || 0));
+  return s;
+}
+function familyTaskTick(uid, action, n) {
+  const f = familyOf(uid);
+  if (!f) return null;
+  const state = familyTaskState(f.id), user = String(uid), delta = Math.max(0, Math.min(20, Math.floor(Number(n) || 1)));
+  const member = state.members[user] || (state.members[user] = { done: {}, claimed: {} });
+  if (!member.done || typeof member.done !== 'object') member.done = {};
+  if (!member.claimed || typeof member.claimed !== 'object') member.claimed = {};
+  const task = FAMILY_TASKS.find(x => x.id === String(action));
+  if (!task) return null;
+  const before = Number(member.done[task.id]) || 0;
+  member.done[task.id] = Math.min(task.target, before + delta);
+  if (member.done[task.id] >= task.target && !member.claimed[task.id]) {
+    member.claimed[task.id] = Date.now();
+    state.coins = Math.min(999999, state.coins + task.coins);
+  }
+  store.saveSoon();
+  return { familyId: f.id, taskId: task.id, progress: member.done[task.id], target: task.target, coins: state.coins };
+}
+function familySign(familyId, uid) {
+  const f = P().families[String(familyId)], user = String(uid || '');
+  if (!f || !f.members.includes(user)) return { err: '你不在这个联盟中' };
+  const s = familyTaskState(f.id);
+  if (s.signins[user]) return { err: '今天已经签到过了' };
+  s.signins[user] = Date.now();
+  familyTaskTick(user, 'sign', 1);
+  missionTick(user, 'familySign', 1);
+  touchActivity(user, 2);
+  store.saveSoon();
+  return familyView(f.id, user);
+}
+function familyView(familyId, uid) {
+  const f = P().families[String(familyId)], user = String(uid || '');
+  if (!f) return null;
+  const s = familyTaskState(f.id), member = s.members[user] || { done: {}, claimed: {} };
+  const signedCount = f.members.filter(x => !!s.signins[x]).length;
+  // 联盟是关系网的一部分，但终端不需要知道内部 UID。只返回公开开麦号、昵称、
+  // 头像和今日签到状态；host/memberIds 永远不出服务端边界。
+  const memberList = f.members.slice(0, 20).map(memberId => {
+    const p = store.getProfile(memberId) || {};
+    return {
+      publicId: PublicId.publicIdOf(store, memberId),
+      name: String(p.name || '玩家').slice(0, 16),
+      avatar: String(p.avatar || ''),
+      isHost: String(memberId) === String(f.host),
+      signedToday: !!s.signins[memberId],
+    };
+  });
+  return { id: f.id, name: f.name, hostPublicId: PublicId.publicIdOf(store, f.host),
+    members: f.members.length, memberList,
+    coins: s.coins, signedCount, requiredSignins: Math.max(1, Math.ceil(f.members.length * 0.5)),
+    signedToday: !!s.signins[user],
+    tasks: FAMILY_TASKS.map(t => ({ ...t, progress: Math.min(t.target, Number(member.done[t.id]) || 0),
+      claimed: !!member.claimed[t.id], done: (Number(member.done[t.id]) || 0) >= t.target })),
+    spin: { cost: FAMILY_SPIN_COST, eligible: signedCount >= Math.max(1, Math.ceil(f.members.length * 0.5)) && s.coins >= FAMILY_SPIN_COST,
+      odds: FAMILY_SPIN_REWARDS.map(x => ({ id: x.id, name: x.name, bps: x.bps })) } };
+}
+function familyHome(uid) {
+  const f = familyOf(uid);
+  return f ? familyView(f.id, uid) : null;
+}
+function familySpin(familyId, uid) {
+  const f = P().families[String(familyId)], user = String(uid || '');
+  if (!f || !f.members.includes(user)) return { err: '你不在这个联盟中' };
+  const s = familyTaskState(f.id), required = Math.max(1, Math.ceil(f.members.length * 0.5));
+  const signedCount = f.members.filter(x => !!s.signins[x]).length;
+  if (signedCount < required) return { err: `今日签到人数不足，需要${required}人` };
+  if (s.coins < FAMILY_SPIN_COST) return { err: '联盟币不足，请先完成联盟任务' };
+  s.coins -= FAMILY_SPIN_COST;
+  const roll = crypto.randomInt(10000);
+  let cursor = 0, reward = FAMILY_SPIN_REWARDS[FAMILY_SPIN_REWARDS.length - 1];
+  for (const item of FAMILY_SPIN_REWARDS) { cursor += item.bps; if (roll < cursor) { reward = item; break; } }
+  let granted = {};
+  if (reward.kind === 'diamonds') {
+    const g = Gift.grantExpirable(user, reward.amount);
+    granted = { expirable: g.expirable, expireAt: g.expireAt };
+  } else if (reward.kind === 'tickets') {
+    const p = profile(user); p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + reward.amount);
+    granted = { tickets: p.freeGiftTickets };
+  } else if (reward.kind === 'badge') {
+    const p = profile(user);
+    p.temporaryAssets.family_badge = { id: 'family_badge', name: '联盟徽章', type: 'badge', expiresAt: Date.now() + reward.amount };
+    granted = { asset: p.temporaryAssets.family_badge };
+  }
+  s.spins += 1; store.saveSoon();
+  return { ok: true, reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, ...granted, family: familyView(f.id, user) };
 }
 
 // ---------------------------------------------------------------- 守护
@@ -444,14 +1670,20 @@ function guardSet(from, to, days) {
   const k = key2(from, to);
   const g = P().guards[k] || (P().guards[k] = { from: String(from), to: String(to), until: 0 });
   g.until = Math.max(g.until, Date.now()) + d * 86400000;
-  require('./cloud_store').upsertWallet(from, w);
+  Gift.recordLedger({ uid: from, bucket: 'wallet', delta: -cost,
+    reference: `guard:${from}:${to}:${g.until}`, kind: 'guard_purchase', counterpartUid: to,
+    meta: { days: d } });
+  require('./persistence').upsertWallet(from, w);
   store.saveSoon();
   return { ok: true, until: g.until, cost };
 }
 function guardView(uid) {
   const list = [];
   for (const g of Object.values(P().guards)) {
-    if (g.until > Date.now() && (g.from === String(uid) || g.to === String(uid))) list.push(g);
+    if (g.until > Date.now() && (g.from === String(uid) || g.to === String(uid))) {
+      list.push({ fromPublicId: PublicId.publicIdOf(store, g.from),
+        toPublicId: PublicId.publicIdOf(store, g.to), until: Number(g.until) || 0 });
+    }
   }
   return list;
 }
@@ -481,8 +1713,11 @@ function nobleOpen(id) {
   if (w.diamonds < NOBILITY.price) return { err: '钻石不足，需' + NOBILITY.price };
   w.diamonds -= NOBILITY.price;
   p.noble = true;
+  p.nobleExp = Math.max(Number(p.nobleExp) || 0, NOBILITY.price);
   p.sign.cards = Math.min(10, p.sign.cards + 2);
-  require('./cloud_store').upsertWallet(id, w);
+  Gift.recordLedger({ uid: id, bucket: 'wallet', delta: -NOBILITY.price,
+    reference: `noble:${id}:${p.nobleExp}`, kind: 'noble_purchase' });
+  require('./persistence').upsertWallet(id, w);
   store.saveSoon();
   return { ok: true, diamonds: w.diamonds, signCards: p.sign.cards };
 }
@@ -490,37 +1725,98 @@ function nobleOpen(id) {
 module.exports = {
   // 配置/工具
   VIP_LEVELS, POP_LEVELS, GLORY_LEVELS, ROOM_LEVELS, INTIMACY_DEGREE, DEGREE_NAME,
+  NOBILITY_LEVELS,
   TITLES, levelOf, nextOf, dayKey, key2,
   // 档案/经济
-  profile, viewProfile, touchActivity, exchange,
+  profile, viewProfile, publicProfile, touchActivity, exchange,
   // 亲密
-  intimacy, addIntimacy, relationView, signinRoom,
+  intimacy, addIntimacy, relationView, relationshipView, relationshipLinks, signinRoom,
+  relationshipApplication, relationshipAccept, relationshipReject,
+  weddingCreate, weddingInvite, weddingRespond, weddingStart, weddingForUser,
+  // 关系资产
+  ringCatalogView, ringBuy, ringBind, ringUpgrade, ringInventoryView, giftRingDrop, relationshipSummary,
+  // 装扮资产
+  assetCatalogView, assetInventoryView, assetBuy, assetWear,
+  roomLike, roomLikeView,
+  roomStatsView, roomGiftEvent, roomRedPacketsView, redPacketOpen,
+  roomActivityPush, roomActivityView,
+  roomLikeChestView, roomLikeChestStart, roomLikeChestClaim,
   // 房间等级
   roomLevel, addRoomExp, roomLevelView, roomBenefits,
   // 签到 / 任务
   signDo, signReSign, tomorrowReward, chestProgress, chestClaim, taskDayKey,
   mentorAccept,
-  missionsView, missionTick, missionClaim, DAILY_MISSIONS,
+  missionsView, missionTick, missionClaim, DAILY_MISSIONS, RANDOM_MISSIONS,
+  companionSessionEnd, COMPANION_MILESTONES, freeGiftClaim, consumeFreeGift,
   // 粉丝团
   fansJoin, fansSign, fansRank,
   // 师徒
   mentorApply, mentorComplete, mentorLevel,
   // 家族
-  familyCreate, familyJoin,
+  familyCreate, familyJoin, familyOf, familyHome, familySign, familySpin,
+  familyChatHistory, familyChatSend,
+  familyTaskTick, FAMILY_TASKS, FAMILY_SPIN_REWARDS,
+  grantActivityReward,
   // 守护
   guardSet, guardView,
   // 称号
   titleWear, titleGrant,
   // 贵族
   nobleOpen,
+  attachActivityEngine,
   makeHandler,
 };
 
+function attachActivityEngine(engine) { activityEngine = engine || null; }
+
 // ---------------------------------------------------------------- 协议处理器
-function makeHandler(rooms) {
+function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
+  if (injectedActivityEngine) activityEngine = injectedActivityEngine;
+  const ensureCeremonyRoom = options && typeof options.ensureWeddingRoom === 'function'
+    ? options.ensureWeddingRoom : null;
   return function handlePlatform(ws, s, m) {
     const send = (o) => ws.send(JSON.stringify(o));
+    const broadcastFamilyMessage = (familyId, message) => {
+      const f = P().families[String(familyId)];
+      if (!f || !Array.isArray(f.members) || !sessions || !sessions.values) return;
+      const payload = JSON.stringify({ t: 'family_chat_message', familyId: String(f.id), message });
+      for (const member of sessions.values()) {
+        if (f.members.includes(String(member.id)) && member.ws && member.ws.readyState === 1) {
+          try { member.ws.send(payload); } catch (_) { }
+        }
+      }
+    };
+    // 公开资料/关系入口优先使用开麦号；uid 只为旧客户端兼容，绝不作为新的客户端读模型字段。
+    const targetUser = () => {
+      const publicId = String(m.publicId || m.targetPublicId || m.toPublicId || '').trim();
+      if (publicId) return PublicId.lookup(store, publicId) || '';
+      return String(m.uid || '').trim();
+    };
     switch (m.t) {
+      case 'activity_home': {
+        const activities = activityEngine ? activityEngine.home(s.id, { tenantId: 'kaimaila' }) : [];
+        send({ t: 'activity_home', activities, count: activities.length });
+        return true;
+      }
+      case 'activity_get': {
+        const view = activityEngine ? activityEngine.publicSnapshot(s.id, String(m.activityId || '')) : null;
+        send(view ? { t: 'activity_get', ...view } : { t: 'err', code: 'activity_not_found', msg: '活动不存在或已结束' });
+        return true;
+      }
+      case 'activity_claim': {
+        if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
+        const r = activityEngine.claim(s.id, String(m.activityId || ''), String(m.taskId || ''));
+        send(r.err ? { t: 'err', code: 'activity_claim_failed', msg: r.err }
+          : { t: 'activity_claim_ok', activityId: m.activityId, taskId: m.taskId, ...r });
+        return true;
+      }
+      case 'activity_draw': {
+        if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
+        const r = activityEngine.draw(s.id, String(m.activityId || ''));
+        send(r.err ? { t: 'err', code: 'activity_draw_failed', msg: r.err }
+          : { t: 'activity_draw_ok', activityId: m.activityId, ...r });
+        return true;
+      }
       case 'platform_home': { // 一次性拉全部身份数据，客户端进入即刷新
         send({ t: 'platform_home',
           profile: viewProfile(s.id),
@@ -528,6 +1824,7 @@ function makeHandler(rooms) {
           guards: guardView(s.id),
           fans: s.roomId ? { rank: fansRank(s.roomId), mine: (P().fans[String(s.roomId)] || {})[String(s.id)] || null } : null,
           missions: missionsView(s.id),
+          family: familyHome(s.id),
           chest: chestProgress(s.id),
           tomorrowReward: tomorrowReward(s.id),
         });
@@ -549,13 +1846,241 @@ function makeHandler(rooms) {
         return true;
       }
       case 'intimacy_get': {
-        const to = String(m.uid || '');
-        send({ t: 'intimacy', uid: to, ...relationView(s.id, to) });
+        const to = targetUser();
+        send({ t: 'intimacy', publicId: PublicId.publicIdOf(store, to), ...relationView(s.id, to) });
         return true;
       }
       case 'intimacy_signin': {
-        const r = signinRoom(s.id, String(m.uid || ''));
+        const r = signinRoom(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'intimacy_signin_ok', ...r });
+        return true;
+      }
+      case 'relationship_get': {
+        const uid = targetUser();
+        send({ t: 'relationship', publicId: PublicId.publicIdOf(store, uid), ...relationshipView(s.id, uid) });
+        return true;
+      }
+      case 'relationship_apply': {
+        const uid = targetUser(), type = String(m.type || '');
+        const r = relationshipApplication(s.id, uid, type);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_apply_ok', publicId: PublicId.publicIdOf(store, uid), type, ...r });
+        if (r.ok) store.notify(uid, 'relationship_apply', {
+          fromPublicId: PublicId.publicIdOf(store, s.id), type, at: Date.now() });
+        return true;
+      }
+      case 'relationship_accept': {
+        const uid = targetUser();
+        const r = relationshipAccept(s.id, uid);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_accept_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+        return true;
+      }
+      case 'relationship_reject': {
+        const uid = targetUser();
+        const r = relationshipReject(s.id, uid);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_reject_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+        return true;
+      }
+      case 'auction_list': {
+        const requestedStatus = String(m.status || '').trim().toUpperCase();
+        const status = ['ACTIVE', 'SETTLED'].includes(requestedStatus) ? requestedStatus : '';
+        send({ t: 'auction_list', auctions: RelationAuction.list(status ? { status } : {}) });
+        return true;
+      }
+      case 'auction_get': {
+        const auction = RelationAuction.getPublic(m.auctionId);
+        send(auction ? { t: 'auction', auction } : { t: 'err', msg: '关系拍卖不存在' });
+        return true;
+      }
+      case 'auction_bid': {
+        const r = RelationAuction.bid(s.id, m.auctionId, m.amount, m.clientOrderId);
+        send(r.err ? { t: 'err', code: 'auction_bid_failed', msg: r.err, auction: r.auction, wallet: r.wallet } : { t: 'auction_bid_ok', ...r });
+        return true;
+      }
+      case 'auction_claim': {
+        const r = RelationAuction.claim(s.id, m.auctionId);
+        send(r.err ? { t: 'err', code: 'auction_claim_failed', msg: r.err } : { t: 'auction_claim_ok', ...r });
+        return true;
+      }
+      case 'auction_offer_respond': {
+        const r = RelationAuction.respond(s.id, m.auctionId, m.accept !== false, ({ winnerUid, targetUid, relationType }) => {
+          // CP/兄弟仍复用原有互关、亲密和“一人一段”的关系规则；
+          // 拍卖只提供邀请来源，不能绕过这些约束。其它关系类型先完成
+          // 服务端同意凭证，后续由对应领域模块继续消费该凭证。
+          if (!['cp', 'brother'].includes(relationType)) return { ok: true, consented: true };
+          const applied = relationshipApplication(winnerUid, targetUid, relationType);
+          if (!applied.ok) return applied;
+          const accepted = relationshipAccept(targetUid, winnerUid);
+          return accepted.ok ? { ok: true, relationship: accepted.view } : accepted;
+        });
+        send(r.err ? { t: 'err', code: 'auction_offer_failed', msg: r.err } : { t: 'auction_offer_respond_ok', ...r });
+        return true;
+      }
+      case 'wedding_get':
+        send({ t: 'wedding', weddings: weddingForUser(s.id) });
+        return true;
+      case 'wedding_create': {
+        const partner = m.publicId ? PublicId.lookup(store, m.publicId) : String(m.uid || '');
+        const r = weddingCreate(s.id, partner);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_create_ok', ...r });
+        return true;
+      }
+      case 'wedding_invite': {
+        const target = m.publicId ? PublicId.lookup(store, m.publicId) : String(m.uid || '');
+        const r = weddingInvite(s.id, m.weddingId, target, m.role);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_invite_ok', ...r });
+        return true;
+      }
+      case 'wedding_respond': {
+        const r = weddingRespond(s.id, m.weddingId, m.accept !== false);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_respond_ok', ...r });
+        return true;
+      }
+      case 'wedding_start': {
+        const r = weddingStart(s.id, m.weddingId);
+        if (r.ok && ensureCeremonyRoom) {
+          try { ensureCeremonyRoom(r.wedding); } catch (_) { /* 不把服务端细节泄露给客户端 */ }
+        }
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'wedding_start_ok', ...r });
+        return true;
+      }
+      case 'ring_catalog':
+        send({ t: 'ring_catalog', ...ringCatalogView() });
+        return true;
+      case 'ring_inventory':
+        send({ t: 'ring_inventory', ...ringInventoryView(s.id) });
+        return true;
+      case 'ring_buy': {
+        const r = ringBuy(s.id, m.skuId);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_buy_ok', ...r });
+        return true;
+      }
+      case 'ring_bind': {
+        const r = ringBind(s.id, m.ringId, targetUser());
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_bind_ok', ...r });
+        return true;
+      }
+      case 'ring_upgrade': {
+        const r = ringUpgrade(s.id, m.ringId, targetUser());
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_upgrade_ok', ...r });
+        return true;
+      }
+      case 'asset_catalog':
+        send({ t: 'asset_catalog', ...assetCatalogView(s.id) });
+        return true;
+      case 'asset_inventory':
+        send({ t: 'asset_inventory', ...assetInventoryView(s.id) });
+        return true;
+      case 'asset_buy': {
+        const r = assetBuy(s.id, m.assetId);
+        send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r });
+        return true;
+      }
+      case 'asset_wear': {
+        const r = assetWear(s.id, m.slot, m.assetId);
+        send(r.err ? { t: 'err', code: 'asset_wear_failed', msg: r.err } : { t: 'asset_wear_ok', ...r });
+        return true;
+      }
+      case 'room_like': {
+        const rid = String(s.roomId || '');
+        const roomCheck = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!roomCheck || !roomCheck.members.has(s.id)) {
+          send({ t: 'err', msg: '请先进入房间再点赞' });
+          return true;
+        }
+        const r = roomLike(rid, s.id);
+        if (r.err) { send({ t: 'err', msg: r.err }); return true; }
+        const room = roomCheck;
+        if (room) {
+          room.broadcast({ t: 'room_likes', roomId: rid, likes: r.likes, room: r.room });
+          room.broadcast({ t: 'room_level', roomId: rid, ...roomLevelView(rid) });
+          const event = roomActivityPush(rid, 'like', {
+            actor: s.id, text: `${s.name || '玩家'} 为房间点亮了赞`, value: 1,
+          });
+          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+          if (r.levelUp) {
+            const levelEvent = roomActivityPush(rid, 'room_level_up', {
+              actor: s.id, text: `房间升级到 Lv.${r.room.level}`, value: r.room.level,
+            });
+            if (levelEvent) room.broadcast({ t: 'room_activity_event', roomId: rid, event: levelEvent });
+          }
+        }
+        send({ t: 'room_like_ok', ...r });
+        return true;
+      }
+      case 'room_like_chest_start': {
+        const rid = String(s.roomId || ''), room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) { send({ t: 'err', msg: '请先进入房间' }); return true; }
+        if (!room.isModerator(s.id)) { send({ t: 'err', msg: '只有房主或管理员能发点赞宝箱' }); return true; }
+        const r = roomLikeChestStart(rid, s.id, roomLevel(rid).level);
+        if (r.err) send({ t: 'err', msg: r.err });
+        else {
+          send({ t: 'room_like_chest_start_ok', ...r });
+          room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
+          const event = roomActivityPush(rid, 'like_chest_start', {
+            actor: s.id, text: `${s.name || '房间管理员'} 发起了点赞宝箱`, value: r.chest && r.chest.rewardTotal,
+          });
+          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+        }
+        return true;
+      }
+      case 'room_like_chest_claim': {
+        const rid = String(s.roomId || ''), room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) { send({ t: 'err', msg: '请先进入房间' }); return true; }
+        const r = roomLikeChestClaim(rid, s.id);
+        if (r.err) send({ t: 'err', msg: r.err });
+        else {
+          send({ t: 'room_like_chest_claim_ok', ...r });
+          room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
+          const event = roomActivityPush(rid, 'like_chest_claim', {
+            actor: s.id, text: `${s.name || '玩家'} 领取了点赞宝箱`,
+          });
+          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+        }
+        return true;
+      }
+      case 'room_like_chest': {
+        const rid = String(s.roomId || ''), room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) { send({ t: 'err', msg: '请先进入房间' }); return true; }
+        send({ t: 'room_like_chest', roomId: rid, chest: roomLikeChestView(rid) });
+        return true;
+      }
+      case 'room_activity': {
+        const rid = String(s.roomId || '');
+        const room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) {
+          send({ t: 'err', msg: '请先进入房间再查看房间动态' });
+          return true;
+        }
+        send({ t: 'room_activity', roomId: rid, items: roomActivityView(rid) });
+        return true;
+      }
+      case 'room_stats': {
+        const rid = String(s.roomId || '');
+        const room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) {
+          send({ t: 'err', msg: '请先进入房间再查看房间数据' });
+          return true;
+        }
+        send({ t: 'room_stats', ...roomStatsView(rid, [...room.members.keys()]) });
+        return true;
+      }
+      case 'red_packet_open': {
+        const rid = String(s.roomId || '');
+        const room = rooms && rooms.get ? rooms.get(rid) : null;
+        if (!room || !room.members.has(s.id)) {
+          send({ t: 'err', msg: '请先进入房间再抢红包' });
+          return true;
+        }
+        const r = redPacketOpen(s.id, m.packetId, rid);
+        if (r.err) send({ t: 'err', msg: r.err });
+        else {
+          send({ t: 'red_packet_open_ok', ...r });
+          room.broadcast({ t: 'room_red_packet', roomId: rid, packet: r.packet });
+          const event = roomActivityPush(rid, 'red_packet_open', {
+            actor: s.id, text: `${s.name || '玩家'} 抢到了火箭红包`,
+          });
+          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+        }
         return true;
       }
       case 'room_level': {
@@ -587,19 +2112,53 @@ function makeHandler(rooms) {
         send({ t: 'fans_rank', rank: fansRank(s.roomId || String(m.roomId || '')) });
         return true;
       }
+      case 'free_gift_claim': {
+        const r = freeGiftClaim(s.id);
+        send(r.err ? { t: 'err', msg: r.err, tickets: r.tickets } : { t: 'free_gift_claim_ok', ...r });
+        return true;
+      }
+      case 'family_home': {
+        send({ t: 'family_home', family: familyHome(s.id) });
+        return true;
+      }
+      case 'family_sign': {
+        const r = familySign(String(m.familyId || (familyOf(s.id) || {}).id || ''), s.id);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_sign_ok', family: r });
+        return true;
+      }
+      case 'family_spin': {
+        const r = familySpin(String(m.familyId || (familyOf(s.id) || {}).id || ''), s.id);
+        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_spin_ok', ...r });
+        return true;
+      }
+      case 'family_chat_history': {
+        const familyId = String(m.familyId || (familyOf(s.id) || {}).id || '');
+        const r = familyChatHistory(familyId, s.id);
+        send(r.err ? { t: 'err', code: 'family_chat_failed', msg: r.err } : { t: 'family_chat_history', ...r });
+        return true;
+      }
+      case 'family_chat_send': {
+        const r = familyChatSend(s.id, m.text, m.clientMessageId);
+        if (r.err) send({ t: 'err', code: r.code || 'family_chat_failed', msg: r.err });
+        else {
+          send({ t: 'family_chat_send_ok', familyId: r.familyId, messageId: r.message.messageId, duplicate: !!r.duplicate });
+          broadcastFamilyMessage(r.familyId, r.message);
+        }
+        return true;
+      }
       case 'mentor_apply': {
-        const r = mentorApply(s.id, String(m.uid || ''));
+        const r = mentorApply(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_apply_ok', ...r });
         return true;
       }
       case 'mentor_accept': {
-        // 只认当前会话自己的 uid，师父不能代徒弟点同意
-        const r = mentorAccept(s.id, String(m.uid || ''));
+        // 只认当前会话自己的身份，师父不能代徒弟点同意。
+        const r = mentorAccept(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_accept_ok', ...r });
         return true;
       }
       case 'mentor_complete': {
-        const r = mentorComplete(s.id, String(m.uid || ''));
+        const r = mentorComplete(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_complete_ok', ...r });
         return true;
       }
@@ -614,7 +2173,7 @@ function makeHandler(rooms) {
         return true;
       }
       case 'guard_set': {
-        const r = guardSet(s.id, String(m.uid || ''), m.days);
+        const r = guardSet(s.id, targetUser(), m.days);
         send(r.err ? { t: 'err', msg: r.err } : { t: 'guard_set_ok', ...r });
         return true;
       }
@@ -637,34 +2196,59 @@ function makeHandler(rooms) {
 events.on((type, p) => {
   try {
     if (type === 'gift') {
-      const { from, to, cost, count, roomId } = p;
+      const { from, to, cost, count, roomId, giftId } = p;
       // ① 身份沉淀：送礼人 VIP 经验、收礼人 人气
-      if (from) { const fp = profile(from); fp.vipExp += cost; fp.totalGiftSent += count; titleGrant(from, '送礼达人'); }
+      if (from) {
+        const fp = profile(from);
+        fp.vipExp += cost;
+        fp.totalGiftSent += count;
+        fp.giftValueSent = Math.min(999999999999, (Number(fp.giftValueSent) || 0) + Math.max(0, Number(cost) || 0));
+        fp.giftSent[giftId] = (Number(fp.giftSent[giftId]) || 0) + count;
+        if (fp.noble) fp.nobleExp = (Number(fp.nobleExp) || NOBILITY.price) + cost;
+        titleGrant(from, '送礼达人');
+      }
       if (to && to !== from) {
         const tp = profile(to);
+        tp.giftReceived[giftId] = (Number(tp.giftReceived[giftId]) || 0) + count;
         // 倍率真实作用于收礼人气（与麦位展示的 1.2/1.1 一致），不改变送礼人扣款金额
         const mult = tp.noble ? 1.2 : levelOf(POP_LEVELS, tp.popularity) >= 5 ? 1.1 : 1.0;
         tp.popularity += Math.round(cost * mult);
+        tp.giftValueReceived = Math.min(999999999999, (Number(tp.giftValueReceived) || 0) + Math.max(0, Number(cost) || 0));
         tp.totalGiftRecv += count; titleGrant(to, '人气王');
       }
-      // ② 房间经验：1钻=1贡献值
-      if (roomId) addRoomExp(roomId, cost);
-      // ③ 关系资产：亲密值 + 活跃
+      // ② 房间经验：1钻=1贡献值；升级结果挂到同一服务端事件，供房间动态流消费。
+      if (roomId) {
+        const roomProgress = addRoomExp(roomId, cost);
+        if (roomProgress && roomProgress.levelUp) p.roomLevelUp = roomProgress.room;
+      }
+      // ③ 房间经营账本：礼物贡献、房间榜单，以及达到等级后由服务端创建火箭红包。
+      if (roomId) p.rocket = roomGiftEvent(roomId, from, to, cost, giftId);
+      // ④ 关系资产：亲密值 + 活跃
       if (from && to && to !== from) addIntimacy(from, to, Math.ceil(cost / 10), 'gift');
       touchActivity(from, Math.max(1, Math.floor(count / 2)));
+      familyTaskTick(from, 'gift', 1);
       if (from && to && to !== from) missionTick(from, 'gift3', 1); // 送礼任务
+      if (activityEngine && from) activityEngine.progressEvent(from, 'gift', p);
+      // ⑤ 特殊戒指/碎片：把掉落结果挂到同一事件对象，服务器可定向回传，客户端不能伪造。
+      p.ringDrop = giftRingDrop(from, to, giftId, count);
       store.saveSoon();
     } else if (type === 'chat') {
       touchActivity(p.from, 1);
       if (p.to && p.from !== p.to) {
         addIntimacy(p.from, p.to, 1, 'chat');
         missionTick(p.from, 'chat3', 1);
+        missionTick(p.from, 'chat5', 1);
+        familyTaskTick(p.from, 'chat', 1);
+        if (activityEngine) activityEngine.progressEvent(p.from, 'chat', p);
       }
     } else if (type === 'like') {
       touchActivity(p.to, 1);
       missionTick(p.from, 'like3', 1); // 给不同房间点赞计入任务
+      if (activityEngine && p.from) activityEngine.progressEvent(p.from, 'like', p);
     } else if (type === 'game_end') {
       touchActivity(p.uid, 5);
+      missionTick(p.uid, 'game1', 1);
+      if (activityEngine && p.uid) activityEngine.progressEvent(p.uid, 'game_end', p);
       if (p.win) titleGrant(p.uid, p.game === 'wolf' ? '狼人高手' : '方块之王');
     }
   } catch (e) {

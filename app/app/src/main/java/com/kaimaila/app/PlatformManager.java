@@ -22,7 +22,9 @@ public final class PlatformManager {
     public JSONArray guards = new JSONArray();          // 我的守护关系
     public JSONObject wallet = new JSONObject();        // 钻石钱包
     public JSONArray missions = new JSONArray();        // 每日任务
+    public JSONArray activities = new JSONArray();      // 运营活动（服务端读模型）
     public JSONObject chest = new JSONObject();         // 30天宝箱进度
+    public JSONObject family = new JSONObject();        // 当前联盟任务/签到/联盟币
     public int tomorrowReward = 0;                      // 明日签到奖励预览
 
     public interface Listener { void onPlatformData(); }
@@ -40,6 +42,22 @@ public final class PlatformManager {
     public void refresh() {
         send("platform_home", null);
         send("wallet_get", null);
+        send("activity_home", null);
+    }
+
+    public void activityGet(String activityId) {
+        try { send("activity_get", new JSONObject().put("activityId", activityId)); }
+        catch (Exception ignored) { }
+    }
+
+    public void activityClaim(String activityId, String taskId) {
+        try { send("activity_claim", new JSONObject().put("activityId", activityId).put("taskId", taskId)); }
+        catch (Exception ignored) { }
+    }
+
+    public void activityDraw(String activityId) {
+        try { send("activity_draw", new JSONObject().put("activityId", activityId)); }
+        catch (Exception ignored) { }
     }
 
     /** 领取每日任务奖励（服务端校验完成状态，奖励进限时钻桶） */
@@ -80,6 +98,7 @@ public final class PlatformManager {
                     JSONArray g = m.optJSONArray("guards"); if (g != null) guards = g;
                     JSONArray ms = m.optJSONArray("missions"); if (ms != null) missions = ms;
                     JSONObject c = m.optJSONObject("chest"); if (c != null) chest = c;
+                    JSONObject fy = m.optJSONObject("family"); if (fy != null) family = fy;
                     tomorrowReward = m.optInt("tomorrowReward", 0);
                     notifyListeners();
                     return true;
@@ -90,6 +109,19 @@ public final class PlatformManager {
                     notifyListeners();
                     return true;
                 }
+                case "activity_home": {
+                    JSONArray a = m.optJSONArray("activities");
+                    if (a != null) activities = a;
+                    notifyListeners();
+                    return true;
+                }
+                case "activity_get":
+                    notifyListeners();
+                    return true;
+                case "activity_claim_ok":
+                case "activity_draw_ok":
+                    refresh();
+                    return true;
                 case "wallet_exchange_ok": {
                     int gold = m.optInt("gold", 0);
                     try { profile.put("gold", gold); } catch (Exception ignored) { }
@@ -106,6 +138,7 @@ public final class PlatformManager {
                     return true;
                 }
                 case "chest_claim_ok":
+                case "free_gift_claim_ok":
                 case "sign_ok":
                 case "sign_resign_ok":
                 case "fans_join_ok":
@@ -117,6 +150,8 @@ public final class PlatformManager {
                 case "mentor_complete_ok":
                 case "family_create_ok":
                 case "family_join_ok":
+                case "family_sign_ok":
+                case "family_spin_ok":
                 case "intimacy_signin_ok": {
                     refresh(); // 关键资产变更后刷新，确保金币/等级/称号不滞后
                     return true;
@@ -152,6 +187,7 @@ public final class PlatformManager {
     public int roomLv() { return roomLevel.optInt("level", 0); }
     public int diamonds() { return wallet.optInt("diamonds", 0); }
     public int expirable() { return wallet.optInt("expirable", 0); }
+    public int giftIncomeDiamonds() { return wallet.optInt("giftIncomeDiamonds", 0); }
     public int totalDiamonds() { return diamonds() + expirable(); }
     public long expireAt() { return wallet.optLong("expireAt", 0); }
 
@@ -161,18 +197,22 @@ public final class PlatformManager {
     public void exchange(int diamonds) { try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)); } catch (Exception ignored) {} }
     public void fansJoin() { send("fans_join", null); }
     public void fansSign() { send("fans_sign", null); }
-    public void intimacyGet(String uid) { try { send("intimacy_get", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
-    public void intimacySignin(String uid) { try { send("intimacy_signin", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void intimacyGet(String publicId) { try { send("intimacy_get", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
+    public void intimacySignin(String publicId) { try { send("intimacy_signin", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
     public void titleWear(String zone, String title) {
         try { send("title_wear", new JSONObject().put("zone", zone).put("title", title)); } catch (Exception ignored) {}
     }
     public void nobleOpen() { send("noble_open", null); }
-    public void guardSet(String uid, int days) {
-        try { send("guard_set", new JSONObject().put("uid", uid).put("days", days)); } catch (Exception ignored) {}
+    public void guardSet(String publicId, int days) {
+        try { send("guard_set", new JSONObject().put("publicId", publicId).put("days", days)); } catch (Exception ignored) {}
     }
-    public void mentorApply(String uid) { try { send("mentor_apply", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
-    public void mentorAccept(String uid) { try { send("mentor_accept", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
-    public void mentorComplete(String uid) { try { send("mentor_complete", new JSONObject().put("uid", uid)); } catch (Exception ignored) {} }
+    public void mentorApply(String publicId) { try { send("mentor_apply", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
+    public void mentorAccept(String publicId) { try { send("mentor_accept", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
+    public void mentorComplete(String publicId) { try { send("mentor_complete", new JSONObject().put("publicId", publicId)); } catch (Exception ignored) {} }
     public void familyCreate(String name) { try { send("family_create", new JSONObject().put("name", name)); } catch (Exception ignored) {} }
     public void familyJoin(String id) { try { send("family_join", new JSONObject().put("familyId", id)); } catch (Exception ignored) {} }
+    public void claimFreeGift() { send("free_gift_claim", null); }
+    public void familyHome() { send("family_home", null); }
+    public void familySign() { send("family_sign", null); }
+    public void familySpin() { send("family_spin", null); }
 }

@@ -1,0 +1,10 @@
+{
+  "name": "开麦啦管理工作台",
+  "short_name": "开麦啦后台",
+  "lang": "zh-CN",
+  "start_url": "/ops.html",
+  "display": "standalone",
+  "background_color": "#081211",
+  "theme_color": "#0b1b19",
+  "description": "开麦啦真人客服、房间审核和运营管理工作台"
+}

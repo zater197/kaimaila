@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -39,7 +40,8 @@ import java.util.Random;
 public class TetrisActivity extends AppCompatActivity implements Net.Listener {
 
     // ---------------- 盘面常量 ----------------
-    static final int COLS = 10, ROWS = 20;
+    static final int COLS = 10, ROWS = 20;          // 默认（1v1/混战）列数
+    static final int COLS_2V2 = 20;                 // 2v2 共用地盘：格子翻倍
     private static final int[] ATTACK = {0, 0, 1, 2, 4};   // 消 n 行产生的垃圾行数
     private static final int[] SCORE_ADD = {0, 100, 300, 500, 800};
     private static final int MATCH_SECONDS = 300;          // 对战时长 5 分钟（显示用）
@@ -98,7 +100,9 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     }
 
     // ---------------- 游戏状态 ----------------
-    final int[][] board = new int[ROWS][COLS];   // 0 空，1-7 色块，8 白色攻击行
+    /** 当前列数：1v1/ffa=10，2v2=20（两人共用地盘、格子翻倍）。board 按最大列分配 */
+    int cols = COLS;
+    final int[][] board = new int[ROWS][COLS_2V2];   // 0 空，1-7 色块，8 白色攻击行
     int curType = -1, curRot = 0, curX = 3, curY = 0;
     int myColorIdx = 0;                          // 我的专属色下标
     boolean running = false, dead = false;
@@ -151,6 +155,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_tetris);
+        EdgeToEdgeHelper.apply(this);
         gameView = findViewById(R.id.gameView);
         nextView = findViewById(R.id.nextView);
         txtScore = findViewById(R.id.txtScore);
@@ -165,13 +170,15 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
 
         mode = getIntent().getStringExtra("mode");
         if (mode == null) mode = "ffa";
+        // 2v2：两人共用地盘，格子翻倍（10→20 列）
+        cols = "2v2".equals(mode) ? COLS_2V2 : COLS;
         parseRoster(getIntent().getStringExtra("players"));
         buildHeader();
 
         bindHoldButton(findViewById(R.id.btnLeft), () -> move(-1));
         bindHoldButton(findViewById(R.id.btnRight), () -> move(1));
-        // 软降：按住连发（先立即降一格，250ms 后每 60ms 一格）
-        bindHoldButton(findViewById(R.id.btnSoft), this::softDrop);
+        // 软降：按住连发，比左右更快（DAS 60ms / ARR 35ms）
+        bindHoldButton(findViewById(R.id.btnSoft), this::softDrop, 60, 35);
         findViewById(R.id.btnRot).setOnClickListener(v -> rotatePiece());
         findViewById(R.id.btnDrop).setOnClickListener(v -> hardDrop());
 
@@ -220,12 +227,12 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject p = arr.optJSONObject(i);
                 if (p == null) continue;
-                String id = p.optString("id");
+                String id = p.optString("publicId", p.optString("id"));
                 teamOf.put(id, p.optInt("team", 0));
                 colorOf.put(id, p.optInt("color", i % 4));
                 nameOf.put(id, p.optString("name"));
             }
-            String myId = Net.get().myId;
+            String myId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
             Integer c = colorOf.get(myId);
             myColorIdx = c == null ? 0 : c;
         } catch (Exception ignored) { }
@@ -235,7 +242,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     private void buildHeader() {
         llMyTeam.removeAllViews();
         llEnemy.removeAllViews();
-        String myId = Net.get().myId;
+        String myId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
         int myTeam = teamOf.containsKey(myId) ? teamOf.get(myId) : 0;
         boolean teamMode = !"ffa".equals(mode);
         for (Map.Entry<String, String> e : nameOf.entrySet()) {
@@ -269,7 +276,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         TextView nm = new TextView(ctx);
         nm.setText(name == null ? "" : name);
         nm.setTextColor(Color.WHITE);
-        nm.setTextSize(10);
+        nm.setTextSize(11);
         nm.setMaxLines(1);
         cell.addView(nm);
 
@@ -336,7 +343,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
             TextView pr = new TextView(this);
             pr.setText(GIFT_PRICE[i] + "钻");
             pr.setTextColor(Color.rgb(255, 213, 79));
-            pr.setTextSize(10);
+            pr.setTextSize(11);
             cell.addView(pr);
 
             GradientDrawable border = new GradientDrawable();
@@ -375,25 +382,45 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         } catch (Exception ignored) { }
     }
 
-    /** 通用按住连发按钮：按下立即执行，250ms 后每 110ms 重复 */
-    private void bindHoldButton(View btn, Runnable action) {
+    /**
+     * 按住连发按钮 —— DAS/ARR 算法移植自 chvin/react-tetris (8.7k★, MIT) 的
+     * src/unit/event.js：按下立刻执行一次，等待 DAS 毫秒后进入 ARR 周期连续移动。
+     * 原实现 250ms 才开始、每 110ms 一格，手感偏"黏"；这里改为左右 120ms/45ms、
+     * 软降 60ms/35ms，按住即可流畅快速移动（玩家说的"按住快速移动"）。
+     * 每个按钮各自持有独立的连发任务，避免多指同时按左右时互相取消。
+     */
+    private void bindHoldButton(View btn, Runnable action, long dasMs, long arrMs) {
+        final android.util.ArrayMap<View, Runnable> repeatTasks = new android.util.ArrayMap<>();
         btn.setOnTouchListener((v, ev) -> {
             switch (ev.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    action.run();
-                    if (repeatTask != null) handler.removeCallbacks(repeatTask);
-                    repeatTask = new Runnable() {
-                        @Override public void run() { action.run(); handler.postDelayed(this, 110); }
+                    action.run();                       // 第一次立即响应，零延迟
+                    Runnable old = repeatTasks.get(btn);
+                    if (old != null) handler.removeCallbacks(old);
+                    final long[] das = {dasMs};         // 首段延迟用 DAS，之后切 ARR
+                    Runnable rep = new Runnable() {
+                        @Override public void run() {
+                            action.run();
+                            das[0] = arrMs;
+                            handler.postDelayed(this, das[0]);
+                        }
                     };
-                    handler.postDelayed(repeatTask, 250);
+                    repeatTasks.put(btn, rep);
+                    handler.postDelayed(rep, das[0]);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (repeatTask != null) handler.removeCallbacks(repeatTask);
+                    Runnable cur = repeatTasks.get(btn);
+                    if (cur != null) { handler.removeCallbacks(cur); repeatTasks.remove(btn); }
                     return true;
             }
             return false;
         });
+    }
+
+    /** 兼容旧调用：左右移动用 DAS 标准参数 */
+    private void bindHoldButton(View btn, Runnable action) {
+        bindHoldButton(btn, action, 120, 45);
     }
 
     // ------------------------------------------------------------ 游戏核心
@@ -465,9 +492,9 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
 
     /** 盘面 200 位数字串：'0'=空 '1'-'7'=色块 '8'=白色攻击行 */
     private String serializeBoard() {
-        StringBuilder sb = new StringBuilder(ROWS * COLS);
+        StringBuilder sb = new StringBuilder(ROWS * cols);
         for (int y = 0; y < ROWS; y++)
-            for (int x = 0; x < COLS; x++)
+            for (int x = 0; x < cols; x++)
                 sb.append((char) ('0' + board[y][x]));
         return sb.toString();
     }
@@ -476,7 +503,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         curType = nextType >= 0 ? nextType : rnd.nextInt(7);
         nextType = rnd.nextInt(7);
         nextView.setPiece(nextType);
-        curRot = 0; curX = 3; curY = 0;
+        curRot = 0; curX = (cols - 4) / 2; curY = 0;   // 新块在盘面水平居中
         if (collides(curType, curRot, curX, curY)) {
             // 顶部被堵死 → 顶死上报
             gameOverLocal();
@@ -487,7 +514,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     boolean collides(int type, int rot, int x, int y) {
         for (int[] c : SHAPES[type][rot]) {
             int bx = x + c[0], by = y + c[1];
-            if (bx < 0 || bx >= COLS || by >= ROWS) return true;
+            if (bx < 0 || bx >= cols || by >= ROWS) return true;
             if (by >= 0 && board[by][bx] != 0) return true;
         }
         return false;
@@ -507,7 +534,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         clearingRows.clear();
         for (int y = 0; y < ROWS; y++) {
             boolean full = true;
-            for (int x = 0; x < COLS; x++) if (board[y][x] == 0) { full = false; break; }
+            for (int x = 0; x < cols; x++) if (board[y][x] == 0) { full = false; break; }
             if (full) clearingRows.add(y);
         }
         if (clearingRows.isEmpty()) {
@@ -550,7 +577,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
             if (clearingRows.contains(y)) continue;
             nb[w--] = board[y].clone();
         }
-        for (; w >= 0; w--) nb[w] = new int[COLS];
+        for (; w >= 0; w--) nb[w] = new int[cols];
         for (int y = 0; y < ROWS; y++) board[y] = nb[y];
         clearingRows.clear();
         gameView.invalidate();
@@ -581,9 +608,9 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     /** 收到垃圾行：底部插入 lines 行（每行一个随机洞），整盘上推 */
     private void addGarbage(int lines) {
         for (int i = 0; i < lines; i++) {
-            int hole = rnd.nextInt(COLS);
+            int hole = rnd.nextInt(cols);
             for (int y = 0; y < ROWS - 1; y++) board[y] = board[y + 1].clone();
-            int[] row = new int[COLS];
+            int[] row = new int[cols];
             java.util.Arrays.fill(row, 8);
             row[hole] = 0;
             board[ROWS - 1] = row;
@@ -601,7 +628,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     private void updateDanger() {
         boolean danger = false;
         for (int y = 0; y < 6 && !danger; y++)
-            for (int x = 0; x < COLS; x++)
+            for (int x = 0; x < cols; x++)
                 if (board[y][x] != 0) { danger = true; break; }
         if (danger == dangerOn) return;
         dangerOn = danger;
@@ -708,18 +735,21 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
                 }
                 case "tr_died":
                     aliveCount = m.optInt("aliveCount", aliveCount);
-                    if (!m.optString("id").equals(Net.get().myId)) {
+                    String publicId = m.optString("publicId", m.optString("id"));
+                    String myPublicId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
+                    if (!publicId.equals(myPublicId)) {
                         toast(m.optString("name") + " 出局了！还剩 " + aliveCount + " 人");
-                        removePeer(m.optString("id"));
+                        removePeer(publicId);
                     }
                     break;
                 case "tr_peer": {
                     // 对手盘面实时小窗（按该玩家的专属色渲染）
-                    String id = m.optString("id");
+                    String id = m.optString("publicId", m.optString("id"));
                     if (id.isEmpty()) break;
                     TetrisPeerView pv = peerViews.get(id);
                     if (pv == null) {
-                        if (peerViews.size() >= 2) break;   // 最多看 2 个对手
+                        // 2v2 有 3 个对手，放开上限（小窗按 weight 均分高度）
+                        if (peerViews.size() >= 3) break;
                         pv = new TetrisPeerView(this);
                         Integer ci = colorOf.get(id);
                         pv.setPlayerColor(PLAYER_COLORS[(ci == null ? 0 : ci) % 4]);
@@ -733,7 +763,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
                 }
                 case "tr_atak": {
                     // 攻击事件：敌方累计进 VS 条右侧，对手小窗更新各自计数
-                    String id = m.optString("id");
+                    String id = m.optString("publicId", m.optString("id"));
                     TetrisPeerView pv = peerViews.get(id);
                     if (pv != null) pv.addAttack(m.optInt("lines", 0));
                     int myTeam = teamOf.containsKey(Net.get().myId) ? teamOf.get(Net.get().myId) : 0;
@@ -743,7 +773,8 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
                         enemyAttack += m.optInt("lines", 0);
                         updateHud();
                     }
-                    if (!id.equals(Net.get().myId)) {
+                    String currentPublicId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
+                    if (!id.equals(currentPublicId)) {
                         txtHint.setText(m.optString("name") + " 发起了 " + m.optInt("lines", 0) + " 行攻击！");
                         appendChat("🔥 " + m.optString("name") + " 发起了 " + m.optInt("lines", 0) + " 行攻击！");
                     }

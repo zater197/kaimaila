@@ -5,7 +5,8 @@
     android:orientation="vertical"
     android:gravity="center_horizontal"
     android:background="@drawable/bg_seat_card"
-    android:padding="4dp">
+    android:minHeight="112dp"
+    android:padding="8dp">
 
     <FrameLayout
         android:layout_width="68dp"
@@ -13,22 +14,39 @@
 
         <TextView
             android:id="@+id/vsAvatar"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
             android:layout_gravity="center"
-            android:background="@drawable/ww_seat_empty"
+            android:background="@drawable/voice_seat_empty"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
             android:textColor="#FFFFFFFF"
-            android:textSize="20sp"
+            android:textSize="26sp"
             android:textStyle="bold" />
 
         <!-- 说话光圈：绘制在头像上层，84dp 绿环永远露在 64dp 头像外 -->
         <View
             android:id="@+id/vsSpeakRing"
-            android:layout_width="66dp"
-            android:layout_height="66dp"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
             android:layout_gravity="center"
             android:background="@drawable/voice_speak_ring"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone" />
+
+        <!-- 服务端确认的座位情绪：贴在头像上方，不进入公屏聊天 -->
+        <TextView
+            android:id="@+id/vsEmotion"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/bg_seat_emotion_badge"
+            android:gravity="center"
+            android:minWidth="28dp"
+            android:textSize="19sp"
+            android:elevation="4dp"
             android:visibility="gone" />
 
         <!-- 身份倍率气泡：送礼人气倍率（1.0 基准 / 1.2 贵族加成），让"送谁更划算"一眼可见 -->
@@ -41,7 +59,7 @@
             android:paddingStart="8dp" android:paddingEnd="8dp"
             android:text="1.2x"
             android:textColor="#FFFFFFFF"
-            android:textSize="10sp"
+            android:textSize="@dimen/kai_badge_size"
             android:textStyle="bold"
             android:visibility="gone" />
 
@@ -65,7 +83,7 @@
             android:paddingStart="6dp" android:paddingEnd="6dp"
             android:text="老板"
             android:textColor="#FF3A2A10"
-            android:textSize="9sp"
+            android:textSize="@dimen/kai_badge_size"
             android:visibility="gone" />
 
         <TextView
@@ -76,7 +94,7 @@
             android:background="@drawable/au_live_dot"
             android:gravity="center"
             android:text="🎤"
-            android:textSize="10sp"
+            android:textSize="@dimen/kai_badge_size"
             android:visibility="gone" />
 
         <TextView
@@ -87,30 +105,43 @@
             android:background="#AA1E2133"
             android:gravity="center"
             android:text="🔇"
-            android:textSize="10sp"
+            android:textSize="@dimen/kai_badge_size"
             android:visibility="gone" />
     </FrameLayout>
 
     <TextView
         android:id="@+id/vsName"
-        android:layout_width="66dp"
+        android:layout_width="72dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="@dimen/kai_text_gap"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:textColor="#FFEDE4FF"
-        android:textSize="11sp" />
+        android:textSize="12sp" />
 
     <!-- 状态小字：发言中 / 闭麦 / 你 · N 麦 / 点击上麦（设计稿 10px 彩色状态） -->
     <TextView
         android:id="@+id/vsStatus"
-        android:layout_width="66dp"
+        android:layout_width="72dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:textColor="#FF8A92B2"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
+
+    <!-- 已穿戴身份资产的轻量提示：不抢头像和昵称，只让座位看起来属于同一生态。 -->
+    <TextView
+        android:id="@+id/vsAsset"
+        android:layout_width="72dp"
+        android:layout_height="18dp"
+        android:layout_marginTop="1dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="#FFFFD166"
+        android:textSize="@dimen/kai_micro_size"
+        android:visibility="gone" />
 </LinearLayout>

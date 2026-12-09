@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1b19">
+<title>开麦啦 · 用户中心</title>
+<style>
+:root{--bg:#071413;--panel:#10211f;--panel2:#142a27;--line:#24433d;--text:#e9f6ef;--muted:#8aa89c;--mint:#55e6b1;--gold:#f4c76a;--red:#ff8585}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -10%,#1d5147 0,#071413 42%);color:var(--text);font:14px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;min-height:100vh}
+.shell{max-width:980px;margin:auto;padding:28px 22px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}.brand{display:flex;align-items:center;gap:12px}.logo{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--mint),#b5f5c4);color:#08221b;display:grid;place-items:center;font-weight:900;font-size:22px}.brand h1{font-size:21px;margin:0}.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}.back{color:var(--mint);text-decoration:none;border:1px solid #55e6b155;border-radius:99px;padding:5px 10px}
+.card{background:linear-gradient(145deg,#122823,#0d1d1b);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 18px 50px #0008}.form{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end}.field label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}.field input{width:100%;border:1px solid var(--line);border-radius:9px;background:#081714;color:var(--text);padding:10px}.field input:focus{outline:none;border-color:var(--mint)}button{border:0;border-radius:10px;padding:10px 16px;background:var(--mint);color:#06231a;font-weight:800;cursor:pointer}button.secondary{background:#183632;color:var(--text);border:1px solid var(--line)}.hint{color:var(--muted);font-size:12px;margin:12px 0 0}.message{min-height:24px;color:var(--muted);margin-top:12px}.message.bad{color:var(--red)}.message.ok{color:var(--mint)}
+.result{margin-top:16px;display:none}.result.show{display:block}.hero{display:flex;align-items:center;gap:14px;border-bottom:1px solid #1c3833;padding-bottom:16px}.avatar{width:64px;height:64px;border-radius:50%;background:#1b4d42;display:grid;place-items:center;color:var(--mint);font-size:25px;font-weight:800;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover}.name{font-size:20px;font-weight:800}.public{color:var(--muted);font-size:12px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:16px}.metric{background:#0b1b19;border:1px solid #1c3833;border-radius:12px;padding:12px}.metric label{display:block;color:var(--muted);font-size:12px}.metric b{display:block;margin-top:4px;color:var(--mint);font-size:16px;word-break:break-word}.privacy{color:var(--gold);font-size:12px;margin-top:16px}.json{margin:16px 0 0;color:#b9d8cb;white-space:pre-wrap;word-break:break-word;font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:360px;overflow:auto}.foot{color:#638278;text-align:center;margin-top:24px;font-size:12px}@media(max-width:700px){.shell{padding:18px 12px}.form{grid-template-columns:1fr 1fr}.form button{grid-column:span 2}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="top"><div class="brand"><div class="logo">开</div><div><h1>用户中心</h1><p>客服与审核员的最小用户资料投影</p></div></div><a class="back" href="/ops.html">返回运营工作台</a></header>
+  <section class="card">
+    <div class="form">
+      <div class="field"><label for="token">后台令牌</label><input id="token" type="password" placeholder="只保存在本次浏览器会话"></div>
+      <div class="field"><label for="publicId">用户开麦号</label><input id="publicId" inputmode="numeric" placeholder="例如 4016"></div>
+      <div class="field"><label for="ticketId">客服工单号（客服必填）</label><input id="ticketId" placeholder="ticket_..."></div>
+      <button id="lookup">查询安全摘要</button>
+    </div>
+    <div class="hint">只返回昵称、头像、账号状态、资料完成度、登录绑定类型和工单统计；不返回生日、钻石、设备、精确消费或内部 UID。客服必须提供自己可见的工单上下文。</div>
+    <div id="message" class="message">未查询</div>
+  </section>
+  <section id="result" class="card result">
+    <div class="hero"><div id="avatar" class="avatar">?</div><div><div id="name" class="name">—</div><div id="public" class="public">—</div></div></div>
+    <div class="grid">
+      <div class="metric"><label>账号状态</label><b id="status">—</b></div>
+      <div class="metric"><label>资料</label><b id="profileComplete">—</b></div>
+      <div class="metric"><label>登录绑定</label><b id="providers">—</b></div>
+      <div class="metric"><label>最后在线</label><b id="lastSeen">—</b></div>
+      <div class="metric"><label>工单总数</label><b id="ticketCount">—</b></div>
+      <div class="metric"><label>未结工单</label><b id="openTicketCount">—</b></div>
+      <div class="metric"><label>账号创建</label><b id="createdAt">—</b></div>
+      <div class="metric"><label>开放举报</label><b id="reportCount">仅审核可见</b></div>
+    </div>
+    <div class="privacy">这是运营侧最小投影。需要更高风险资料时，必须走隐私请求和二次审批，不在本页绕过权限。</div>
+    <pre id="json" class="json"></pre>
+  </section>
+  <div class="foot">服务端权威 · 查询动作写入审计 · 令牌不进入 APK</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const state={token:sessionStorage.getItem('km_ops_token')||''};
+$('token').value=state.token;
+function say(value,bad=false){$('message').textContent=value;$('message').className='message '+(bad?'bad':'ok')}
+function date(value){const n=Number(value)||0;return n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'—'}
+async function lookup(){
+  const token=$('token').value.trim(), publicId=$('publicId').value.trim(), ticketId=$('ticketId').value.trim();
+  if(!token||!publicId){say('请填写后台令牌和开麦号',true);return}
+  sessionStorage.setItem('km_ops_token',token);
+  try{
+    const query=new URLSearchParams({publicId});if(ticketId)query.set('ticketId',ticketId);
+    const res=await fetch('/ops/users/lookup?'+query.toString(),{headers:{Authorization:'Bearer '+token}});
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok||body.ok===false)throw Error(body.msg||('请求失败 '+res.status));
+    const d=body.data||{};
+    $('name').textContent=d.name||'玩家';$('public').textContent='开麦号 · '+(d.publicId||'—');
+    $('status').textContent=d.status==='disabled'?'已停用':'正常';
+    $('profileComplete').textContent=d.profileComplete?'已完成':'待完善';
+    $('providers').textContent=(d.identityProviders||[]).join('、')||'游客';
+    $('lastSeen').textContent=date(d.lastSeen);$('ticketCount').textContent=String(d.supportTicketCount||0);
+    $('openTicketCount').textContent=String(d.openSupportTicketCount||0);$('createdAt').textContent=date(d.accountCreatedAt);
+    $('reportCount').textContent=Object.prototype.hasOwnProperty.call(d,'openReportCount')?String(d.openReportCount):'仅审核可见';
+    const avatar=String(d.avatar||'');$('avatar').textContent=(d.name||'玩').slice(0,1);
+    if(avatar.startsWith('data:image/')){$('avatar').innerHTML='';const img=document.createElement('img');img.src=avatar;$('avatar').appendChild(img)}
+    $('json').textContent=JSON.stringify(d,null,2);$('result').classList.add('show');say('查询成功')
+  }catch(e){$('result').classList.remove('show');say(e.message||'查询失败',true)}
+}
+$('lookup').onclick=lookup;$('token').addEventListener('keydown',e=>{if(e.key==='Enter')lookup()});$('publicId').addEventListener('keydown',e=>{if(e.key==='Enter')lookup()});
+</script>
+</body>
+</html>

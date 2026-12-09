@@ -53,11 +53,13 @@ public final class Net {
     private final java.util.List<Listener> listeners = new java.util.ArrayList<>();
     private final java.util.List<BinaryListener> binaryListeners = new java.util.ArrayList<>();
 
-    /** 会话状态：我的服务器 id / 待发送的昵称（连接建立后补发 hello 用） */
+    /** 会话状态：内部 uid 与可展示开麦号分离；后者只用于展示/搜索，不参与鉴权 */
     public String myId;
+    public String myPublicId;
     public String myAvatar;
     public String pendingHello;
     public String myToken;   // 服务端签发的身份凭证，重连认领 uid 必须带
+    public String myAccountToken; // 注册账号会话凭证；仅客户端保存原文，服务端只存摘要
     public String myDevice;       // 安装标识（非秘密）
     public String myDeviceToken;  // 服务端签发的设备凭证，与 device 一起才能恢复
 
@@ -127,6 +129,7 @@ public final class Net {
                             if (myDevice != null && !myDevice.isEmpty()) h.put("device", myDevice);
                             if (myDeviceToken != null && !myDeviceToken.isEmpty()) h.put("deviceToken", myDeviceToken);
                             if (myToken != null && !myToken.isEmpty()) h.put("token", myToken);
+                            if (myAccountToken != null && !myAccountToken.isEmpty()) h.put("accountToken", myAccountToken);
                         } catch (Exception ignored) { }
                         send(h);
                         JSONObject cfg = new JSONObject();

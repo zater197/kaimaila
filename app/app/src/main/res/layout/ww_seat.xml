@@ -2,8 +2,8 @@
 <!-- 狼人杀圆桌座位：墨刀设计稿圆形头像 + 座位号 + 昵称下状态小字 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/seatRoot"
-    android:layout_width="56dp"
-    android:layout_height="wrap_content"
+    android:layout_width="66dp"
+    android:layout_height="82dp"
     android:orientation="vertical"
     android:gravity="center_horizontal"
     android:paddingTop="2dp"
@@ -32,6 +32,18 @@
             android:background="@drawable/voice_speak_ring"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/seatEmotion"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/bg_emotion_bubble"
+            android:gravity="center"
+            android:minWidth="24dp"
+            android:textSize="16sp"
+            android:elevation="4dp"
+            android:visibility="gone" />
+
         <!-- 座位号：左上角小圆牌 -->
         <TextView
             android:id="@+id/seatBadge"
@@ -41,7 +53,7 @@
             android:background="@drawable/bg_seat_no"
             android:gravity="center"
             android:textColor="#FFB9C0DA"
-            android:textSize="9sp"
+            android:textSize="@dimen/kai_badge_size"
             android:textStyle="bold" />
 
         <TextView
@@ -63,7 +75,7 @@
             android:gravity="center"
             android:text=""
             android:textColor="#FFFFFFFF"
-            android:textSize="9sp"
+            android:textSize="@dimen/kai_badge_size"
             android:textStyle="bold"
             android:visibility="gone" />
 
@@ -81,25 +93,25 @@
 
     <TextView
         android:id="@+id/seatName"
-        android:layout_width="54dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_width="66dp"
+        android:layout_height="18dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:singleLine="true"
         android:textColor="#FFF4F6FF"
-        android:textSize="10sp" />
+        android:textSize="@dimen/kai_micro_size" />
 
     <TextView
         android:id="@+id/seatStatus"
-        android:layout_width="54dp"
-        android:layout_height="wrap_content"
+        android:layout_width="66dp"
+        android:layout_height="12dp"
         android:layout_marginTop="1dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:singleLine="true"
         android:textColor="@color/faint"
-        android:textSize="9sp" />
+        android:textSize="@dimen/kai_badge_size" />
 </LinearLayout>

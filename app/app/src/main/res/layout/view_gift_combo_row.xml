@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 礼物连击栏单行：左侧文本（谁→谁 / 礼物）+ 右侧连击数字 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/gfxRow"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:layout_marginBottom="@dimen/kai_item_gap"
+    android:paddingStart="10dp"
+    android:paddingEnd="10dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp"
+    android:background="@drawable/bg_tag_purple">
+
+    <TextView
+        android:id="@+id/gfxLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:maxLines="2"
+        android:textColor="#FFFFFFFF"
+        android:textSize="@dimen/kai_micro_size"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/gfxNum"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:textColor="#FFFFD97A"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+</LinearLayout>

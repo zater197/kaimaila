@@ -6,6 +6,19 @@ android {
     namespace 'com.kaimaila.app'
     compileSdk 34
 
+    // 交付时按手机 CPU 架构分包；Play/AAB 会自动选择对应 native 语音库。
+    // 通用包会重复携带四套 ZEGO/WebRTC native 库，只有兼容性测试显式传
+    // -PincludeUniversal=true 时生成，避免误把 120MiB+ 通用包发给普通手机。
+    def includeUniversal = project.findProperty('includeUniversal') == 'true'
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
+            universalApk includeUniversal
+        }
+    }
+
     defaultConfig {
         applicationId "com.kaimaila.app"
         minSdk 26
@@ -23,12 +36,28 @@ android {
         abortOnError false
         checkReleaseBuilds false
     }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            shrinkResources false
+        }
+        release {
+            // 交付包开启 R8 + 资源收缩，避免把测试页、未引用 drawable 和调试代码带给用户。
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
 }
 
 dependencies {
+    // 本地 ZEGO Express SDK（从官方 demo 提取的 aar，凭证运行时配置，不写死）
+    implementation files('libs/ZegoExpressEngine.aar')
     // WebRTC 语音（谷歌开源内核的维护分支，无需任何第三方账号）
     implementation 'io.getstream:stream-webrtc-android:1.1.3'
     // WebSocket 长连接
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
 }

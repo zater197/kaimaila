@@ -3,10 +3,12 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const net = require('net');
 const WebSocket = require('ws');
 
-const PORT = 3997;
-const DATA = path.join(__dirname, 'data', 'test-profile.json');
+let PORT = Number(process.env.KM_TEST_PORT || 0);
+const DATA = path.join(os.tmpdir(), 'kaimaila-test-profile-' + process.pid + '.json');
 try { fs.unlinkSync(DATA); } catch (_) {}
 
 let srv = null;
@@ -18,12 +20,37 @@ const check = (name, ok) => {
   else { fail++; console.log('  ✗ ' + name); }
 };
 
-function startServer() {
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = address && address.port;
+      probe.close(err => err ? reject(err) : resolve(port));
+    });
+  });
+}
+async function startServer() {
+  PORT = PORT || await freePort();
   srv = spawn('node', ['server.js'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_DATA_FILE: DATA },
+    env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_DATA_FILE: DATA,
+      KM_PRODUCTION: '0', KM_STRICT_UID: '0' },
     stdio: 'ignore',
   });
+}
+async function stopServer() {
+  if (!srv || srv.killed) return;
+  const old = srv;
+  await new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { try { old.kill('SIGKILL'); } catch (_) {} finish(); }, 6000);
+    old.once('exit', finish);
+    try { old.kill('SIGTERM'); } catch (_) { finish(); }
+  });
+  srv = null;
 }
 async function waitHealth() {
   for (let i = 0; i < 40; i++) {
@@ -43,7 +70,7 @@ class Client {
     await new Promise((res, rej) => { this.ws.on('open', res); this.ws.on('error', rej); });
     this.ws.on('message', raw => {
       const m = JSON.parse(raw.toString());
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') { this.id = m.id; this.publicId = m.publicId; }
       const i = this.waiters.findIndex(w => w.pred(m));
       if (i >= 0) this.waiters.splice(i, 1)[0].res(m);
       else this.q.push(m);
@@ -74,7 +101,7 @@ class Client {
 }
 
 (async () => {
-  startServer();
+  await startServer();
   if (!await waitHealth()) throw new Error('测试服务器启动失败');
   let a = new Client(), b = new Client();
   await a.open('稳定甲', 'test_stable_a');
@@ -89,7 +116,7 @@ class Client {
   check('头像上传成功回执', !!ack && ack.avatar === AVATAR);
   b.send({ t: 'user_list' });
   const ul = await b.wait(m => m.t === 'user_list');
-  const ua = ul && ul.users.find(u => u.id === a.id);
+  const ua = ul && ul.users.find(u => u.publicId === a.publicId);
   check('其他用户能看到新头像', !!ua && ua.avatar === AVATAR);
   a.send({ t: 'avatar_set', avatar: 'not-an-image' });
   const bad = await a.wait(m => m.t === 'err' && /头像/.test(m.msg));
@@ -97,12 +124,12 @@ class Client {
 
   console.log('\n=== 关注与粉丝 ===');
   a.send({ t: 'follow', to: b.id });
-  const got = await b.wait(m => m.t === 'follow' && m.from === a.id);
+  const got = await b.wait(m => m.t === 'follow' && m.fromPublicId === a.publicId);
   check('关注事件送达对方', !!got);
-  const aok = await a.wait(m => m.t === 'follow_ok' && m.to === b.id);
+  const aok = await a.wait(m => m.t === 'follow_ok' && m.toPublicId === b.publicId);
   check('关注回包带真实统计', !!aok && aok.stats.following === 1 && aok.stats.followers === 0);
   b.send({ t: 'follow', to: a.id });
-  await a.wait(m => m.t === 'follow' && m.from === b.id);
+  await a.wait(m => m.t === 'follow' && m.fromPublicId === b.publicId);
   const bok = await b.wait(m => m.t === 'follow_ok');
   check('互相关注后好友数正确', !!bok && bok.stats.friends === 1 && bok.stats.followers === 1);
   a.send({ t: 'unfollow', to: b.id });
@@ -120,52 +147,23 @@ class Client {
   const rl = await a.wait(m => m.t === 'room_list' && m.rooms.some(r => r.id === roomId && r.kind === 'music'));
   check('房间列表可读取分类', !!rl);
 
-  console.log('\n=== AI 陪玩：点一下加一个 ===');
-  const waitCount = async (want) => {
-    for (let i = 0; i < 40; i++) {
-      a.send({ t: 'room_list' });
-      const rl = await a.wait(m => {
-        if (m.t !== 'room_list') return false;
-        const r = (m.rooms || []).find(x => x.id === roomId);
-        return r && r.count >= want;
-      }, 1000);
-      if (rl) return true;
-      await sleep(250);
-    }
-    return false;
-  };
-
-  // 第一次点击：只加 1 个
+  console.log('\n=== 正式环境：不允许 AI 凑人数 ===');
   a.send({ t: 'room_fill_bots' });
-  const sys1 = await a.wait(m => m.t === 'chat' && /1 位 AI 陪玩/.test(m.text), 7000);
-  check('点一下提示只请 1 位', !!sys1);
-  check('第一次点击后房间 1 真人+1 AI=2 人', await waitCount(2));
-
-  // 第二次点击：再加 1 个（不再被"已就位"拒绝）
-  a.send({ t: 'room_fill_bots' });
-  const sys2 = await a.wait(m => m.t === 'chat' && /1 位 AI 陪玩/.test(m.text), 7000);
-  check('可连续点击再加 1 位', !!sys2);
-  check('第二次点击后房间变 3 人', await waitCount(3));
-
-  // 两个 AI 名字不重复（机器人自动上麦，名字出现在 room_seats）
-  a.q.length = 0; // 清掉之前广播的旧 seats 快照，避免拿到只有 1 个 AI 的过期帧
-  a.send({ t: 'room_seats' });
-  const seats = await a.wait(m => m.t === 'room_seats', 3000);
-  const names = (seats && seats.seats || []).filter(Boolean).map(x => x.name).filter(n => /AI/.test(String(n)));
-  check('多次邀请 AI 名字不重复', names.length >= 2 && new Set(names).size === names.length,
-    'names=' + JSON.stringify(names));
+  const deniedHost = await a.wait(m => m.t === 'err' && /AI|凑人数|真实玩家/.test(m.msg || ''), 3000);
+  check('正式环境拒绝 AI 凑人数', !!deniedHost);
 
   b.send({ t: 'room_join', roomId });
   await b.wait(m => m.t === 'room_joined');
   b.send({ t: 'room_fill_bots' });
-  const denied = await b.wait(m => m.t === 'err' && /房主/.test(m.msg));
-  check('非房主不能邀请 AI', !!denied);
+  const denied = await b.wait(m => m.t === 'err' && /AI|凑人数|真实玩家/.test(m.msg || ''));
+  check('普通成员同样不能启用 AI 凑人数', !!denied);
 
   console.log('\n=== 重启后持久化 ===');
   a.close(); b.close();
-  srv.kill();
-  await sleep(500);
-  startServer();
+  // store.saveSoon 使用防抖异步落盘，给最后一次资料/关注写入一个明确的刷盘窗口。
+  await sleep(700);
+  await stopServer();
+  await startServer();
   if (!await waitHealth()) throw new Error('测试服务器重启失败');
   const a2 = new Client();
   await a2.open('稳定甲', 'test_stable_a', a.token);
@@ -180,6 +178,6 @@ class Client {
 
   a2.close();
   console.log(`\n=== 汇总：通过 ${pass} / 失败 ${fail} ===`);
-  srv.kill();
+  await stopServer();
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); if (srv) srv.kill(); process.exit(1); });
+})().catch(async e => { console.error(e); await stopServer(); process.exit(1); });

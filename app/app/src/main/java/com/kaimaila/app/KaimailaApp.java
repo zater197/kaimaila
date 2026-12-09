@@ -8,6 +8,7 @@ public class KaimailaApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         inst = this;
+        ThemeApplier.init(this);
     }
 
     public static KaimailaApp instance() {

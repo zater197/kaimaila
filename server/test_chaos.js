@@ -28,7 +28,7 @@ class Bot {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       this.msgs.push(m);
       const idx = this.msgs.length - 1;
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.publicId || m.id;
       for (const w of [...this.waiters]) {
         if (w.p(m)) {
           this.waiters.splice(this.waiters.indexOf(w), 1);
@@ -187,7 +187,7 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       check('夜间阶段能正常推进到天亮', !!dawn);
       const dead = dawn ? dawn.dead || [] : [];
       check('队友重复提交未改写袭击目标（重放无害）',
-        dead.some(d => d.id === victim) && !dead.some(d => d.id === witch.id), JSON.stringify(dead));
+        dead.some(d => d.publicId === victim) && !dead.some(d => d.publicId === witch.id), JSON.stringify(dead));
 
       // 游戏进行中房主再次开局：必须拒绝，不能重置已发的身份/盘面
       s2[0].send({ t: 'ww_start' });
@@ -210,7 +210,7 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       const t = (villager3 || s3.find(b => b !== wolf && b !== witch)).id;
       wolf.send({ t: 'ww_action', act: 'kill', target: t });
       const dawn = await waitPhase(wolf, 'dawn', 8000);
-      const deadId = dawn && dawn.dead && dawn.dead[0] ? dawn.dead[0].id : null;
+      const deadId = dawn && dawn.dead && dawn.dead[0] ? dawn.dead[0].publicId : null;
       if (deadId) {
         await sleep(300);
         const ghost = s3.find(b => b.id === deadId);
@@ -289,8 +289,8 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       check('房主掉线后房间仍存在并广播新座位', !!seats);
       // 直接校验转移事件；夜间阶段推进也会广播旧 host 的座位快照，不能拿它做断言
       const changed = await s5[1].wait(m => m.t === 'room_host_changed', 2000);
-      check('房主掉线后自动转移房主', !!changed && changed.host && changed.host !== oldHost,
-        changed && changed.host);
+      check('房主掉线后自动转移房主', !!changed && changed.hostPublicId && changed.hostPublicId !== oldHost,
+        changed && changed.hostPublicId);
       const outsider = new Bot('S5观察者'); await outsider.open();
       outsider.send({ t: 'room_list' });
       const list = await outsider.wait(m => m.t === 'room_list', 1500);
@@ -315,7 +315,8 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       check('迟到指令不会卡住后续阶段', !!seerPrompt);
       s6.forEach(b => b.close());
 
-      // 4.4 游戏中重连：新连接拿新 id，不能冒充掉线玩家继续操作
+      // 4.4 游戏中重连：新连接拿新 id，不能冒充掉线玩家继续操作；
+      // 正式对局禁止中途加入，重连连接只能得到明确拒绝。
       const s7 = await makeRoom('S7', 4);
       s7[0].send({ t: 'ww_start' });
       for (let i = 0; i < 4; i++) await s7[i].wait(m => m.t === 'ww_role', 2000);
@@ -328,8 +329,9 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       reborn.send({ t: 'ww_action', act: 'kill', target: 'x' });
       await sleep(200);
       reborn.send({ t: 'room_join', roomId: s7.roomId });
-      const joined = await reborn.wait(m => m.t === 'room_joined', 1500);
-      check('重连拿到全新身份 id（不可冒用旧身份）', !!joined && joined.room && true);
+      const joinErr = await reborn.wait(m => m.t === 'err', 1500);
+      check('进行中禁止新连接冒充重连加入', !!joinErr && !reborn.all('room_joined').length,
+        joinErr && joinErr.msg);
       check('新连接 id 与掉线玩家不同', reborn.id !== oldId, oldId + ' vs ' + reborn.id);
       reborn.close(); s7.forEach(b => { if (b.ws.readyState === 1) b.close(); });
     }

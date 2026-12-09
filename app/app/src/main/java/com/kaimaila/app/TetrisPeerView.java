@@ -69,18 +69,20 @@ public class TetrisPeerView extends View {
     @Override protected void onDraw(Canvas canvas) {
         float w = getWidth(), h = getHeight();
         float boardH = h - 40;                       // 顶部留名字行
-        float cw = Math.min(w / 10f, boardH / 20f);
-        float ox = (w - cw * 10) / 2f, oy = 40;
+        // 按收到的盘面串长度自动推断列数：200=10 列(1v1)，400=20 列(2v2 共用地盘)
+        int cols = rows.length() > 300 ? 20 : 10;
+        int rws = 20;
+        float cw = Math.min(w / (float) cols, boardH / rws);
+        float ox = (w - cw * cols) / 2f, oy = 40;
 
         // 名字 + 攻击数
         pText.setColor(Color.WHITE);
         canvas.drawText(peerName + " ⚔" + attack, 8, 28, pText);
 
         // 外框
-        canvas.drawRect(ox, oy, ox + cw * 10, oy + cw * 20, pFrame);
+        canvas.drawRect(ox, oy, ox + cw * cols, oy + cw * rws, pFrame);
 
         // 盘面（统一用该玩家的专属颜色渲染，攻击行白色）
-        int cols = 10, rws = 20;
         for (int y = 0; y < rws; y++) {
             for (int x = 0; x < cols; x++) {
                 int i = y * cols + x;
@@ -88,7 +90,8 @@ public class TetrisPeerView extends View {
                 char ch = rows.charAt(i);
                 int v = ch >= '1' && ch <= '9' ? ch - '0' : 0;
                 if (v == 0) continue;
-                pCell.setColor(v == 9 ? Color.WHITE : peerColor);
+                // 客户端序列化时攻击行编码为 8（TetrisActivity.serializeBoard），此处对齐
+                pCell.setColor(v == 8 ? Color.WHITE : peerColor);
                 rect.set(ox + x * cw + 1, oy + y * cw + 1, ox + (x + 1) * cw - 1, oy + (y + 1) * cw - 1);
                 canvas.drawRect(rect, pCell);
             }

@@ -3,15 +3,15 @@
  * 覆盖：目录/余额、服务端定价、余额扣减、幂等、限流、房间隔离、伪造礼物。
  */
 'use strict';
-process.env.PORT = '3290';
 process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-gift.json');
 process.env.SOCIAL_BOTS = '0';
 
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
 const path = require('path');
+const net = require('net');
 
-const PORT = 3290;
+let PORT = Number(process.env.KM_TEST_PORT || 0);
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok });
@@ -22,7 +22,11 @@ class Client {
   constructor(tag) {
     this.tag = tag; this.id = null; this.cursor = 0; this.q = [];
     this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-    this.ws.on('message', raw => { try { this.q.push(JSON.parse(raw)); } catch (_) {} });
+    this.ws.on('message', raw => { try {
+      const m = JSON.parse(raw);
+      if (m.t === 'hello_ok') this.id = m.id || m.uid || this.id;
+      this.q.push(m);
+    } catch (_) {} });
   }
   ready() { return new Promise((res, rej) => {
     const t = setInterval(() => { if (this.q.some(m => m.t === 'welcome')) { clearInterval(t); res(); } }, 20);
@@ -42,15 +46,38 @@ class Client {
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function freePort() {
+  if (PORT > 0) return PORT;
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = address && address.port;
+      probe.close(err => err ? reject(err) : resolve(port));
+    });
+  });
+}
+async function waitHealth() {
+  for (let i = 0; i < 50; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${PORT}/health`);
+      if (response.ok) return true;
+    } catch (_) {}
+    await sleep(100);
+  }
+  return false;
+}
 
 (async () => {
+  PORT = await freePort();
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: process.env, stdio: 'ignore',
+    env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore',
   });
-  await sleep(600);
 
   let a, b;
   try {
+    if (!await waitHealth()) throw new Error('礼物测试服务器启动失败');
     a = new Client('A'); b = new Client('B');
     await Promise.all([a.ready(), b.ready()]);
 
@@ -79,7 +106,7 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
     // 3. 送一个 5 钻礼物，余额应减少 5
     a.drain(); b.drain();
-    a.send({ t: 'gift_send', giftId: 'tea', to: 'giftB', count: 1, clientOrderId: 'o1' });
+    a.send({ t: 'gift_send', giftId: 'tea', to: b.id, count: 1, clientOrderId: 'o1' });
     const ok1 = await a.wait('gift_ok');
     check('送礼成功返回 cost', ok1.cost === 5, 'cost=' + ok1.cost);
     check('余额按服务端定价扣减', ok1.balance === initial - 5,
@@ -88,6 +115,26 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
     check('房间内成员收到礼物广播', bc.giftId === 'tea' && bc.emoji === '🍵',
         'giftId=' + bc.giftId);
     check('礼物广播独立于聊天', bc.t === 'gift_broadcast' && bc.t !== 'chat');
+    check('礼物广播只下发公开开麦号', !!bc.fromPublicId && !!bc.toPublicId
+        && !Object.prototype.hasOwnProperty.call(bc, 'from')
+        && !Object.prototype.hasOwnProperty.call(bc, 'to'), JSON.stringify(bc));
+
+    // 3.5 收礼分成：5钻礼物按50%向下取整，收礼人获得2枚可消费永久钻
+    b.send({ t: 'wallet_get' });
+    const receiverWallet = await b.wait('wallet');
+    check('收礼人获得礼物价值50%的钻石', receiverWallet.wallet.diamonds === 10002
+        && receiverWallet.wallet.giftIncomeDiamonds === 2,
+        'wallet=' + JSON.stringify(receiverWallet.wallet));
+
+    // 3.6 目标校验必须先于扣款：失效开麦号不能产生扣款或订单幂等占用
+    a.drain();
+    a.send({ t: 'gift_send', giftId: 'tea', toPublicId: '999999999', count: 1, clientOrderId: 'invalid-target' });
+    const badTarget = await a.wait('err');
+    check('失效收礼目标在扣款前被拒', badTarget.code === 'user_not_found', JSON.stringify(badTarget));
+    a.send({ t: 'wallet_get' });
+    const afterBadTarget = await a.wait('wallet');
+    check('失效收礼目标不会扣除钻石', afterBadTarget.wallet.diamonds === initial - 5,
+        'diamonds=' + afterBadTarget.wallet.diamonds);
 
     // 4. 幂等：同一订单号重发不重复扣款
     a.drain();

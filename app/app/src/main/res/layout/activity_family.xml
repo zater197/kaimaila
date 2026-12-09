@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/bg_page">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge">
+        <TextView
+            android:id="@+id/familyBack"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="返回"
+            android:gravity="center"
+            android:text="‹"
+            android:textColor="@color/txt"
+            android:textSize="32sp" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/familyTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="联盟群聊"
+                android:textColor="@color/txt"
+                android:textSize="@dimen/kai_title_size"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/familyMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="服务端成员 · 公开开麦号"
+                android:textColor="@color/faint"
+                android:textSize="@dimen/kai_meta_size" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/familyRefresh"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="刷新联盟"
+            android:gravity="center"
+            android:text="↻"
+            android:textColor="@color/txt2"
+            android:textSize="24sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/familyMembers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/kai_page_edge"
+        android:layout_marginEnd="@dimen/kai_page_edge"
+        android:background="@drawable/dm_card"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:padding="@dimen/kai_card_padding"
+        android:text="联盟成员会显示在这里"
+        android:textColor="@color/faint"
+        android:textSize="@dimen/kai_meta_size" />
+
+    <ListView
+        android:id="@+id/familyChatList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingTop="@dimen/kai_block_gap"
+        android:paddingBottom="@dimen/kai_block_gap"
+        android:scrollbars="none" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingTop="@dimen/kai_block_gap"
+        android:paddingBottom="@dimen/kai_block_gap"
+        android:background="@drawable/bg_nav_bar">
+        <EditText
+            android:id="@+id/familyChatInput"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/dm_pill"
+            android:hint="说点什么…"
+            android:maxLength="200"
+            android:maxLines="3"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="@color/txt"
+            android:textColorHint="@color/faint"
+            android:textSize="@dimen/kai_body_size" />
+        <TextView
+            android:id="@+id/familyChatSend"
+            android:layout_width="64dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="@dimen/kai_item_gap"
+            android:background="@drawable/dm_green_btn"
+            android:gravity="center"
+            android:text="发送"
+            android:textColor="#04231A"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

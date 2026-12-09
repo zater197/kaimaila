@@ -45,7 +45,7 @@ class Client {
     if (!sent) throw new Error('socket never opened');
     for (let i = 0; i < 100; i++) {
       const m = this.q.find(x => x.t === 'hello_ok');
-      if (m) { this.id = m.id; return; }
+      if (m) { this.id = m.id; this.publicId = m.publicId || ''; return; }
       await sleep(20);
     }
     throw new Error('hello timeout; got=' + this.q.map(x => x.t).join(','));
@@ -126,7 +126,7 @@ class Client {
     main.drain(); b.drain();
     for (let i = 0; i < 200; i++) main.send({ t: 'voice_state', on: i % 2 === 0, level: 50, channel: 'room' });
     await sleep(700);
-    const stateCount = b.all('voice_state').filter(m => m.uid === main.id).length;
+    const stateCount = b.all('voice_state').filter(m => m.publicId === main.publicId).length;
     check('语音状态风暴被限流', stateCount <= 4, '广播=' + stateCount);
     check('风暴后服务仍健康', await health());
 
@@ -155,15 +155,15 @@ class Client {
     main.send({ t: 'room_take_seat', seat: 5 });
     await sleep(250);
     const seatsBefore = await main.wait(m => m.t === 'room_seats');
-    check('占座成功', !!seatsBefore && seatsBefore.seats[4] && seatsBefore.seats[4].id === main.id,
-      seatsBefore && seatsBefore.seats.map((s, i) => s ? (i + 1) + ':' + s.id : '').filter(Boolean).join(','));
+    check('占座成功', !!seatsBefore && seatsBefore.seats[4] && seatsBefore.seats[4].publicId === main.publicId,
+      seatsBefore && seatsBefore.seats.map((s, i) => s ? (i + 1) + ':' + (s.publicId || s.id) : '').filter(Boolean).join(','));
     main.close();
     await sleep(300);
     const a2 = new Client('加固A重连', 'hardA2');
     await a2.open();
     a2.send({ t: 'room_join', roomId });
     const rejoined = await a2.wait(m => m.t === 'room_joined');
-    const seatTaken = rejoined && rejoined.seats && rejoined.seats.some(s => s && s.id === a2.id);
+    const seatTaken = rejoined && rejoined.seats && rejoined.seats.some(s => s && s.publicId === a2.publicId);
     check('重连后重新落座', !!seatTaken);
     check('旧会话没有残留成员', rejoined && rejoined.members && rejoined.members.length <= 4);
     a2.close(); b2.close(); outsider.close(); b.close();

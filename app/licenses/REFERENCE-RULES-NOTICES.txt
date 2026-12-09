@@ -1,0 +1,18 @@
+Third-party reference notice / 第三方规则参考说明
+====================================================
+
+本项目没有整包复制下列仓库的源码。服务端狼人杀规则只借鉴了公开规则讨论，
+当前实现由开麦啦自行重写；本文件用于保留来源与审计边界，不替代正式法律意见。
+
+1) coderprepares/werewolf
+   https://github.com/coderprepares/werewolf
+   项目页标注：MIT License（以仓库当前 LICENSE 文件为准）。
+
+2) oil-oil/wolfcha
+   https://github.com/oil-oil/wolfcha
+   项目页标注：Apache-2.0（以仓库当前 LICENSE/NOTICE 文件为准）。
+
+使用边界：
+- 未复制上述仓库的代码、图片、音频或构建产物。
+- 只保留规则设计参考；若未来引入源码，必须单独完成版本、文件清单、
+  LICENSE/NOTICE 和衍生作品审计，不能仅凭本说明发布。

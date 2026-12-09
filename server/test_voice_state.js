@@ -29,7 +29,9 @@ class Bot {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       this.msgs.push(m);
       const idx = this.msgs.length - 1;
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') {
+        this.id = m.id; this.publicId = m.publicId || this.publicId || '';
+      }
       for (const w of [...this.waiters]) if (w.p(m)) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
         clearTimeout(w.tm); this.cursor = Math.max(this.cursor, idx + 1); w.res(m);
@@ -85,8 +87,8 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
 
     a.send({ t: 'voice_state', on: true, level: 72 });
     const got = await b.wait(m => m.t === 'voice_state' && m.on, 1500);
-    check('房间成员收到说话光圈', !!got && got.uid === a.id && got.channel === 'room',
-        got ? 'uid=' + got.uid + ' level=' + got.level : 'timeout');
+    check('房间成员收到说话光圈', !!got && got.publicId === a.publicId && got.channel === 'room',
+        got ? 'publicId=' + got.publicId + ' level=' + got.level : 'timeout');
     check('光圈携带真实音量等级', !!got && got.level === 72, 'level=' + (got && got.level));
     check('说话者与广播身份一致', !!got && got.name === '说话者');
     check('房间外成员收不到光圈', outsider.all('voice_state').length === 0);
@@ -95,13 +97,13 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
     await sleep(160);
     a.send({ t: 'voice_state', on: true, level: 10, uid: 'fakeUid', name: '冒名者' });
     const forged = await b.wait(m => m.t === 'voice_state' && m.level === 10, 1500);
-    check('伪造 uid 被服务端覆盖', !!forged && forged.uid === a.id && forged.name === '说话者');
+    check('伪造 uid 被服务端覆盖', !!forged && forged.publicId === a.publicId && forged.name === '说话者');
 
     // 静音熄灭
     await sleep(150);
     a.send({ t: 'voice_state', on: false, level: 0 });
     const off = await b.wait(m => m.t === 'voice_state' && m.on === false, 1500);
-    check('静音时光圈熄灭', !!off && off.uid === a.id && off.level === 0);
+    check('静音时光圈熄灭', !!off && off.publicId === a.publicId && off.level === 0);
 
     // 离房熄灭
     a.send({ t: 'room_leave' });
@@ -133,7 +135,7 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
     wolves[0].send({ t: 'voice_state', on: true, level: 88, channel: 'wolf' });
     await sleep(350);
     check('狼队友看到夜间光圈', wolves.slice(1).every(x =>
-        x.all('voice_state').some(m => m.channel === 'wolf' && m.on && m.uid === wolves[0].id)));
+        x.all('voice_state').some(m => m.channel === 'wolf' && m.on && m.publicId === wolves[0].publicId)));
     check('发言狼自己看到光圈', wolves[0].all('voice_state').some(m => m.channel === 'wolf' && m.on));
     check('好人看不到狼人夜间光圈', goods.every(x => x.all('voice_state').length === 0));
     check('旁观者看不到狼人夜间光圈', watcher.all('voice_state').length === 0);
@@ -142,7 +144,7 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
     const denied = await goods[0].wait(m => m.t === 'err' && /狼人/.test(m.msg), 1200);
     check('好人冒用狼人频道被拒绝', !!denied);
     check('冒用状态没有进入狼人频道', wolves.every(x =>
-        !x.all('voice_state').some(m => m.uid === goods[0].id && m.channel === 'wolf')));
+        !x.all('voice_state').some(m => m.publicId === goods[0].publicId && m.channel === 'wolf')));
 
     console.log('\n结果: ' + pass + '/' + (pass + fail));
     if (failures.length) console.log('失败项:\n - ' + failures.join('\n - '));

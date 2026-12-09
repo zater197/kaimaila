@@ -18,7 +18,7 @@
  */
 'use strict';
 
-const SAFE_SCHEMES = /^https?:\/\//i;
+const MediaPolicy = require('./media_policy');
 
 function clampPos(p, max) {
   const n = Number(p);
@@ -111,8 +111,9 @@ function makeHandler(rooms) {
         return true;
       }
       let url = String(m.url || '').trim().slice(0, 2000);
-      // 安全：只允许 http(s)，杜绝 javascript:/file:/data: 等注入；允许相对路径来自我们自己的 CDN。
-      if (url && !SAFE_SCHEMES.test(url) && !url.startsWith('/')) url = '';
+      // 安全：外部媒体必须命中服务端 HTTPS 域名白名单；相对路径只允许安全的本地资源。
+      if (url.startsWith('/')) url = MediaPolicy.localMediaPath(url);
+      else url = MediaPolicy.externalMediaUrl(url);
       room.watch = {
         url,
         title: String(m.title || '一起看电影').slice(0, 60),

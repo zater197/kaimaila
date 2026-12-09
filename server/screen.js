@@ -34,7 +34,7 @@ function makeHandler(rooms) {
     return {
       t: 'screen_state',
       on: !!s,
-      sharer: s ? s.sharer : '',
+      sharer: s && typeof room.memberPublicId === 'function' ? room.memberPublicId(s.sharer) : '',
       sharerName: s ? s.sharerName : '',
       w: s ? s.w : 0,
       h: s ? s.h : 0,

@@ -178,6 +178,14 @@ public final class VoiceManager {
     public int getLastRms() { return lastRms; }
     public boolean isLevelRunning() { return levelRunning; }
 
+    /** 外部（如 ZEGO 启用时）停掉本地 AudioRecord 电平检测，避免与第三方 SDK 抢麦克风 */
+    public synchronized void stopLevelMonitorForExternal() {
+        if (levelRunning) {
+            stopLevelMonitor();
+            Log.i(TAG, "电平检测已让位给外部语音引擎（如 ZEGO）");
+        }
+    }
+
     /** 初始化引擎并采集本地麦克风。必须先拿到 RECORD_AUDIO 权限再调用。 */
     public synchronized void start(String myId) {
         if (started) return;
@@ -245,6 +253,15 @@ public final class VoiceManager {
         if (!on && speaking) reportSpeaking(false, 0);   // 闭麦立刻熄灭光圈
     }
     public synchronized boolean isMicEnabled() { return micEnabled; }
+
+    /**
+     * ZEGO 接管麦克风时由外部电平回调驱动同一套说话状态机。
+     * 这样本地光圈、voice_state 广播、夜晚 wolf/silent 频道隔离都仍然生效。
+     */
+    public void reportExternalSpeaking(boolean on, int level) {
+        if (!micEnabled) { if (speaking) reportSpeaking(false, 0); return; }
+        reportSpeaking(on, Math.max(0, Math.min(100, level)));
+    }
 
     /** 外放/听筒切换 */
     public synchronized void setSpeakerOn(boolean on) {

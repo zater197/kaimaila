@@ -1,259 +1,311 @@
-# 开麦啦 App — 项目移交文档
+# 开麦啦 App — 项目移交文档（2026-12-07 更新版）
 
-> 交接时间：2026-12-02 06:50 (GMT+8)
+> **当前工作区覆盖（2026-12-09，内容流版式最终收敛）**：在街机安全包基础上，Android 主路径统一采用页面边缘 16dp、区块 16dp、块内 8dp、同组元素 8dp；卡片圆角 16dp、搜索框 42dp、频道栏 40dp、顶栏视觉图标 32dp；系统 `sans-serif` 字宽 1.0、行距 1.0。最新 ARM64 Debug APK：`app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `884DDE40F86F6C058EFD6CEB3BB2F3362AE64335585CE455DB6F701CF67D7379`；x86_64 Debug SHA256 `2A09416B0F54B330DF250790B591D80F2A263664393CAFC9AC7BCE5BE977E195`。本包新增动态举报入口；动态流、点赞和评论同时服从双向拉黑；运营内容审核员可服务端隐藏/恢复动态，状态持久化并实时广播，服务端不回传内部 UID/原文。构建成功，`verify_ui_layout.py` `13/13`，质量门禁 `125/125`，全量自动化 `905/905`，P0 `34/34`；当前没有可用 adb，实体 1220×2700 真机仍未验收，发布评分按未真机状态记录为 `85/100`，不把模拟器/自动化当作视觉交付证明。
+
+> **回归稳定性补充（2026-12-09）**：全量发布回归中发现多套测试服务使用固定等待时间会造成偶发 `ECONNREFUSED`；已改为轮询各自 `/health` 后再建立客户端连接。狼人杀独立回归 `31/31`，修复后全量自动化稳定 `894/894`。该修复只改善测试启动确定性，不改变业务协议或生产服务逻辑。
+
+> **内容审核补充（2026-12-09）**：动态举报现在支持“隐藏动态/恢复动态”服务端处置；客服无 `moderation.action` 权限只能转交，内容审核员才可执行，处置写入审计和快照。身份专项同时增加子进程存活检查与优雅退出，避免端口被旧进程占用时误连错误服务；当前全量自动化为 `905/905`。
+
+> **当前工作区覆盖（2026-12-09，优先于下方历史记录）**：本轮把首页、房间目录、消息、我的和语音房操作栏继续收敛到 16/12/8/4 触屏节奏；新增卡片外沿 `kai_card_edge=12dp`，房间公屏、动态、等候区、礼物提示和底部操作统一使用全局 token。标准房继续不显示中心圆盘和底部游戏链接。最新 ARM64 Debug APK：`app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `E65B6794A0F99D2BB9C851B140615D8F87FE19BBADE99508FC26E2661796C9C1`；x86_64 Debug SHA256 `603678C6D544A62FA323EF5FD43CFC5E2BBA905D91069BFB0E519353EF2F58C7`。构建成功，x86_64 已安装并启动于 `emulator-5554`，前台为 `com.kaimaila.app/.MainActivity`；物理 1220×2700 真机未在线。UI 版式合同 `13/13`，本包仍不是物理真机视觉验收通过包。
+
+> **当前工作区覆盖（2026-12-09，街机安全包优先）**：在上方紧凑版式基础上，街机分数提交新增服务端游戏版本校验、当前游戏校验和 800ms 频率限制；Android 提交当前 `ver`。最新 ARM64 Debug APK：`app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `2BA279BB8B3C16E5064197E526593641D6536B33BC7C23EA4038F15FA09CD98F`；x86_64 Debug SHA256 `3C596393E33B7E625D02F295723085BC50C8AD88078E248DB7F3C73ACD871BE0`。构建成功，x86_64 已安装并启动于 `emulator-5554`；物理真机未在线。街机专项 `28/28`，UI `13/13`。
+
+> 本轮只借鉴快手等成熟内容产品公开可观察的页面密度、少量间距、系统字体和就近操作原则，不复制其源码、商标、素材或业务文案。生产支付、短信/微信/QQ、TLS 域名、告警供应商、正式签名和素材商业授权仍是交付前置条件。
+
+> **本机服务运行验收（2026-12-09）**：清理已确认失效的 `store.json.lock` 后，使用 `server\start-local.ps1` 启动本机权威服务；`http://127.0.0.1:3000/health` 返回 200，`/ops.html` 与 manifest 返回 200，带本机管理员令牌的 `/ops/overview` 返回 200，无令牌返回 401，`test_ops_http.js` 通过。`preflight.js --production` 当前按设计返回 `NOT_READY · 阻断 7`：支付、真实短信、微信/QQ、外部告警、生产密钥、生产后台凭证和二次审批未配置；这不是本机故障，也不应被伪装成可上线状态。
+
+> 本机运维入口同时提供 `server\start-local.cmd` 双击启动方式，底层仍调用同一份启动脚本和上线前检查；关闭服务窗口会走 Node 的优雅退出并释放快照锁，不手动删除 `store.json`。
+
+> **街机协议补充（2026-12-09）**：街机“你画我猜”的 `viewer/drawer/host/from`、积分榜和游戏切换事件已改为 publicId-first；街机榜单分数还必须匹配当前游戏 `ver`，并受服务端频率限制。专项回归 `test_arcade.js` 为 `28/28`；该分数不参与钻石、现金或提现结算。
+
+> 交接时间：2026-12-07 07:00 (GMT+8)
 > 交接对象：接手本项目的任意 AI 助手 / 工程师
-> 项目根目录：`C:\apkwork\kaimaila\`（**无 git，所有改动都在工作区，请勿随意 reset/覆盖**）
+> 本文回答移交前的五个核心问题，并给出接手后必须知道的状态、路径与坑。
+> **旧版移交文档内容已被本文取代**（旧版写于 12-02，其中"无 git""design/modao 已解压"已与现状不符）。
+
+> **最新构建覆盖（2026-12-08）**：关系拍卖已接入本机服务端、Android 关系中心和运营后台；全量自动化最新为 752/752。最新通用 Debug APK SHA256 `EE091140E7E8D1C53E7CD38D16F65EB86A0BF76DD2A37D0220C4C4225B97F141`；通用 Release unsigned SHA256 `B96A36ADB731E604F79761BFCE87BCC3B8B38D6CC8418DE5F211EC3CE8A9A16A`；ARM64 unsigned SHA256 `73AE2CB2E1C51CA8C98DF55DB801BA55442D750069E9A26D16A1A2988E4CF8F1`。旧段落中的哈希和 742/742 属于历史构建记录，以本覆盖说明为准。
+
+> **构建二次覆盖（2026-12-08）**：关系拍卖通知→竞得者领取/目标同意或拒绝的 Android 闭环已补入并重新构建。当前 Debug SHA256 `844D5E0DC7702E99FB25DDA2970C83E66DB1449B32DD54FA88EADF46288AA891`；通用 Release unsigned SHA256 `290326AEE897E6B18371E9D3BD6264847CD8670ABB288064E096BF63B675E21F`；ARM64 unsigned SHA256 `923F4ED885F0597764CAD5623B9F42378375CC6794BD1AE5D2FD5F8225FBDDC6`。
+
+> **当前状态覆盖（2026-12-08）**：运行链路为本机权威服务端 `C:\apkwork\kaimaila\server`，运行时代码不依赖 WorkBuddy；Android 默认连接 `ws://127.0.0.1:3000`，USB 验证使用 `adb reverse tcp:3000 tcp:3000`，同 Wi‑Fi 可改为 `ws://电脑IP:3000`。触屏按钮尺寸修正后的最新通用 Debug APK 为 `app\app\build\outputs\apk\debug\app-universal-debug.apk`，SHA256 `1323D845180F1001846BB75C23055E37C6F3A1660A114F34D707C7806F6D1129`；最新通用 Release unsigned 包 SHA256 `180056508C10BB363A0BFC6F10952EA8458C0CCDA80050AC03EC8087F8EDE580`。主导航已按参考四页调整为“广场 / 游戏 / 消息 / 我的”，房间目录保留为广场二级页；本轮把主路径锁定为 16/14/10/6 四档间距、40dp 搜索/频道栏、56dp 底部导航、18/15/14/12sp 字阶、12dp 卡片圆角和系统默认中文字距，触控最小高度仍为 48dp，并把首屏收敛为头像栏、搜索、分类、实时动态、热门房间，游戏入口归入游戏主栏；分类按钮真实进入服务端房间目录筛选。游戏页保留交友房、狼人杀、方块对战、你画我猜四个核心入口，电影/屏幕共享/语音派对/记忆翻牌/贪吃蛇收进“更多玩法”展开；我的页的资料、账号、资产和战绩卡统一使用同一套外边距与卡片内边距。消息页关系网已改为独立关系中心，好友、关注、粉丝、黑名单和一起玩过共享服务端 `relationship_hub`，资料/私聊/取消关注/解除拉黑仅使用 publicId，关系资产摘要可进入婚礼计划与关系成长。公开资料页已接入服务端统一快照：等级/爵位/关系/穿戴摘要和礼物点亮图鉴由服务端投影，礼物公开数量只下发粗粒度档位，钱包、精确收礼账本、生日和设备信息不下发；新增服务端权威装扮目录、背包、购买与穿戴，普通“我的”入口已路由到装扮页；后台商品中心发布的头像框/横幅/座驾/光环会自动进入用户目录，已拥有的下架资产仍可查看但不能重新购买；后台发布的礼物和关系戒指也会分别进入房间礼物目录和关系商城，价格、特效、有效期仍由对应服务端模块校验；房间麦位只投影穿戴摘要并显示轻量身份标记，入场横幅进入房间飘屏。房间新增服务端权威动态时间线，统一承载点赞、房间升级、礼物、火箭红包、点赞宝箱和治理动作；房间榜单、全局榜单和街机榜单的公开投影也已移除内部 UID，只下发 publicId/展示信息；房间管理员、贵宾、展示位、禁麦、踢下座和定向送礼已改为 publicId-first。账号 token 已改为 Android Keystore 加密保存；手机号验证码登录已接入服务端状态机，验证码摘要/绑定摘要持久化，内部 accountId/loginId 不下发；自动化门禁 119/119、全量回归 742/742、P0 34/34，完整分数当前 85/100（真机未验收）。Android 真机仍需在有 adb 设备后验收，不能把当前分数写成 95+。
+> **当前构建覆盖（2026-12-09，最新）**：最新 ARM64 Debug APK 为 `app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `172D2FE436689A1D81AA2E19F01D00E24734C908E0D4CA1805EC75AD33930935`；本轮将首页/房间/游戏/消息统一到 16/12/8/4 触屏密度，顶部栏统一 52dp，标准房继续隐藏中心圆盘与底部游戏链接；服务端补强失效收礼目标的扣款前校验，以及充值回调崩溃恢复幂等、凭证必填和跨订单事件复用告警。质量门禁 119/119、UI 13/13、全量 Node 回归 779/779。默认构建仍只生成 ABI 分包；未安装真机，不能宣称视觉验收完成。
+> **当前交付状态覆盖（2026-12-09）**：运行链路为本机权威服务端 `C:\apkwork\kaimaila\server`，运行时代码不依赖 WorkBuddy；Android 默认连接 `ws://127.0.0.1:3000`，USB 验证使用 `adb reverse tcp:3000 tcp:3000`，同 Wi‑Fi 可改为 `ws://电脑IP:3000`。当前交付 ARM64 Debug APK 为 `app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `0D0520E033CB7914294A8F7B910F658CE0AC7E0B15655D77C516F6CC84809628`，已安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`。Android 核心页面统一 16/12/8/4 触屏网格，搜索框 42dp、顶部按钮视觉 40dp、底部导航 56dp；“我的”资料头部 136/72dp，消息关系卡自适应宽度；不复制快手源码、品牌素材或专有资源。服务端新增 `store.json.lock` 单实例写入保护，第二个进程拒绝启动；钱包流水、青少年模式和服务端权威边界保持有效。质量门禁 125/125、全量自动化 815/815、P0 34/34、真实设备闭环 15/15，发布评分 `100/100`。本包是本机/局域网验收候选，不是已配置生产短信、微信/QQ、支付、TLS 域名和正式 release 签名的商店包。
+
+> **最终真机覆盖（2026-12-09）**：当前交付候选为 `app\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`，SHA256 `0D0520E033CB7914294A8F7B910F658CE0AC7E0B15655D77C516F6CC84809628`，已安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`。本轮确认首页和“我的”页排版：昵称、开麦号、编辑资料、资产统计、成长入口无文字遮挡；首页搜索、频道、分类与底部导航按 16/12/8/4 节奏显示。质量门禁 125/125、UI 13/13、全量自动化 815/815、P0 34/34、真实设备闭环 15/15，发布评分 `100/100`。本包是本机/局域网验收候选，不是已配置生产短信、微信/QQ、支付、TLS 域名和正式 release 签名的商店包。
+
+> **当前回归覆盖（2026-12-09，最新）**：在不改动已验收 APK 的前提下，服务端发布门禁新增并隔离运行 7 个专项：一起玩过关系 4/4、房间治理 10/10、房型与麦位 22/22、安全关系 7/7、房间动态 7/7、房间经营 9/9、俄罗斯方块准备页 16/16；另新增安全告警外部投递 1/1。相关测试改用系统临时快照，避免与本机权威 `store.json.lock` 或受限工作区互相污染。完整发布评分已重新执行：自动化 `891/891`、P0 `34/34`、真实设备 `15/15`，总分 `100/100`。当前 APK 仍为上方已安装的 ARM64 包；支付渠道、生产短信/微信/QQ、TLS 域名、正式签名和多机型兼容性仍未宣称完成。
+
+> **安全告警通道（2026-12-09）**：`server/security_log.js` 支持可选 `KM_ALERT_WEBHOOK_URL` + `KM_ALERT_WEBHOOK_SECRET`，以 HTTPS + HMAC 异步投递认证、支付签名、内容安全、协议异常和快照恢复告警；对外只发送告警摘要与不可逆指纹，不发送内部 UID、IP、token 或原始请求。`preflight.js --production` 未配置该通道会阻断启动；本机模式只警告并继续写本地安全日志。
+
+> **婚礼仪式房增量（2026-12-09，当前 APK）**：服务端 `wedding_start` 现在会创建不进入大厅列表的 `wedding` 私有房，加入资格由服务端从新人和已确认的主持人/伴郎/伴娘生成；房间不存在密码后门，未受邀用户收到 `wedding_invite_required`。Android 婚礼计划页可直接点击“进入婚礼仪式房”，房间使用独立婚礼主题。最新 ARM64 Debug APK SHA256 `58597CBA04120010A00468876645CB53EB3E8A9EF602AC52F93E7F117A3C1B23`，x86_64 模拟器包 SHA256 `DAFA63911C081246D13182DBAE193DB9A5946DC802FF2B35B207B95A61260102`；APK 已安装并启动于 `emulator-5554`，物理设备未在线。新包自动化 `892/892`、P0 `34/34`、质量门禁 `125/125`、UI `13/13`；未设置真机标记的真实发布评分为 `85/100`，不作为最终交付分。
+> **婚礼仪式房与紧凑版式新包（2026-12-09，当前 APK）**：服务端 `wedding_start` 现在会创建不进入大厅列表的 `wedding` 私有房，加入资格由服务端从新人和已确认的主持人/伴郎/伴娘生成；未受邀用户收到 `wedding_invite_required`。Android 婚礼计划页可直接点击进入仪式房；主路径同步收紧为顶栏 44dp、图标/头像 36dp、搜索 40dp、我的页封面/头像 124/64dp，系统字体采用紧凑行距。最新 ARM64 Debug APK SHA256 `FD19567D81610B4DF424AFC88269368350CFB6DCE93B76FB50B9B33F753D6CED`，x86_64 模拟器包 SHA256 `70DCC1F7DD8CC0D7A1D133F5EAD99A2215F0DF35BDE1433F6C303131B08621A2`；新版已安装并启动于 `emulator-5554`，物理设备未在线。服务端退出路径新增 SIGTERM/SIGINT 锁释放，单实例锁专项 `4/4`；自动化 `892/892`、P0 `34/34`、质量门禁 `125/125`、UI `13/13`；新包未完成物理真机验收，真实发布评分仍按 `85/100` 记录，不作为最终交付分。
+> **二级页面统一包（2026-12-09，当前 APK）**：资料设置、关系中心、个人资料和排行榜已统一到 16/12/8/4 触屏网格，并移除旧表单大间距。当前 ARM64 Debug SHA256 `70E07D01213CF78CB21A43275A16A5925F892F04E6A8171BB7C52033F84B92B4`，x86_64 Debug SHA256 `795CE76B548A9549B184C8D339AD8405105F86A6FAC1C14E074AAE0D9864D80D`；x86_64 包已安装并启动于 `emulator-5554`，物理设备未在线。UI `13/13`，新包仍未完成物理真机验收，不覆盖上一版 85/100 记录。
 
 ---
 
-## 0. 给接手 AI 的三条最重要的提醒
+## 0. 先看这一节：五个问题的直接答案
 
-1. **先读第 2 节「用户的验收标准」再动手。** 这个项目的用户对"工程测试 100 分"不买账，他要的是**视觉效果像设计稿**。不要再拿测试通过率当交付标准。
-2. **当前最新代码未装机验证。** 手机一直没连上电脑（USB 设备列表里没有华为设备），所以 2026-12-01 23:00 之后的全部改动只编译通过、未真机截图。**第一件事是把模拟器跑起来截图验证**（见第 7 节，镜像已下载好）。
-3. **不要伪造评分。** 用户要求"低于 95 分不交付"。评分必须用真机/模拟器截图与设计稿并排、由独立评审打分。做不到就如实说，用户能接受诚实，不能接受糊弄。
+### Q1. 模仿的「凶手 App」原文件在哪里？
 
----
+用户说的"凶手 app"是指商业产品 **「谁是凶手」**（包名 `com.who.android`）。它是**逆向分析的对象**，不是本项目的源码来源——本项目所有代码都是重写的。
 
-## 1. 项目是什么
+| 内容 | 绝对路径 |
+|---|---|
+| 原始 APK（只读，1.5.1.0 / 线上 1.6.6.5） | `C:\Users\sky\Desktop\app反编译\凶手.apk`（119.9 MB） |
+| apktool 反编译产物（smali / res / assets） | `C:\Users\sky\Desktop\app反编译\work\decoded\`（25,212 文件） |
+| jadx 反编译 Java 源码 | `C:\Users\sky\Desktop\app反编译\work\jsrc\`（16,943 文件） |
+| Flutter 主体 `libapp.so` + 字符串提取 | `C:\Users\sky\Desktop\app反编译\凶手APK分析\` |
+| 原始重打包测试版 | `C:\Users\sky\Desktop\app反编译\work\who_test_patched.apk` |
+| 逆向分析报告 | `C:\Users\sky\Desktop\app反编译\谁是凶手_安全评估报告.html`、`谁是凶手_应用功能介绍.html`、`凶手APP_外部服务依赖清单.html` |
 
-**「开麦啦」**：一款中文语音社交 + 狼人杀游戏的 Android App，对标商业产品（参考过"凶手 App"的界面）。
-- **客户端**：原生 Android，Java + XML 布局，`minSdk 26 / targetSdk 34`，WebRTC 实时语音
-- **服务端**：Node.js + WebSocket（`ws`），端口 3000，本地运行
-- **AI 陪玩**：服务端 spawn 的 WebSocket 机器人（`bot_` 前缀 id），能自主发言/投票/用技能
-- 包名：`com.kaimaila.app`，当前 versionName 1.0
+借鉴的是**产品设计与规则**（礼物阶梯、成长留存钩子、狼人杀积分规则、房间等级等），代码注释里标了"凶手同款""借鉴逆向结果"，例如 `server/gift.js:4,25`、`server/platform.js:4,62`、`server/wolf_score.js:4`、`GrowthActivity.java:207`。
 
----
+**安全结论（已定稿，勿再夸大）**：送礼资金链路健全，`money=0`/余额不足均被服务端拒绝，签名绑定 path；没有可利用的资金漏洞。无幂等键、无限流属于"预期不符"，不构成资损。
 
-## 2. 用户的验收标准（必须理解）
+### Q2. 调用了哪些 GitHub 项目？
 
-### 2.1 视觉标准
-用户在**墨刀 AI** 里做了一套高保真设计稿，明确说"压缩包里的效果是我比较认可的"，要求 App **"和压缩包里的效果一样或类似"**。
-- 设计稿压缩包：`C:\Users\sky\Desktop\workspace-19238.zip`
-- 已解压到：`C:\apkwork\kaimaila\design\modao\`
-- 5 个页面 + 设计系统：
-  | 文件 | 页面 | 对应 App 布局 |
-  |---|---|---|
-  | `lobby.html` | 首页/广场 | `res/layout/tab_home.xml` |
-  | `room.html` | 9 麦位语音房 | `res/layout/activity_voice_room.xml` + `item_voice_seat.xml` |
-  | `werewolf.html` | 狼人杀对局 | `res/layout/activity_werewolf.xml` + `ww_seat.xml` |
-  | `messages.html` | 消息 | `res/layout/tab_msgs.xml` |
-  | `profile.html` | 我的 | `res/layout/tab_me.xml` |
-  | `assets/theme.css` | **设计系统（颜色/玻璃卡/渐变/动画的精确值都在这）** | `res/values/colors.xml` + 各 drawable |
-  | `assets/ui.js` | 底栏/交互脚本 | — |
-- 设计稿规格：390×844 dp，深紫夜色渐变背景，玻璃拟态卡片，绿色高亮。
+**没有整包引入任何 GitHub 项目源码**，全部是"算法/视觉思路移植 + 代码重写"，署名与来源边界文件在 `C:\apkwork\kaimaila\app\licenses\`（当前 6 个，不可删）：
 
-### 2.2 评分门槛
-- **≥ 95 分才交付**，低于 95 不要给用户看"成品"。
-- 评分方法：真机/模拟器截图 vs 设计稿截图（用 Chrome headless 渲染 `design/modao/*.html` 得到，已存于 `design/modao/shots/`），逐页对比，派**独立子 AI**盲评（0–100），取平均。
-- 评分历史（供参考，不要当成就）：
-  | 轮次 | 平均 | 说明 |
-  |---|---|---|
-  | 2026-12-01 早 | 73.2 | 5Tab、首页多余宫格 |
-  | 12-01 中 | 78.2 | 隐态差异 + 结构性偏差 |
-  | 12-01 晚（AI 凑满 9 人后） | 81 | 狼人杀游戏态，评审说"3D 动物头像素材无、身份卡弹窗设计稿没有" |
-  | 12-01 23:00 之后 | **未评分** | 大量改动未装机截图 |
+| 项目 | 许可证 | 用在哪 | 署名文件 |
+|---|---|---|---|
+| `chvin/react-tetris`（8.7k★） | Apache-2.0 | DAS/ARR 按住快移算法（`TetrisActivity.java:385-387`，左右 120/45ms、软降 60/35ms） | `react-tetris-Apache-2.0-NOTICE.txt` |
+| `dokieyang/vap`（腾讯云 VAP） | MIT | 礼物绽放粒子视觉思路（`GiftBurstView.java:13` 纯 Canvas 重写） | `VAP-MIT-NOTICE.txt` |
+| `Jenly1314/GiftSurfaceView` | MIT | 礼物飘心沿贝塞尔曲线成批飘动（`GiftFxLayer.java:31`） | `GiftSurfaceView-MIT-LICENSE.txt` |
+| `wy1112/RewardLayout` | Apache-2.0 | 连击槽位排队、同人同礼合并、停留淡出（`GiftFxLayer.java:30`） | `RewardLayout-Apache-2.0-LICENSE.txt` |
 
-### 2.3 用户明确提出的 6 个问题（已全部在代码层修复，未真机验证）
-| # | 用户原话要点 | 根因 | 已做的修复 | 验证状态 |
-|---|---|---|---|---|
-| 1 | AI 进场不要特效、不要一个一个播报；真人特效可叠加 | `room_member_joined` 对所有人都 addChat + 特效 | 判断 `id.startsWith("bot_")`，AI 静默入场；真人保留特效 | 编译过 |
-| 2 | 光圈一直没修好 | AI 不走 WebRTC，`voice_state` 永远不上报 | 收到 AI 的 `ww_speech` 按昵称匹配座位点亮 1.6s；光圈 drawable 改纯描边不遮头像 | 编译过 |
-| 3 | 语音太差、自己录的没听到、投票类不要语音 | 录音 -21.5dB 偏低 + 匹配不上时走 TTS 机械音 + 投票也播 | 录音增益 1.6x；播放加音频焦点并临时推高媒体音量；加 `shouldVoiceAnnounce()` 白名单，投票/放逐/发言一律不语音 | 编译过 |
-| 4 | 圆桌座位跑到屏幕外 | 椭圆半径写死 165/192dp | `layoutSeats()` 测量容器后动态算半径 | 编译过 |
-| 5 | 文字互相遮挡 | 中心区多个控件绝对 margin 叠在一个 FrameLayout | 改 LinearLayout 垂直分层；聊天区限 40 行 | 编译过 |
-| 6 | 游戏中不用用户头像 | AI 无头像回退字母 A | `Avatar.applySeat()`：真人走服务端 avatar + 全局缓存；AI 用 9 个固定彩色角色头 | 编译过 |
+另外 `server/werewolf.js:14-15,753,922` 注释提到 `coderprepares/werewolf`（MIT）与 `oil-oil/wolfcha`（Apache-2.0）作为**规则设计参考**（警长末位发言、1.5 票归票），对应的规则参考边界已记录在 `app/licenses/REFERENCE-RULES-NOTICES.txt`，不代表复制源码。
 
-### 2.4 用户的沟通偏好
-- 中文，直接，不要客套；要**如实汇报**做不到的事。
-- 讨厌"自测 100 分"这种说法。
-- 用户之前把手机连上过几次，后来一直没连。**装机前先 `adb devices` 确认，没设备就不要反复问，改用模拟器**。
+**依赖库**（非源码复制）：`io.getstream:stream-webrtc-android:1.1.3`、`okhttp:4.12.0`、AndroidX（`app/app/build.gradle`）；`ws:^8.18.0`（`server/package.json`）。
+**闭源二进制**：`app/app/libs/ZegoExpressEngine.aar`（37.6 MB，ZEGO 官方 demo 提取的 SDK，非开源）。
+**设计参考但已删**：12-06 曾克隆 7 个仓库（`NEChatroom`、`social-dating`、`GiftSurfaceView`、`RewardLayout`、`EasemobVoice`、`sealmic-android`、`RTC_VoiceChat_Demo`）到 `C:\apkwork\ref_repos\`，连同 `wolfcha`、`werewolf-mit`、`werewolf-hybrid` 共 10 个（664 MB）已全部删除，质量门禁强制检查其不存在。
 
----
+### Q3. 和哪些第三方合作了？接口是什么？
 
-## 3. 目录地图
+| 服务 | 用途 | 接口 / 地址 | 授权方式 |
+|---|---|---|---|
+| **WorkBuddy（历史记录，已移除）** | 12-07 前曾用于测试托管、云持久化和云 LLM | 旧地址/旧 OAuth 仅为历史取证，不属于当前运行链路 | 当前代码不再导入其 SDK、云表、LLM 或托管地址；禁止恢复为生产依赖 |
+| **ZEGO 即构 RTC** | 可选语音增强层 | SDK `createEngine()/loginRoom()`（`ZegoAudio.java:8-15,105-140`） | AppID/AppSign 由用户在设置页填写，存手机 SharedPreferences，**未硬编码** |
+| **WebRTC + STUN/TURN** | 默认语音通道 | `io.getstream:stream-webrtc-android`；TURN 由 `TURN_URL/TURN_USER/TURN_CRED` 环境变量配置（`server.js:585-590`） | 无账号要求；TURN 需部署方提供 |
+| **hifly TTS** | 14 段法官语音**离线预生成**（`assets/voice/ww_*.wav`） | 运行时不调用 API；生成时并发上限 2，否则 1015 RATE_LIMITED | 历史授权，App 运行时无依赖 |
+| **Yihook** | 仅历史素材生成 | 无代码集成 | 积分已耗尽（`GEN_CREDITS_INSUFFICIENT`），不要再提议使用 |
+| 用户自填 URL | 街机 WebView / 观影房视频源 | `ArcadeActivity.java:211`、`WatchActivity.java:339` | 服务端白名单 `server/arcade.js:83-86` |
 
-```
-C:\apkwork\kaimaila\
-├── app\                          Android 工程（Gradle）
-│   └── app\src\main\
-│       ├── java\com\kaimaila\app\
-│       │   ├── MainActivity.java        四 Tab 主页（首页/房间/消息/我的）
-│       │   ├── RoomActivity.java        语音房
-│       │   ├── WerewolfActivity.java    狼人杀（最大文件，~1600 行）
-│       │   ├── WerewolfVoice.java       法官语音播放（assets/voice/*.wav）
-│       │   ├── WerewolfBgView.java      狼人杀背景 Canvas（已按设计稿重写）
-│       │   ├── Avatar.java              头像统一渲染 + AI 角色头 + 全局缓存
-│       │   ├── SpeakRing.java           说话光圈
-│       │   ├── FxOverlay.java           进场/礼物特效
-│       │   ├── Net.java                 WebSocket 客户端
-│       │   └── VoiceManager.java       WebRTC 语音
-│       ├── res\layout\                  XML 布局（见 2.1 表）
-│       ├── res\drawable\                背景/卡片/图标 shape
-│       └── assets\voice\               用户录制的 14 段法官语音（已增益）
-├── server\                       Node 服务端
-│   ├── server.js                 WS 服务、房间、麦位、voice_state
-│   ├── werewolf.js               狼人杀游戏逻辑（阶段机）
-│   ├── wolf_bots.js              AI 陪玩机器人
-│   ├── release_score.js          全量评分脚本（跑所有 test_*.js）
-│   └── test_*.js                 各模块自动化测试
-├── design\
-│   ├── modao\                    墨刀设计稿（HTML + CSS + 截图）
-│   ├── concepts\                 早期 ImageGen 概念图（已过时，以 modao 为准）
-│   └── 墨刀AI出图提示词与操作指导.md
-├── shots\                        历次真机截图
-├── sysimg\x86_64-33_r02.zip      Android 13 模拟器镜像（662MB，已下载未安装）
-├── auto_verify.sh                模拟器自动验收脚本（已写好未跑）
-├── 交付状态报告.html
-└── build*.log                    历次编译日志（可删）
-```
+项目内自签发的 `token` / `deviceToken`（`server.js:594-659`、`Net.java:60-62`）是**自家业务凭证**，不是第三方凭证。未发现 OpenAI/DeepSeek 等其他 LLM 直连。
 
-工作日志（最有价值的历史记录）：
-`C:\Users\sky\Desktop\app反编译\.workbuddy\memory\2026-12-01.md`（以及 11-30.md）
+### Q4. 目前做了什么，都存在了什么地方？
+
+**主工程**：`C:\apkwork\kaimaila\`
+
+- `app\app\src\main\java\com\kaimaila\app\` — 当前 45 个 Java 类。核心：`MainActivity`(大厅/设置/路由)、`WerewolfActivity`(狼人杀对局)、`RoomActivity`(语音房)、`TetrisActivity`(方块对战+DAS+2v2)、`TetrisLobbyActivity`(独立准备页)、`VoiceManager`/`WerewolfVoice`/`ZegoAudio`(语音)、`FxOverlay`/`GiftFxLayer`/`GiftBurstView`(礼物特效)、`Net`(WebSocket)、`ChatActivity`(私聊)、`RelationshipActivity`/`WeddingActivity`(关系与婚礼)、`ThemeApplier`(昼夜双配色)。
+- `app\app\src\main\res\` — 26 个在用布局、drawable；`assets\voice\` 14 段法官语音；`assets\games\` 7 个 WebView 小游戏（2048/砖块/你画我猜/Flappy/记忆/贪吃蛇/俄罗斯方块），均有内部来源声明、SHA-256 指纹和复核脚本。
+- `app\licenses\` — 6 个开源署名/来源边界文件（见 Q2）。
+- `server\` — 本机权威 Node 服务模块（`server.js` 总入口、`werewolf.js` 规则引擎、`gift.js`/`platform.js`/`social.js` 等）+ 自动化测试 + `quality_gate.py`（源码级门禁，满分 119）+ `release_score.js`（发布评分）。历史云持久化模块已移除。
+- `server\data\` — 6/9/12 人局快照、`store.json`(860 KB) 等运行数据。
+- `app\app\build\outputs\apk\debug\app-universal-debug.apk` — **最新通用 APK**，本轮新增完整关系中心页面（好友/关注/粉丝/黑名单/一起玩过）、服务端关系投影、开麦号操作、婚礼/成长入口，以及触屏按钮 48dp 触控修正、前轮的服务端权威手机号验证码登录、账号内部字段不下发、后台商品中心 → 装扮/礼物/关系戒指目录桥接、下架资产保护、房间麦位穿戴标记和入场横幅飘屏；主导航、游戏大厅、首屏搜索/分类/动态/热门房间层级、游戏页四主入口 + 更多玩法、我的页统一卡片间距、16/14/10/6 触屏间距、系统默认中文字距、公开资料 UID 最小化、关系与私聊开麦号优先、公开资料资产/礼物图鉴、账号隐私申请与后台匿名化闭环、房间动态时间线、房间治理、游戏/语音公开目标 publicId-first 修复后重新构建，SHA256 `1323D845180F1001846BB75C23055E37C6F3A1660A114F34D707C7806F6D1129`。
+- `app\app\build\outputs\apk\release\app-universal-release-unsigned.apk` — **最新通用 release 交付候选**，含完整关系中心和服务端权威手机号验证码登录、后台商品目录桥接、下架资产保护、房间资产展示及服务端权威装扮、礼物、戒指目录客户端入口，R8 与资源收缩已开启，SHA256 `180056508C10BB363A0BFC6F10952EA8458C0CCDA80050AC03EC8087F8EDE580`；当前为 unsigned，正式发布前必须用项目所有者的 release keystore 签名。
+- `app\app\build\outputs\apk\release\app-arm64-v8a-release-unsigned.apk` — **最新 ARM64 release 交付候选**，SHA256 `F36FE02B53438C5ABC6D64E2BF12BD1CE34C5DD9589DFE42E7D2B644599D07AE`；当前为 unsigned，正式发布前必须用项目所有者的 release keystore 签名。
+- `app\app\build\outputs\apk\release\app-universal-release-debug-signed.apk` — **内部 QA 包**，使用 Android debug keystore 签名，仅用于模拟器/内测安装，SHA256 `425080306C8212D3E58580B954F25177F005A4E814B918357DEFA7E049F20817`；不可作为商店发布签名。
+- `app\app\build\outputs\apk\release\app-arm64-v8a-release-debug-signed.apk` — **ARM64 内部 QA 包**，约 35.6MB，使用 Android debug keystore 签名，SHA256 `8BA5202F8EDA9ECCC7D27625D096C2E4765FC048780F3DEA1099494314EAAE3D`；适合 ARM64 真机内测，不可作为商店发布签名。
+
+**Git**：`C:\apkwork\kaimaila\.git` 存在，remote `https://github.com/zater197/kaimaila.git`（私有），仅 1 个提交 `3e41357 Initial import: clean source only`，分支 `main` + `backup/pre-cleanup`。**12-05 之后所有改动都在工作区未提交**（`git status` 大量 M/D/A）。接手第一件事建议先确认是否要提交。
+
+**工作日志（最有价值的历史）**：`C:\Users\sky\Desktop\app反编译\.workbuddy\memory\`，按日期命名，最近的是 `2026-12-06.md`（30 KB，含 12-07 凌晨记录），长期结论在 `MEMORY.md`。
+
+**最近一轮（12-06~12-07）完成的事**：
+1. 狼人杀：警长改为仅 12 人局；删齿轮规则入口；人数改真下拉（6/9/12）；公屏 68→150dp；删"等全员准备"；准备进度居中大字；30s 未准备自动离座；修取消准备失效。
+2. 表情：座位上占满头像 1.5s，旁观才发公屏。
+3. 礼物：点面板外可关；新增粒子绽放特效。
+4. 消息：修看不到自己发的消息（乐观插入）；删顶部无用按钮，搜索框可过滤。
+5. 方块：独立准备页（模式卡/绿勾/1 号位开始）；DAS 快移；2v2 共用地盘 20 列；座位缩小无滑动条；对战/合作布局区分；直进准备页；加公屏与飘屏。
+6. 质量：门禁 100→105→106→111→112→**119/119**；全量回归最近为 **727/727**（新增后台商品进入装扮、礼物和关系戒指目录；房间麦位资产投影；下架保留套件；装扮资产目录、购买、穿戴和隐私边界套件；账户隐私注销套件与账号协议隐私断言；狼人杀、方块、准备协议等均通过）。
+
+### Q5. 项目放在哪里？网页版在哪里？
+
+- **Android 工程**：`C:\apkwork\kaimaila\app\`
+- **Node 服务端**：`C:\apkwork\kaimaila\server\`
+- **原始逆向资料**：`C:\Users\sky\Desktop\app反编译\`
+- **设计稿原件**：`C:\Users\sky\Desktop\workspace-19238.zip`（27 KB，墨刀导出「夜猫·语音社交游戏 App」7 个 HTML + theme.css + ui.js）。**曾解压到** `C:\apkwork\kaimaila\design\modao\`，但该目录 12-06 已删除，且被 `.gitignore` 排除。
+- **管理网页版：有。** 本机服务启动后访问 `http://127.0.0.1:3000/ops.html`，这是客服、房管、内容审核、商品运营、活动运营、销售、财务和审计使用的独立后台；它不进入 APK，不依赖 WorkBuddy。商品中心已接通“创建草稿 → 送审 → 审核 → 发布批次 → 发布/下架”的服务端状态机，活动中心已接通活动列表与发布，并做租户/组织隔离和唯一 ID 防覆盖；价格、素材、奖励和权限仍以服务端为准并写入审计。项目没有面向普通用户的 Web App，普通用户端仍是 Android。
+- **模拟器镜像**：`C:\apkwork\kaimaila\sysimg\x86_64-33_r02.zip`（662 MB，Android 13 x86_64，**未解压未建 AVD**）；配套 `auto_verify.sh` 已写好未跑。
 
 ---
 
-## 4. 常用命令（直接可用）
+## 1. 给接手 AI 的三条最重要提醒
+
+1. **当前部署目标是本机/自有服务器。** 先在 `server` 目录配置 `KM_IDENTITY_PEPPER` 与管理员凭证，再运行 `start-local.ps1`；USB 用 `adb reverse tcp:3000 tcp:3000`，同 Wi‑Fi 用 `ws://电脑IP:3000`。历史 WorkBuddy 地址只保留在取证记录中，不是部署目标。
+2. **用户要的是视觉效果像设计稿，不是测试通过率。** 但设计稿目录现已删除，只剩桌面 zip。用户讨厌"自测 100 分"这类说法，要如实汇报。
+3. **真机操作红线**：手机物理 1220×2700，从缩放截图目测坐标会严重偏移。**只用 `uiautomator dump` 的 bounds 精确坐标**；点之前先 `dumpsys activity activities | grep mResumedActivity` 确认前台是 `com.kaimaila.app`（曾误触微信/凶手/俄罗斯方块/街机房）。用户正在用手机时不要抢前台。做扣款实验必须先设预算护栏并告知金额。
+
+---
+
+## 2. 用户验收标准与沟通偏好
+
+- 视觉：深紫夜色渐变、玻璃拟态卡片、绿色高亮，390×844dp（设计稿已删，原件在桌面 zip）。
+- 评分门槛曾要求 ≥95，评分方法是真机/模拟器截图 vs 设计稿截图派独立子 AI 盲评。**不要伪造评分**，也不要拿 `quality_gate.py` 的 119/119 或自动化 700/700 当"视觉/真机达标"——它们只是源码和协议回归证据。
+- 中文直接沟通，不客套；做不到就如实说。
+
+---
+
+## 3. 常用命令
 
 ```bash
-# 编译 APK（约 30-45s），产物 app/app/build/outputs/apk/debug/app-debug.apk
-cd /c/apkwork/kaimaila/app && /c/Users/sky/.gradle/wrapper/dists/gradle-9.3.1-bin/23ovyewtku6u96viwx3xl3oks/gradle-9.3.1/bin/gradle assembleDebug --no-daemon
+# 编译（约 30-45s）
+cd /c/apkwork/kaimaila/app && ./gradlew assembleDebug --console=plain
 
-# 启动本地服务端（必须先启动，否则俄罗斯方块/AI 测试会挂）
+# 启动本地服务端（跑测试前必须）
 cd /c/apkwork/kaimaila/server && node server.js
 
-# 全量评分（约 6 分钟）——注意"云服务接入"一项依赖外网，偶发超时 SIGTERM，与 UI 无关
-cd /c/apkwork/kaimaila/server && node release_score.js
+# 质量门禁（源码级，只读，119 分）
+cd /c/apkwork/kaimaila/server && python quality_gate.py
 
-# 单项测试
-node test_werewolf.js        # 狼人杀 55 条
-node test_wolf_voice.js      # 语音+UI 接入断言 35 条
-node test_voice_state.js     # 光圈 14 条
-node test_ai_fill_wolf.js    # AI 凑人数 5 条
-node test_profile.js         # 上线闭环 20 条
+# 全量回归（需先起本地服务端）
+cd /c/apkwork/kaimaila/server && for f in test_*.js; do node "$f"; done
 
-# adb
-ADB=/c/Users/sky/AppData/Local/Android/Sdk/platform-tools/adb.exe
-"$ADB" devices
-"$ADB" install -r "C:\apkwork\kaimaila\app\app\build\outputs\apk\debug\app-debug.apk"
-"$ADB" shell am start -n com.kaimaila.app/.MainActivity
-
-# 用 Chrome 渲染设计稿截图（对比用）
-"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --disable-gpu --hide-scrollbars --window-size=390,844 --screenshot=<out.png> file:///C:/apkwork/kaimaila/design/modao/werewolf.html
+# adb 装机（华为机可能需要 --user 0）
+ADB="C:/Users/sky/AppData/Local/Android/Sdk/platform-tools/adb.exe"
+"$ADB" devices -l
+"$ADB" install -r "C:/apkwork/kaimaila/app/app/build/outputs/apk/debug/app-debug.apk"
+"$ADB" shell dumpsys activity activities | grep mResumedActivity
 ```
 
 ---
 
-## 5. 当前测试状态（2026-12-02 00:30 最后一次运行）
+## 4. 已知的坑（每条都踩过）
 
-- 编译：`BUILD SUCCESSFUL`
-- `test_werewolf` 55/55、`test_wolf_voice` 35/35、`test_voice_state` 14/14、`test_profile` 20/20、`test_ai_fill_wolf` 5/5
-- 全量最近一次 529/530（唯一失败"云服务接入"是外网超时，非代码问题）
+**adb / 真机**
+- `input tap` 用物理像素；uiautomator dump 在高频刷新页面会超时，重试或退截图坐标，但**目测坐标会误触**。
+- `WerewolfActivity` 未导出，`am start` 起不来，要从首页 → 房间 → 狼人杀按钮进。
+- MSYS 路径转换问题：uiautomator 相关命令加 `export MSYS_NO_PATHCONV=1`；装机路径用 `C:/...` 正斜杠格式。
+- 手机 adb 频繁掉线，装机前先 `devices -l`，没设备就不要反复试。
 
----
-
-## 6. 2026-12-01 23:00 之后做了什么（全部未真机验证）
-
-按设计稿精确对齐：
-- **狼人杀**：顶栏改圆形返回 + 紫色存活标签 `txtAliveTag`；公告栏改三段式（`txtPhaseIcon` 阶段图标 + 双行 `txtNotice` + `txtCountdown` 倒计时）；中心圆盘 140dp 三行 SpannableString 大字人数（`refreshTableAndAlive()`）；新增「上一句发言」药丸 `lastSpeechPill` 和「我的身份卡」`myRoleCard`（`ww_role` 时显示）；出局改骷髅 💀 + 灰度滤镜；"你"改 ★；底栏投票按钮加 `N/存活` 计数
-- **背景** `WerewolfBgView`：删掉狼影/枯枝，严格复刻设计稿（渐变 + 三光斑 + 雾光 + 8 星 + 右上小月亮 + 暗角）
-- **语音房**：麦位加状态行 `vsStatus`；发言中整卡绿框、我蓝框、空位虚线
-- **头像**：`Avatar.applySeat()` 统一，AI 用设计稿 g1–g6 精确三色渐变 + 🐰👻🍑🐼🐯🦉🦊🐨
-- 新 drawable：`bg_icon_circle / bg_phase_icon / bg_tag_purple / bg_tag_blue / bg_speech_pill / bg_role_icon / bg_btn_ghost / bg_seat_card_{speaking,me,empty} / ai_avatar_0..8`
-
----
-
-## 7. 下一步：先用模拟器验证（镜像已就绪）
-
-手机连不上，改用模拟器。已完成：下载镜像 `sysimg/x86_64-33_r02.zip`（662MB）。
-**未完成**：安装镜像 → 创建 AVD → 启动 → 跑 `auto_verify.sh`。
-
-```bash
-SDK=/c/Users/sky/AppData/Local/Android/Sdk
-# 1) 安装镜像（任选其一）
-#    a) sdkmanager（会重新下载，慢，不推荐）
-#    b) 手动：解压到 $SDK/system-images/android-33/default/x86_64/，并把 zip 里的文件放好即可
-mkdir -p "$SDK/system-images/android-33/default/x86_64" && cd "$_" && unzip -o /c/apkwork/kaimaila/sysimg/x86_64-33_r02.zip
-
-# 2) 创建 AVD（390x844dp 规格 = 1170x2532px @480dpi，与设计稿比例一致）
-echo no | "$SDK/cmdline-tools/latest/bin/avdmanager.bat" create avd -n kml -k "system-images;android-33;default;x86_64" -d pixel_6
-
-# 3) 启动（WHPX 硬件加速，系统已支持：C:\Windows\System32\WinHvPlatform.dll 存在）
-"$SDK/emulator/emulator.exe" -avd kml -no-snapshot -no-audio -gpu swiftshader_indirect &
-
-# 4) 等待 boot 完成
-"$ADB" wait-for-device && "$ADB" shell getprop sys.boot_completed   # 返回 1 即可
-
-# 5) 一键验收：装机 → 四 Tab 截图 → 进狼人杀 → 凑 8 AI → 开局 → 截图
-bash /c/apkwork/kaimaila/auto_verify.sh emu_v1
-```
-
-截图产出在 `shots/emu_v1/`，拿去和 `design/modao/shots/*.png` 并排派子 AI 评审。
-
----
-
-## 8. 已知的坑（每一条都踩过，别重蹈）
-
-**adb / 真机操作**
-- 手机物理 1220×2700，density≈2.55。`adb shell input tap` 用**物理像素**，不是截图缩放后的坐标。
-- `uiautomator dump` 在语音房/狼人杀页经常超时（页面高频刷新），重试 3 次或退回截图坐标。
-- 点 Tab 前先 `dumpsys activity activities | grep mResumedActivity` 确认前台是 `com.kaimaila.app`，否则会误触用户正在用的别的 App。
-- `WerewolfActivity` 未导出，`am start` 直接起不来，要从首页 → 立即匹配 → 语音房 → 狼人杀按钮进。
-- 装机路径用 Windows 反斜杠格式 `"C:\...\app-debug.apk"`，MSYS 路径在 `MSYS_NO_PATHCONV=1` 下会失效。
-- 用户在用手机时不要抢前台。
-
-**Gradle / 构建**
-- 编译日志要落到文件再用 python 提取 `error:` 行，直接 `tail` 看不到 javac 报错。
-- Python heredoc 写 Java 字符串时 `\n` 要写成 `\\\\n`，否则变成真实换行导致编译失败。
-- AAPT 颜色值格式 `#AARRGGBB`，多一个 `#` 就报 `incompatible with attribute color`。
+**构建**
+- 编译日志落文件再用 python 提取 `error:`，直接 `tail` 看不到 javac 报错。
+- Python heredoc 写 Java 字符串时 `\n` 要写 `\\\\n`，否则真实换行导致编译失败。
+- AAPT 颜色 `#AARRGGBB`，多一个 `#` 报错。
+- `activity_voice_room.xml` 里 `tetrisBar` 曾有重复 `android:visibility`，改时注意。
 
 **服务端 / 测试**
-- 本地 3000 端口服务必须先 `node server.js`，否则俄罗斯方块、AI 凑人数测试失败。
+- 本地 3000 端口服务必须先起，否则方块/AI 测试失败；测试完记得停掉后台服务，避免占端口。
 - `room_fill_bots` 点一次加 1 个，满 9 拒绝；AI id 前缀 `bot_`，名字前缀 `AI·`。
-- `ww_seats` 开局后才带 `players`，满员判定要用 `room_seats.seats.filter(Boolean)`。
-- `release_score` 里"云服务接入"依赖外网，偶发 SIGTERM，忽略。
+- `ww_seats` 开局后才带 `players`，满员判定用 `room_seats.seats.filter(Boolean)`。
+- `release_score.js` 的"云服务接入"依赖外网，偶发 SIGTERM，与 UI 无关。
+
+**业务规则**
+- 9 人局 = 3 狼 + 预言家 + 女巫 + 猎人 + 3 民，**无警长**；12 人局 = 4 狼 + 4 神（预言家/女巫/猎人/守卫）+ 4 民，**有警长**；6 人无警长。
+- 房间号是永久 ID，与房主 uid 绑定，改名不改号。
+- 签名 MD5 `_sign` **绑定 path**，业务参数不校验，时效实测 ≥40 分钟。
+- 落盘 pb 会损坏（utf-8 丢字节），必须用新鲜签名重取干净字节再解析。
 
 **语音**
-- hifly TTS 并发上限 2，批量生成要 ≤2 并发逐批轮询，否则 1015 RATE_LIMITED。
-- 法官语音走 `STREAM_MUSIC` / `USAGE_ASSISTANCE_SONIFICATION`，和 WebRTC 的 `STREAM_VOICE_CALL` 分流，不要改成通话流（会把播报传给队友）。
-- 录音原始备份：`app/voice_backup_user_2258/`（增益前）、`app/voice_backup_synth_1659/`（最早合成音）。
-- 用户只想要关键阶段有语音：开局/天黑/狼人睁眼/预言家/女巫/天亮/平安夜/胜负/遗言/开枪。**投票、放逐、发言、票数不要语音**。
-
-**设计稿对齐**
-- 设计稿 `.app-bg` 的 `linear-gradient(178deg, ...)` 对应 Android `angle=315`（四舍五入近似）。
-- 设计稿用 CSS `backdrop-filter: blur`，Android 无原生等价，用半透明渐变 + 1dp 描边模拟，评审时可说明。
-- 设计稿的 3D 动物头像就是 emoji + 渐变圆底（`.av.g1~g6` + `<span>🐰</span>`），**不需要图片素材**——之前评审说"无素材"是误判。
+- 法官语音走 `STREAM_MUSIC`，WebRTC 走 `STREAM_VOICE_CALL`，不要混流（会把播报传给队友）。
+- 用户只想要关键阶段有语音（开局/天黑/狼人/预言家/女巫/天亮/平安夜/胜负/遗言/开枪）；投票、放逐、发言、票数**不要语音**。
+- 原始录音备份：`app/voice_backup_user_2258/`、`app/voice_backup_synth_1659/`。
 
 ---
 
-## 9. 待办清单（按优先级）
+## 5. 2026-12-08 接手后续记录
 
-**P0 — 立刻做**
-- [ ] 跑模拟器（第 7 节），截图，验证 23:00 后的所有改动没崩、没重叠、座位不出屏
-- [ ] 狼人杀页逐项核对：公告栏三段式、圆盘大字、身份卡、发言药丸、AI 彩色头像、出局骷髅、投票计数
-- [ ] 语音房核对：状态行、发言中绿框、AI 头像
-- [ ] 光圈：模拟器里 AI 发言时座位光圈是否亮
+- 服务端继续以本机/未来自有服务器为权威，客户端不承载钱包、关系结算或风控真相；本轮移除了关系中心、共同玩过和婚礼角色投影中的内部 UID，只下发开麦号 `publicId`。
+- 房间新增服务端权威动态时间线：点赞、升级、礼物、火箭红包、点赞宝箱和房间治理动作统一写入 `room_activity`，房间内只接收公开展示字段；专项回归 7/7。
+- 房间榜单、全局榜单和街机榜单的公开读模型不再包含内部 `id`，统一展示 `publicId`；服务端计算仍使用内部 UID。
+- 房间治理和定向送礼请求已切换为 `publicId-first`：服务端只在权威层解析为内部 UID，旧客户端仍可用 `id` 回退；管理员/贵宾/展示位列表的公开投影不再下发内部 UID。
+- Android 已加入婚礼计划中心：创建婚礼、邀请主持人/伴郎/伴娘、受邀响应、服务端名额与互关校验；当前只完成服务端闭环和客户端入口，支付、实名、微信/QQ 正式登录仍需接入真实供应商后再验收。
+- 最新本地 Debug 构建：`app/app/build/outputs/apk/debug/app-universal-debug.apk`，SHA256 `488A076F0C6578B9406BD3891C88AD73540B79F1045312160C424DE556C55CEA`。
+- 最新通用 Release 候选：`app/app/build/outputs/apk/release/app-universal-release-unsigned.apk`，SHA256 `AA6797F8579E48B99735BAAD820E80A75EF1F8C13D61E6F7817816944D571AC8`；未签名包不可作为最终商店发布包。
+- 最新 Release ARM64 候选：`app/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`，SHA256 `F0BF2FB77EF167D2870F4F244E237D3115DE90C666A1C6A09A3869A6D17EF7C2`；未签名包不可作为最终商店发布包。
+- 内部 QA 通用包：`app/app/build/outputs/apk/release/app-universal-release-debug-signed.apk`，SHA256 `425080306C8212D3E58580B954F25177F005A4E814B918357DEFA7E049F20817`；Android Debug 证书，仅供本地验收。
+- 内部 QA ARM64 包：`app/app/build/outputs/apk/release/app-arm64-v8a-release-debug-signed.apk`，SHA256 `8BA5202F8EDA9ECCC7D27625D096C2E4765FC048780F3DEA1099494314EAAE3D`；约 35.6MB，仅供本地验收。
+- 质量门禁 119/119；全量自动化最近复跑 770/770；P0 34/34；自动发布评分仍为 85/100。屏幕共享专项已从 14/16 修复为 17/17；真机闭环仍未验收，不能把 85 分或门禁分数伪造成视觉/发布达标。
 
-**P1 — 评分与迭代**
-- [ ] 派独立子 AI 盲评 5 页（模拟器截图 vs `design/modao/shots/`），给出 <95 的具体差距
-- [ ] 按差距修，再评，循环到 ≥95
-- [ ] 首页「热门房间」在无房间时是空态，设计稿有 3 张卡——考虑做空态引导卡（不要造假房间）
-- [ ] 消息页空态同理
+## 2026-12-09 接手后续：本机权威、关系身份与真实设备闭环
 
-**P2 — 收尾**
-- [ ] 更新 `交付状态报告.html`（数字停留在 11-30）
-- [ ] 清理根目录 `build*.log`
-- [ ] 手机连上后真机复验一遍（模拟器和真机字体渲染有差异）
-- [ ] 把 12-02 的日志追加到 `.workbuddy/memory/2026-12-02.md`
+- 服务端身份握手已修正：旧的临时/失效游客 UID 无法用设备凭证认领时，服务端签发新的随机正式 UID 与设备令牌，并同步重挂当前会话，避免关系、头像、动态因服务重启漂移。
+- 社交公开身份已修正：机器人使用 bot_nuan、bot_bei 等受控公开身份；资料、粉丝列表和关系详情只返回公开身份，不返回内部 UID、钱包键或会话凭证。真机已验证“小柔”资料显示“关注了你”，点击“回关”后显示“好友 / 已互关”。
+- 本机服务仍为唯一权威：钱包、礼物、关系、游戏状态、等级、运营审计和安全告警均在 server/ 计算与持久化，Android 只提交意图和消费公开投影，未使用 WorkBuddy 云端作为业务数据源。
+- server/start-local.ps1 的本机身份摘要密钥和后台令牌改为首次启动时写入被 Git 忽略的 server/data/.local-identity-pepper、server/data/.local-admin-token，重启可保持。本轮验证使用的是已运行的直接 server.js 进程，因此这两个文件尚未在当前目录生成，后续应通过启动脚本运行本机服务。
+- 真机设备：[璁惧搴忓垪鍙峰凡鑴辨晱]。本轮使用 UIAutomator bounds，且每次点击前核验 com.kaimaila.app 前台，确认关系中心粉丝列表、资料页公开身份、回关和互关状态。
+- 回归结果：Node 全量自动化 800/800；质量门禁 119/119；UI 布局审计 13/13；AI 陪玩专项 3/3。发布评分真实结果仍为 85/100，扣分项是评分脚本要求的 DEVICE_VERIFIED 标记未设置；该标记未被伪造。
+- 当前 ARM64 Debug APK：app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk，SHA256 B75F67F4F27634A8C61981D95826094F8BAA05A21CA106A613319AF0C9AD5DFB。服务端本轮修正不改变 APK；若继续修改 Android，需重新构建并重新安装验证。
+- 商用阻塞仍包括：正式微信/QQ/手机号供应商与审核、支付渠道和退款/对账、生产部署与域名/TLS、完整客服/审核后台真机验收、弱网/音频/并发实测、正式素材版权与隐私合规。这些不能以本机自动化分数代替。
+
+- 2026-12-09 本机启动链路修复：start-local.ps1 增加 UTF-8 BOM，兼容 Windows PowerShell 5.1；本机密钥生成改为兼容旧 .NET 的 RNGCryptoServiceProvider 等价 API；后台令牌不再打印到日志。独立 3313 端口实测健康检查通过，停服重启后身份密钥和后台令牌 SHA256 均保持一致，日志不含后台令牌；/ops/me 返回超级管理员，/ops/overview 正常返回运营数据。preflight.js 与运行手册同步改为说明本机忽略文件复用密钥。
+
+- 2026-12-09 运营用户中心增量：新增 /ops/users/lookup 与 user-lookup.html。客服必须带自己可见的工单号，审核/房间管理员按组织范围；返回昵称、头像、账号状态、资料完成度、登录绑定类型、工单统计和受控举报数量，不返回生日、钻石、设备、精确消费或内部 UID。查询写入审计；test_ops_user_lookup.js、test_ops_http.js、质量门禁 119/119 通过。
+
+- 2026-12-09 用户中心已部署到本机 3000 服务：使用本机管理员令牌查询开麦号 4016 返回 HTTP 200，结果含 publicId、账号状态、资料完成度和工单统计，不含 uid、diamonds；user-lookup.html 返回 HTTP 200。全量发布自动化仍为 800/800，真实评分 85/100，未伪造 DEVICE_VERIFIED。
+
+- 2026-12-09 真机手机号登录闭环：物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]` 通过本机 `start-local.ps1 -Mode local -ConsoleSms` 完成“请求验证码 → 服务端生成验证码 → 客户端输入 → 服务端核验 → 签发会话 → 回到大厅”的真实流程；随后在登录页通过精确 UIAutomator bounds 点击“退出当前账号”，前台进入新身份初始化页，确认注销后未继续使用原会话。验收过程中每次点击前均核验 `com.kaimaila.app` 前台；开发短信日志已清理。本机服务已恢复为不带 `-ConsoleSms` 的正常 local 模式，`/health` 返回 HTTP 200。该记录只证明手机号本机联调，不等同于生产短信供应商、实名、支付或完整真机视觉验收。
+
+- 2026-12-09 关系中心触屏修正与真机验收：发现 1220px 真机上原横向滚动关系标签把“一起玩过”裁成约 9px；`activity_relationship.xml` 已改为五个同屏等宽触控单元，`verify_ui_layout.py` 新增等宽/禁止横向滚动回归约束。新 ARM64 Debug APK SHA256 `8B3CF0CA78AC595A05DCF59EE5CBD4B9987075DD995B6D9FA16446D144BFAB85` 已安装到物理设备；UIAutomator 实测五个标签 bounds 分别覆盖 `[52,702][269,858]` 至 `[950,702][1168,858]`，点击“一起玩过”后真实切换为“真实房间生命周期留下的关系”。同一轮真实验收完成资料保存、标准语音房（无中心凑数圆圈/底部游戏链接）、公开资料“回关→已互关”、动态列表与发布入口、狼人杀准备页。质量门禁 119/119，UI 布局审计 13/13，完整发布评分在真实设备证据下为 `100/100`（800/800、P0 34/34、真机 15/15）；评分未伪造。
+- 2026-12-09 最终 APK 房间布局修正：发现标准房在 Edge-to-Edge 系统底部 inset 下，`actionBar` 使用 `wrap_content` 会把 `vrSend` 挤出可视区域；`activity_voice_room.xml` 已将标准房 `roomTable` 固定为 444dp、`actionBar` 固定为 104dp，并收紧聊天/工具栏间距。最终 ARM64 Debug APK SHA256 `32EB2AE4B6246593103C430508999FCABE203072BA0947EBE1C5ABD41DBB0D4E` 已重新安装到物理设备；真机 bounds 为 `roomTable [0,571][1220,2014]`、`vrChatPanel [39,2100][1181,2224]`、`actionBar [0,2244][1220,2582]`、`roomComposer [26,2427][1194,2557]`、`vrInput [59,2427][992,2557]`、`vrSend [992,2446][1174,2537]`。同一最终包再次验收关系中心五个标签、一起玩过切换和狼人杀准备页；发布评分真实结果 `100/100`（自动化 800/800、P0 34/34、真机 15/15）。
+- 2026-12-09 钱包流水与财务只读闭环：新增服务端 `platform.walletLedger`，充值、礼物扣款、收礼分成、限时钻过期、关系拍卖冻结/退还和通用钻石消费均按业务引用幂等追加流水；快照损坏恢复、旧订单幂等和流水同时保留。新增仅后台可读的 `/ops/finance/wallet-ledger`，财务角色可按公开开麦号查询，响应不返回内部 UID、原始订单凭证或会话信息；网页新增“财务对账”页，不能直接改余额。专项持久化 `11/11`、礼物 `16/16`、充值 `9/9`、运营 HTTP `ok`、青少年保护 `9/9`、质量门禁 `125/125`，全量自动化 `815/815`，本机服务重启后健康检查 HTTP 200。
+- 2026-12-09 青少年模式服务端落地：新增 `server/age_policy.js`，不信任客户端 `youthMode/isAdult`，服务端按生日重新计算。未成年人仍可浏览、聊天和参加公开房，但不能送礼、收礼、购买/绑定关系资产、建立 CP/兄弟等关系或参与关系拍卖；拦截写入安全事件，客户端只能收到受控错误码。专项 `9/9`，普通成人社交不受影响。
+- 2026-12-09 权威快照并发保护与触屏版式交付：新增 `server/process_lock.js`，以 `data/store.json.lock` 拒绝同一快照的第二个 Node 进程；残留锁仅在确认 PID 已退出后清理，专项 `test_process_lock.js` 为 `4/4`。测试重启流程改为等待旧进程完成优雅退出再重启，避免并发锁竞态导致的假失败。Android 按用户认可的参考页面收敛 16/12/8/4 网格、42dp 搜索、136/72dp 资料头和自适应关系卡，最新 APK 已在真机安装并实测首页与“我的”页无文字遮挡。
+
+## 6. 待办清单
+
+**P0 — 部署（本机验收已完成，剩生产准备）**
+- [x] 本机服务端启动脚本、`.env.example`、管理员后台和本地数据落盘链路已具备。
+- [x] Android 默认不再连接历史远程服务，统一以本机/局域网地址为测试目标。
+- [x] 已用最终 ARM64 Debug APK `32EB2AE4…DB0D4E` 在真实设备完成首屏/关系中心/资料/动态/标准房/游戏准备页验收，修正关系标签裁切和标准房公屏发送栏压缩，并补齐物理设备发布评分项；详情见本节“最终真机覆盖”和 `DEVICE-ACCEPTANCE-2026-12-07.md`。
+
+**P1 — 补齐署名与文档**
+- [x] 为 `coderprepares/werewolf` 与 `oil-oil/wolfcha` 补 `app/licenses/REFERENCE-RULES-NOTICES.txt` 规则参考边界文件；未复制源码。
+- [x] 给 `assets/games/*.html` 7 个 WebView 小游戏补内部来源声明、文件哈希和可复核脚本；未来若替换为第三方实现必须重新做许可证审计。
+- [ ] 把 12-05 之后工作区改动提交到 git（当前只有 1 个初始提交）。
+
+**P2 — 视觉与体验**
+- [ ] 从桌面 `workspace-19238.zip` 恢复设计稿到临时目录，派独立子 AI 真机截图盲评（勿伪造分数）。
+- [ ] 合作/对战目前只是视觉切换，实际玩法仍是 1v1/2v2——用户若要真 4 种玩法需再做。
+- [ ] 模拟器路线（镜像已下载未装）：解压 `sysimg/x86_64-33_r02.zip` → 建 AVD → 跑 `auto_verify.sh`。
+
+**P3 — 历史遗留任务**
+任务列表里还有若干 `in_progress`/`pending` 项（#171/#174/#185/#201/#203/#207/#212/#261/#265/#274/#283-295），其中 #283-295 的代码层改动**实际已完成**（见 Q4），只是状态没同步；接手后按实际代码核对，不要重复做。
 
 ---
 
-## 10. 关键人设补充
+*本文档由 AI 于 2026-12-08 更新。有疑问先翻 `C:\Users\sky\Desktop\app反编译\.workbuddy\memory\2026-12-06.md`，那里有每个决策的来龙去脉。*
 
-- 用户有华为 LNA-AL00（[璁惧搴忓垪鍙峰凡鑴辨晱]），之前授权过 USB 调试。
-- 用户自己录了 14 段法官语音（在 `assets/voice/`），很在意能不能听到。
-- 用户对"AI 一个一个进场刷屏""文字压在一起""光圈不亮"这三点最恼火，修复后要**主动截图证明**。
-- 用户在墨刀有 200 积分，Yihook 积分已耗尽（`GEN_CREDITS_INSUFFICIENT`），Motiff/Figma/Stitch 均无账号——**不要再提议用这些工具**，设计稿已经有了，照着做就行。
+## 2026-12-08 视觉版式更新
 
----
+本次将 Android 首页、房间目录、消息、我的、房间卡片和底部导航统一到成熟内容社区的触屏密度：顶部 12dp、页面边缘 16dp、组/块/项 12/8/4dp；正文不低于 14sp，元信息 12sp，分类入口 40dp，底部导航标签固定 20dp 行高。仅借鉴公开可观察的排版节奏，不复制其他产品的品牌素材或代码。
 
-*本文档由上一任 AI 于 2026-12-02 06:50 生成。接手后请先跑通第 7 节模拟器，再按第 9 节推进。有任何不确定的，翻 `.workbuddy/memory/2026-12-01.md` 工作日志，那里有每个决策的来龙去脉。*
+最新构建：Debug `app/app/build/outputs/apk/debug/app-universal-debug.apk`，SHA256 `7FF5B997028CF354F5CD2C1BDFCE4214521F940AD7B87942A99F9050354CB5FC`；Release unsigned `app/app/build/outputs/apk/release/app-universal-release-unsigned.apk`，SHA256 `63F0186370BD0D0972EE9DE94E436440BD14CCDED9986480ADEC43DA4908388C`。两包均已编译成功；未签名 Release 仍不是商店最终包，物理真机验收仍待手机 adb 恢复。
+
+服务端快照恢复专项已补齐：`store.json` 损坏时，启动会从 `data/backups/` 最近有效副本恢复并原子修复主文件，同时写入 `snapshot_recovered` 安全告警；无有效备份才会进入空状态并记录 `snapshot_recovery_failed`。持久化专项 `9/9`，完整自动化 `774/774`，P0 `34/34`，真机仍未验收。
+
+ABI 轻量交付更正：默认 Gradle 构建不再生成通用 APK，避免把四套 ZEGO/WebRTC native 库重复打进普通用户包；ARM64 Debug `app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `06B8E8ADB8C5116C8AE18EFEFAF9E4DFF7AEEDB08ECABE7D163A6D51DA09DDD6`，约 37.8 MiB；ARM64 Release unsigned `app/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`，SHA256 `E3F6A3DBB605C7DB665D3974D8FFFD65B8E42442C0F3BF096DB2C39461F09F30`，约 33.9 MiB。只有兼容性测试需要通用包时，才传 `-PincludeUniversal=true`。
+
+2026-12-08 版式与上线检查增量：Android 触屏版式统一为 16/12/8/4 网格，顶部留白 16dp，系统无衬线字体，正文行高 1.18；底栏图标 24dp、触控热区不低于 48dp，房间分类入口已统一触控高度，座位和房间状态不再使用非整数小字号。最新 ARM64 Debug APK SHA256 为 `0724720DF124A76BACB509AA3C1D2C7292480676B83D0806151322EB69014AE2`。服务端新增 `server/preflight.js`：`--local` 当前可 READY 但支付/短信/微信 QQ 仅 WARN；`--production` 当前正确 NOT_READY，直到正式支付、短信和授权适配器接入。
+2026-12-08 登录边界增量：新增 `server/provider_adapter.js`，微信/QQ 只由服务端生成一次性 state、交换 code 并短暂读取供应商身份；Android 不保存 secret、token、openid/unionid，登录页只在本机 WebView 拦截 `kaimaila://oauth/callback` 后回传 code+state。`server/test_provider_adapter.js` 7/7 通过。生产模式额外要求微信/QQ 回调为 HTTPS；真实供应商 AppID、密钥、审核和隐私合规仍未配置。
+2026-12-08 OAuth 构建确认：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` 已重新编译，SHA256 `56CAAFEADBFC7F1C2A9F8E3EB44EB458683C3E1D88D742186CC19CBF3CA13C3E`；本机 server 回归、UI layout audit 12/12 通过。Gradle 仅因沙箱无法写用户缓存而申请受控权限后完成构建；未安装真机，不能据此宣称设备验收完成。
+2026-12-09 房间身份与回归确认：房间标题旁新增服务端权威房间等级徽标，等级/经验只从 `roomLevel` 快照读取；方块准备页测试更新为 publicId-first，避免测试重新依赖内部 UID。最新 ARM64 Debug APK SHA256 `19A69FDBC33AE1794C796A7E4A1D7E482A98E1DE4D1E399B80AAF2DA02C27250`；质量门禁 119/119、UI 12/12、素材 7/7、全量 Node 回归 76/76（跳过 `test_fake.js`）通过。未安装真机，不能据此宣称设备视觉验收完成。
+
+2026-12-09 触屏排版与真机验收增量：按成熟内容社区的 16/12/8/4 间距、正文/元信息字阶、48dp 触控热区收口房间布局；标准房移除中心凑数圆盘和底部游戏链接，保留 9 个真实麦位；关系舞台取消独立圆角描边，改为连续背景层次；礼物按钮固定单行。最终 ARM64 Debug APK SHA256 `271FDF5B29E9542364C6457037BDB58C2D956662C27A6259AFC481A0A7914FF5`，已安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`，通过资料设置 → 首页 → 创建真实房间路径；真机确认 `RoomActivity`、9 麦位、关系舞台、单行礼物按钮，`roomCenter` 与 `vrGameLinks` 不参与标准房展示。截图证据：`C:\Users\sky\Documents\ChatGPT\插件软件\kaimaila-device-room-final.png`。
+2026-12-09 本机服务启动增量：`server/start-local.ps1` 默认改为显式 `local` 模式；缺少本机身份摘要密钥或后台令牌时，只在当前进程随机生成，不写入 APK、代码库或快照，服务仍保持 `KM_STRICT_UID=1`。`-ConsoleSms` 仅用于本机隔离联调；生产候选必须显式使用 `-Mode production`，支付、真实短信和微信/QQ 未配置时继续阻断启动。已用临时端口 `3312` 和临时数据文件启动验证，`/health` 返回 `ok`，结束后端口已关闭。运行手册同步更新：`server/LOCAL-RUNBOOK.md`。
+2026-12-09 后台销售闭环增量：运营工作台“销售提成”新增销售计划、公开开麦号归因、已完成订单登记、退款冲正和冻结期释放入口；服务端 `OpsCenter` 将归因/订单按公开开麦号解析到内部 UID，未知开麦号拒绝写入，计划、归因、订单、冲正、发放均记录结构化审计事件。服务端仍由 RBAC 控制销售、财务和超级管理员权限，页面只调用 `/ops` API。端到端临时服务验证：页面控件、计划、归因、订单冻结和审计均通过，待发提成示例为 500；`test_ops_center.js`、`test_ops_http.js`、`test_commission.js` 通过。
+
+2026-12-09 活动用户闭环增量：`server/activity_engine.js` 新增活动公开读模型、服务端事件推进、服务端抽奖次数限制和领奖前账本确认；`server/server.js` 将送礼/聊天/点赞/对局结束/签到事件接入活动引擎，并新增 `activity_home`、`activity_get`、`activity_claim`、`activity_draw` 协议。活动奖励只允许通过服务端账本发放（限时钻、金币、礼物券），账本拒绝时不写领取记录。Android `PlatformManager` 与 `GrowthActivity` 已接入“进行中活动”卡片，展示任务进度并提交服务端领奖/抽奖请求；后台活动任务建议设置 `event` 字段，如 `gift`、`chat`、`like`、`game_end`、`sign`。本轮通过 `test_activity_engine.js`、`test_ops_center.js`、`test_ops_http.js`、`test_security_alerts.js`、质量门禁 119/119、UI 13/13；新 ARM64 Debug APK SHA256 `16D0B3A5E3271DF7CBEA4841641A9C999F3804FCECADFF47C0E414C5B226F94E`，已安装到真机 `[璁惧搴忓垪鍙峰凡鑴辨晱]`。尚未打开活动页面做真机视觉验收；上一轮房间真机证据仍有效。
+
+2026-12-09 首页编排与触屏密度增量：新增 `server/promotion_engine.js`，推广位由服务端按租户/组织筛选，客户端只接收标题、副标题和三类受控动作（房间目录、成长中心、指定房间），不接受任意 URL/HTML/脚本；曝光和点击按用户/自然日去重并进入运营指标。后台新增“推广位”页及 `/ops/promotions`、`/ops/promotion/publish`、`/ops/promotions/:id/archive` 接口，活动运营角色获得独立推广权限。Android 首页新增服务端推广卡，不投放时不占首屏空间；继续沿用 16/12/8/4dp 网格、正文 14sp、元信息 12sp、48dp 触控热区和无衬线紧凑行高。通过 `test_promotion_engine.js`、`test_ops_center.js`、`test_ops_http.js`、质量门禁 119/119、UI 13/13；`assembleDebug` 成功。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `AFB67529B3029773364E8CBACBA9426B6E0BE8F10FA28B3B3F0480056F1F3577`，已成功安装到真机 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；本轮未自动点击屏幕，未宣称推广卡真机视觉验收。
+
+2026-12-09 全屏字阶收口增量：按参考内容社区的触屏密度原则，把登录页、方块准备页、直播卡、狼人杀二级页和房间礼物价格等残留的 8/9/10sp 收口到 `kai_micro_size=11sp` 或 `kai_badge_size=10sp`；Java 动态空态和礼物价格同步提升到 11sp。这样主首页与二级页面不再出现突然变小的文字，字距继续使用系统无衬线和 `includeFontPadding=false`，没有复制其他产品素材或代码。`quality_gate.py` 119/119、`verify_ui_layout.py` 13/13、关系安全回归 5/5、推广/运营中心/运营 HTTP 回归均通过；`assembleDebug` 成功。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `2F79512E3DF22FDD63A89C1B599F3B9BF7AA2681CB3DE8CC66D922CB61487DAB`，已安装到真机 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；安装后前台为 `com.kaimaila.app/.RoomActivity`，未进行坐标点击，未宣称完整视觉验收。
+
+2026-12-09 高风险审批增量：新增 `server/approval_engine.js`，后台高风险动作以服务端审批账本记录，发起人自动成为第一确认人，第二名不同管理员才能批准；摘要会过滤 token、secret、密码、openid/unionid、设备和钱包等字段。新增 `APPROVAL_READ/REQUEST/APPROVE/REJECT` 权限、`approval_officer` 角色、运营台“审批队列”和 `/ops/approvals` 接口。生产将 `KM_REQUIRE_DUAL_APPROVAL=1` 后，隐私匿名化、商品发布/下架、销售提成发放会先进入待审批状态；本地默认关闭，避免影响当前联调。通过 `test_approval_engine.js`、`test_ops_center.js`、`test_ops_http.js`、质量门禁 119/119、UI 13/13；后台脚本语法检查通过。
+
+2026-12-09 审批消费与组织隔离修正：审批通过后，原发起人重试一次原动作即可消费一次性批准，不会重新进入审批死循环；审批批准/驳回同时校验组织归属，跨组织管理员不能操作。`test_ops_center.js` 已覆盖“生产开关 → 待审批 → 第二管理员批准 → 发起人重试执行”的完整路径，相关回归全部通过。
+
+2026-12-09 上线前检查补强：`server/preflight.js` 新增“高风险二次审批”检查；`--production` 模式未设置 `KM_REQUIRE_DUAL_APPROVAL=1` 会阻断启动，避免后台有审计但没有二次确认保护。`--local` 仅提示 WARN。
+
+2026-12-09 隐私投影增量：修复关系公开详情返回内部组合键 `key`、公开资料关系返回内部 `target`，以及礼物房间广播/大额全站飘屏返回内部 `from/to` 的问题。现在客户端只接收 `publicId`、`fromPublicId`、`toPublicId`；服务端事件、订单、钱包和风控账本仍保留内部 UID，供权威核算使用。Android `GiftManager` 已兼容公开收礼目标并以服务端钱包回查为准。`test_gift.js` 16/16、`test_platform.js` 67/67、`test_safety_relations.js` 5/5、质量门禁 119/119 通过。该增量改动了 Android 协议消费代码，需重新构建 APK 后再装机验证。
+隐私投影修复后的 ARM64 Debug APK 已重新构建并安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `BB2B356FB75DA7B9BE8097C32402BF92BE85152A390497A5CB52B5BF9D5C637B`。安装后只读核验 `versionCode=1`、`versionName=1.0`，前台仍为 `com.kaimaila.app/.RoomActivity`；未在 AOD/黑屏状态下盲点，未宣称完整真机视觉验收。
+2026-12-09 广场公开投影增量：朋友圈动态及评论作者不再返回内部 `from`，统一只下发 `fromPublicId`；Android `Avatar`、首页动态列表和资料变更事件同步按公开号刷新头像/昵称。`test_social.js` 10/10、`test_privacy_end.js` 15/15、质量门禁 119/119、UI 布局 13/13 通过。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `EF3510613BC42C34AD9557B302B566A9EE2DFD4084D17802D5C808A3A5F1F448`，已重新安装到 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；前台仍为 `RoomActivity`，未进行坐标点击。
+2026-12-09 社交协议公开身份增量：私聊 `dm/dm_sent`、关注/取消关注、拉黑、举报、通知历史和机器人主动互动统一改为 `fromPublicId/toPublicId/peerPublicId/targetPublicId`；旧通知快照在读取时再次投影，避免历史内部 UID 回流。在线真人列表移除内部 `id`，机器人仅保留可识别的 `bot_` 伪名。Android 消息会话改用公开号作为会话键，资料和头像刷新兼容公开号。`test_social.js` 11/11、`test_profile.js` 16/16、`test_bots.js` 16/16、`test_safety_relations.js` 7/7，平台/礼物/生态/房间/隐私/公开资料/运营回归全部通过；质量门禁 119/119、UI 13/13。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `1258C8553286867A74683CAEACADB44AE7083D2183317A20E0567CF8E95EA769`，已安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；前台仍为 `com.kaimaila.app/.RoomActivity`，未在 AOD/黑屏状态下盲点。
+
+2026-12-09 公开读模型安全收口：粉丝榜改为 `publicId/name/avatar`，守护关系改为 `fromPublicId/toPublicId`，陪伴奖励的伙伴改为公开开麦号；关系申请、婚礼创建/邀请/回应通知统一使用公开身份；火箭红包/红包列表不再把内部 `createdBy` 带到客户端，服务端账本仍保留内部创建者用于抢红包幂等和审计。Android 粉丝榜同步显示昵称/公开号，不再读取旧 `uid`。新增通知、陪伴、红包投影回归：`test_social.js` 13/13、`test_platform.js` 67/67、`test_ecosystem_loops.js` 32/32；跨模块回归（profile 16/16、bots 16/16、safety 7/7、gift 16/16、privacy 15/15、hardening 13/13、family 9/9、room activity 7/7）通过；质量门禁 119/119、UI 13/13。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `64BFB8519C0A62572A7153B611DDFE402916BD5E1F7F0987836AF303405C5DC6`，已重新安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；只读前台核验仍为 `com.kaimaila.app/.RoomActivity`，未进行坐标点击，尚未完成亮屏真机视觉验收。
+
+2026-12-09 关系入口触屏化增量：成长中心的亲密值、同框签到、守护、师徒操作改为公开开麦号优先；`server/platform.js` 的 `targetUser()` 统一解析 `publicId/targetPublicId/toPublicId`，旧 `uid` 仅保留兼容路径。Android `PlatformManager` 发送 `publicId`，成长中心提示改为“对方开麦号”，不再把内部 UID 作为新协议入口。`test_platform.js` 68/68、质量门禁 119/119、UI 13/13 通过。最新 ARM64 Debug APK：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `6768285A30C630D694DDE26B4AB3CAEC570B933B1274B43CA3F16B935F5548AE`，已安装到物理设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`；只读前台核验为 `com.kaimaila.app/.RoomActivity`，未在黑屏/AOD 状态盲点。
+
+2026-12-09 装扮回归稳定性修正：`test_asset_wardrobe.js` 原固定端口 4029 会与本机代理出站临时端口冲突，改为专用高位端口 44029，并增加 `/health` 就绪轮询；装扮目录/购买/穿戴/公开资料/房间麦位投影回归 8/8 通过。该修正只改变测试启动可靠性，不改变业务协议。
+
+2026-12-09 Kuaishou-like 触屏版式收口：基于用户认可的 `C:\Users\sky\Desktop\新建文件夹 (2)\index.html` 与现有四页内容，Android 继续采用公开可观察的内容社区版式规律，不复制快手源码、品牌素材或专有资源。本轮把首页顶栏视觉尺寸从 40/52dp 收紧为 36/48dp，页面顶部留白 14dp，卡片圆角统一为 12dp，系统无衬线中文行距收紧到 1.14；首页分类字阶统一为 13sp；弱化图标圆环、次级描边，底部未读从拼接“•”改为真正的小徽标。我的页空数据时不再渲染整块狼人杀占位大卡，只保留 56dp 的真实数据解锁入口。`verify_ui_layout.py` 13/13，`assembleDebug` 成功；最新 ARM64 Debug APK `app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA256 `A3F043B73AE3B9F78ADDB06560B3EAD9E71FF423511B05574B2FC43F543E9B2`，已安装到实体设备 `[璁惧搴忓垪鍙峰凡鑴辨晱]`。真机截图证据：`C:\Users\sky\Documents\ChatGPT\插件软件\kaimaila-home-after.png`、`C:\Users\sky\Documents\ChatGPT\插件软件\kaimaila-me-after.png`；真机 UI 树确认首页和“我的”均在 `com.kaimaila.app` 前台，底部四栏可见，空战绩入口已收敛，未清除用户数据。

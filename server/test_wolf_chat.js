@@ -28,7 +28,7 @@ class Bot {
       let m; try { m = JSON.parse(raw.toString()); } catch { return; }
       this.msgs.push(m);
       const idx = this.msgs.length - 1;
-      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.id;
+      if (m.t === 'welcome' || m.t === 'hello_ok') this.id = m.publicId || m.id;
       for (const w of [...this.waiters]) if (w.p(m)) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
         clearTimeout(w.tm); this.cursor = Math.max(this.cursor, idx + 1); w.res(m);
@@ -120,7 +120,7 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
     // 夜间说话状态也只发给存活狼人，好人/旁观者连光圈都看不到
     w1.send({ t: 'voice_state', on: true, level: 88, channel: 'wolf' });
     const wolfState = await w2.wait(m => m.t === 'voice_state' && m.channel === 'wolf', 1500);
-    check('狼人夜间说话状态只发给狼队友', !!wolfState && wolfState.uid === w1.id);
+    check('狼人夜间说话状态只发给狼队友', !!wolfState && wolfState.publicId === w1.id);
     check('好人收不到狼人夜间说话状态', goods.every(b =>
       !b.all('voice_state').some(m => m.channel === 'wolf')));
     check('旁观者收不到狼人夜间说话状态', !watcher.all('voice_state').some(m => m.channel === 'wolf'));
@@ -131,7 +131,7 @@ async function waitHealth(n = 60) { for (let i = 0; i < n; i++) { if (await heal
     const deniedRoomState = await w1.wait(m => m.t === 'err' && /私密语音/.test(m.msg), 1500);
     check('狼人夜间不能上报公麦说话状态', !!deniedRoomState);
     check('好人收不到狼人的公麦说话状态', goods.every(b =>
-      !b.all('voice_state').some(m => m.uid === w1.id && m.channel === 'room')));
+      !b.all('voice_state').some(m => m.publicId === w1.id && m.channel === 'room')));
 
     w1.send({ t: 'signal', to: w2.id, channel: 'room', data: { type: 'offer', sdp: 'room-leak' } });
     const deniedRoomSignal = await w1.wait(m => m.t === 'err' && /公麦/.test(m.msg), 1500);

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="KaiListCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">@dimen/kai_cell_height</item>
+        <item name="android:layout_marginTop">@dimen/kai_list_gap</item>
+        <item name="android:background">@drawable/bg_glass_card</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:padding">@dimen/kai_card_padding</item>
+    </style>
+    <style name="KaiGameIcon">
+        <item name="android:layout_width">@dimen/kai_game_icon</item>
+        <item name="android:layout_height">@dimen/kai_game_icon</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:layout_marginEnd">@dimen/kai_block_gap</item>
+    </style>
+    <style name="KaiListTextGroup">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="KaiListTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/txt</item>
+        <item name="android:textSize">@dimen/kai_body_size</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="KaiListSub">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/kai_text_gap</item>
+        <item name="android:textColor">@color/faint</item>
+        <item name="android:textSize">@dimen/kai_meta_size</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <style name="KaiListGo">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">@dimen/kai_block_gap</item>
+        <item name="android:textColor">@color/green</item>
+        <item name="android:textSize">@dimen/kai_meta_size</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

@@ -1,6 +1,8 @@
 package com.kaimaila.app;
 
+import android.text.TextUtils;
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,6 +17,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.GridView;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,62 +46,162 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
     private static final int REQ_MIC = 1;
 
-    private TextView txtTitle, txtRoomNo, txtMembers, txtQuality, txtChat, txtDiamonds;
+    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtMembers, txtQuality, txtChat, txtDiamonds;
+    private TextView roomMoodTag, roomMoodTitle, roomMoodSub;
+    private ImageView roomMoodCover;
     private GiftManager.Listener giftListener;
     private EditText edtMsg;
     private ImageButton btnMic;
-    private Button btnSpeaker;
+    private Button btnSpeaker, btnSeatAction, btnQueueAction, btnMore, btnRoomManage, btnReportRoom, btnRoomStats;
+    private TextView txtMicLabel, txtSeatPermission, txtRelationshipHint, roomRocketBanner, roomLikeChestBanner, waitingCount;
+    private TextView roomActivityText;
+    private LinearLayout waitingStrip, waitingAvatars;
+    private View roomActivityPanel;
+    private Button btnRoomLike;
     private GridView gridSeats, gridGifts;
+    private RelationStageView relationStage;
     private LinearLayout giftPanel;
-    private View tetrisBar;
+    private View roomActionBar;
+    private View roomTable;
+    private TextView giftHint, giftTarget, giftCost;
+    private LinearLayout giftTargetStrip;
+    private TextView[] giftTabs;
+    private TextView[] giftCounts;
+    private View tetrisBar, roomMorePanel;
     private View screenBar;
     private ScrollView dummyScroll;
 
-    private final String[] seatNames = new String[9];
-    private final String[] seatIds = new String[9];
-    private final String[] seatAvatars = new String[9];
-    private final boolean[] seatHost = new boolean[9];
-    private final String[] seatMult = new String[9];   // 送礼倍率气泡 1.0/1.1/1.2
-    private final boolean[] seatNoble = new boolean[9];
-    private final boolean[] seatMic = new boolean[9];
-    private final boolean[] seatMuted = new boolean[9];
-    private final boolean[] seatSpeaking = new boolean[9];
-    private final View[] seatRings = new View[9];
+    private static final int MAX_SEATS = 17;
+    private final String[] seatNames = new String[MAX_SEATS];
+    private final String[] seatIds = new String[MAX_SEATS];
+    private final String[] seatPublicIds = new String[MAX_SEATS];
+    private final String[] seatAvatars = new String[MAX_SEATS];
+    private final String[] seatAssetMarkers = new String[MAX_SEATS];
+    private final boolean[] seatHost = new boolean[MAX_SEATS];
+    private final String[] seatMult = new String[MAX_SEATS];   // 送礼倍率气泡 1.0/1.1/1.2
+    private final boolean[] seatNoble = new boolean[MAX_SEATS];
+    private final boolean[] seatMic = new boolean[MAX_SEATS];
+    private final boolean[] seatMuted = new boolean[MAX_SEATS];
+    private final boolean[] mutedFlags = new boolean[MAX_SEATS];  // 房主禁麦（服务端权威）
+    private final boolean[] seatSpeaking = new boolean[MAX_SEATS];
+    private final View[] seatRings = new View[MAX_SEATS];
+    private final String[] seatEmotions = new String[MAX_SEATS];
+    private final long[] seatEmotionUntil = new long[MAX_SEATS];
     private int seatedCount = 0;
+    private int seatLimit = 9;                 // 房型决定：陪伴2 / 聚会17 / 其他9
+    private String roomKind = "chat";
+    private boolean spectator = false;         // 满员旁观者：只能打字不能语音
+    private boolean seatedAtStart = false;     // 进房瞬间是否已上座（决定 ZEGO 首帧是否推流）
+    private GridView gridSeatsParty;           // 聚会房下方 4×4
+    private View partySeatArea, roomCenter, roomCompanionHint;
+    private android.view.ViewGroup mainSeatSlot;
+    private View mainSeatView;                 // 聚会房顶部主位（1号座）
 
     private final ArrayList<String> chatLines = new ArrayList<>();
+    private final ArrayList<String> roomActivityLines = new ArrayList<>();
+    private final ArrayList<String> roomActivityIds = new ArrayList<>();
     private ArrayAdapter<String> chatAdapter;
     private int selectedGift = -1;
+    private int giftCount = 1;
+    private int giftCategory = 0;
+    private String giftTargetId = "";
+    private String giftTargetPublicId = "";
+    private String giftTargetName = "全场";
+    private final ArrayList<Integer> giftIndexes = new ArrayList<>();
+    private GiftCardAdapter giftCardAdapter;
 
     private VoiceManager voice;
     private FxOverlay fx;
     private VoiceManager.SpeakingListener speakingCb;
     private final Handler diagHandler = new Handler(Looper.getMainLooper());
     private String qualityLabel = "语音良好";
-    private String myId, myName, roomId, roomName;
+    private String myId, myPublicId, myName, roomId, roomName;
     private boolean isHost = false, micOn = false;
+    private boolean isModerator = false;
+    private boolean roomLocked = false;
+    private int lastMemberCount = 0, lastSpectatorCount = 0;
+    private String pendingPacketId = "", pendingPacketRoomId = "";
+    private boolean queued = false;
+    private int queueCount = 0;
+    private String roomAnnouncement = "";
+    private final java.util.HashSet<String> adminIds = new java.util.HashSet<>();
+    private final java.util.HashSet<String> vipIds = new java.util.HashSet<>();
+    private String lastQualityState = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_voice_room);
+        EdgeToEdgeHelper.apply(this);
 
         txtTitle = findViewById(R.id.vrTitle);
         txtRoomNo = findViewById(R.id.vrRoomNo);
+        txtRoomLevel = findViewById(R.id.vrRoomLevel);
         txtMembers = findViewById(R.id.vrMembers);
         txtQuality = findViewById(R.id.vrQuality);
         txtChat = findViewById(R.id.vrChat);
         txtDiamonds = findViewById(R.id.vrDiamonds);
+        btnRoomLike = findViewById(R.id.roomLikeBtn);
+        txtRelationshipHint = findViewById(R.id.roomRelationshipHint);
+        roomRocketBanner = findViewById(R.id.roomRocketBanner);
+        roomLikeChestBanner = findViewById(R.id.roomLikeChestBanner);
+        roomActivityPanel = findViewById(R.id.roomActivityPanel);
+        roomActivityText = findViewById(R.id.roomActivityText);
+        waitingStrip = findViewById(R.id.waitingStrip);
+        waitingAvatars = findViewById(R.id.waitingAvatars);
+        waitingCount = findViewById(R.id.waitingCount);
+        roomMoodTag = findViewById(R.id.roomMoodTag);
+        roomMoodTitle = findViewById(R.id.roomMoodTitle);
+        roomMoodSub = findViewById(R.id.roomMoodSub);
+        roomMoodCover = findViewById(R.id.roomMoodCover);
         edtMsg = findViewById(R.id.vrInput);
         btnMic = findViewById(R.id.vrMic);
+        txtMicLabel = findViewById(R.id.vrMicLabel);
         btnSpeaker = findViewById(R.id.vrSpeaker);
+        btnSeatAction = findViewById(R.id.vrSeatAction);
+        btnQueueAction = findViewById(R.id.vrQueueAction);
+        btnMore = findViewById(R.id.vrMore);
+        btnRoomManage = findViewById(R.id.vrRoomManage);
+        btnRoomStats = findViewById(R.id.vrRoomStats);
+        btnReportRoom = findViewById(R.id.vrReportRoom);
+        roomMorePanel = findViewById(R.id.roomMorePanel);
+        txtSeatPermission = findViewById(R.id.seatPermissionHint);
+        if (btnRoomLike != null) btnRoomLike.setOnClickListener(v -> send("room_like", null));
+        if (btnRoomStats != null) btnRoomStats.setOnClickListener(v -> send("room_stats", null));
+        if (roomRocketBanner != null) roomRocketBanner.setOnClickListener(v -> openPendingRocket());
+        if (roomLikeChestBanner != null) roomLikeChestBanner.setOnClickListener(v -> onLikeChestClick());
+        if (roomActivityPanel != null) roomActivityPanel.setOnClickListener(v -> showRoomActivity());
         gridSeats = findViewById(R.id.vrSeats);
+        gridSeatsParty = findViewById(R.id.vrSeatsParty);
+        roomTable = findViewById(R.id.roomTable);
+        partySeatArea = findViewById(R.id.partySeatArea);
+        roomCompanionHint = findViewById(R.id.roomCompanionHint);
+        mainSeatSlot = (android.view.ViewGroup) findViewById(R.id.mainSeatSlot);
+        relationStage = findViewById(R.id.relationStage);
+        if (relationStage != null) relationStage.bind(mainSeatSlot, gridSeats, gridSeatsParty);
+        roomCenter = findViewById(R.id.roomCenter);
         gridGifts = findViewById(R.id.vrGiftGrid);
         giftPanel = findViewById(R.id.vrGiftPanel);
+        roomActionBar = findViewById(R.id.actionBar);
+        giftHint = findViewById(R.id.vrGiftHint);
+        giftTarget = findViewById(R.id.vrGiftTarget);
+        giftCost = findViewById(R.id.vrGiftCost);
+        giftTargetStrip = findViewById(R.id.vrGiftTargetStrip);
+        giftTabs = new TextView[] {
+                findViewById(R.id.vrGiftTabCommon),
+                findViewById(R.id.vrGiftTabHot),
+                findViewById(R.id.vrGiftTabBig)
+        };
+        giftCounts = new TextView[] {
+                findViewById(R.id.vrGiftCount1),
+                findViewById(R.id.vrGiftCount5),
+                findViewById(R.id.vrGiftCount10)
+        };
         tetrisBar = findViewById(R.id.tetrisBar);
         screenBar = findViewById(R.id.screenBar);
 
         myName = getSharedPreferences("kaimaila", MODE_PRIVATE).getString("name", "");
+        myPublicId = getSharedPreferences("kaimaila", MODE_PRIVATE).getString("publicId", "");
         myId = Net.get().myId;
         fx = new FxOverlay(this);
         voice = VoiceManager.get(this);
@@ -107,6 +210,18 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         JSONObject room = null;
         try {
             JSONObject msg = new JSONObject(getIntent().getStringExtra("room"));
+            // 旁观者身份必须在 onCreate 就拿到：ZEGO 在 startVoice() 里会立即开推流，
+            // 等到 room_joined 再静音已经晚了，音轨早 Publish 出去了。
+            spectator = msg.optBoolean("spectator", false);
+            JSONArray initSeats = msg.optJSONArray("seats");
+            if (initSeats != null) {
+                for (int i = 0; i < initSeats.length(); i++) {
+                    JSONObject s = initSeats.optJSONObject(i);
+                    if (s != null && isMyUserToken(wireUserToken(s))) {
+                        seatedAtStart = true; break;
+                    }
+                }
+            }
             room = msg.optJSONObject("room");
             if (room == null) room = msg;
         } catch (Exception ignored) { }
@@ -114,12 +229,28 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         roomId = room != null ? room.optString("id") : "";
         txtTitle.setText(roomName);
         txtRoomNo.setText("房间号 " + roomId);
-        hostIdOfLast = room != null ? room.optString("hostId", room.optString("host")) : null;
-        isHost = myId != null && myId.equals(hostIdOfLast);
+        hostIdOfLast = room != null ? room.optString("hostPublicId", room.optString("hostId", "")) : null;
+        isHost = isMyUserToken(hostIdOfLast);
+        if (room != null) {
+            roomKind = room.optString("kind", "chat");
+            seatLimit = room.optInt("seatLimit", 9);
+            if (seatLimit < 2 || seatLimit > MAX_SEATS) seatLimit = 9;
+            applyRoomControlState(room);
+            updateRoomLikes(room);
+        }
+        isModerator = isHost || adminIds.contains(myPublicId) || adminIds.contains(myId);
+        applyRoomMood();
+        applyRoomLayout();
 
         // 座位网格
-        gridSeats.setAdapter(new SeatAdapter());
-        gridSeats.setOnItemClickListener((p, v, pos, id) -> toggleSeat(pos + 1));
+        gridSeats.setAdapter(new SeatAdapter(0));
+        gridSeats.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 1));
+        gridSeats.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 1));
+        if ("party".equals(roomKind)) {
+            gridSeatsParty.setAdapter(new SeatAdapter(1)); // 下方 4×4 渲染 2~17 号座
+            gridSeatsParty.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 2));
+            gridSeatsParty.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 2));
+        }
 
         // 对话区
         chatAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, chatLines);
@@ -130,10 +261,18 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             @Override public void onCatalog(List<GiftManager.Gift> gifts, int diamonds,
                                             int sentGifts, int received) {
                 txtDiamonds.setText("💎 余额 " + diamonds);
-                ((BaseAdapter) gridGifts.getAdapter()).notifyDataSetChanged();
+                refreshGiftPanel();
             }
             @Override public void onGiftResult(boolean ok, String msg, int balance) {
+                Button send = findViewById(R.id.vrSendGift);
+                if (send != null) { send.setEnabled(true); updateGiftSummary(); }
                 if (!ok) toast(msg);
+                else {
+                    if (balance >= 0) txtDiamonds.setText("💎 余额 " + balance);
+                    // 送礼会改变 VIP/经验/称号/房间贡献；房间页也要立即以服务端资料刷新，
+                    // 不等用户返回大厅，避免“钻石扣了但身份展示没变”的断链。
+                    PlatformManager.get().refresh();
+                }
             }
             @Override public void onGiftReceived(JSONObject b) {
                 String line = "🎁 " + b.optString("fromName") + " → "
@@ -147,7 +286,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 String sub = fromName + " → " + (toName.isEmpty() ? "全场" : toName)
                         + " 送出 " + b.optString("name")
                         + (b.optInt("count", 1) > 1 ? " ×" + b.optInt("count") : "");
-                fx.showGift(b.optString("emoji"), b.optString("name"), sub, b.optString("color"));
+                fx.showGiftDetail(b, sub);
             }
         };
         GiftManager.get().setListener(giftListener);
@@ -158,13 +297,43 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             String[] labels = {"语音断开", "语音较弱", "语音一般", "语音良好"};
             qualityLabel = level >= 0 && level < labels.length ? labels[level] : "语音良好";
         }));
+        // ZEGO 音量直接驱动"我在说话"：用自己的采集电平，避开 AudioRecord 抢麦克风
+        ZegoAudio.get(this).setLevelListener(level -> runOnUiThread(() -> {
+            boolean zegoOn = ZegoAudio.get(RoomActivity.this).isStarted();
+            if (zegoOn) {
+                int lv = Math.round(ZegoAudio.getLastLevel());
+                String state = lv > 12 ? " 说话中✓" : " 静音";
+                // 音量回调远高于人眼需要，只在质量或说话/静音状态变化时更新文字；
+                // 连续数值不进入 UI，避免无意义重绘、无障碍事件和面板卡顿。
+                String qualityState = qualityLabel + " · 🎙ZEGO" + state;
+                if (!qualityState.equals(lastQualityState)) {
+                    txtQuality.setText(qualityState);
+                    lastQualityState = qualityState;
+                }
+                // 已上麦时同步点亮自己的光圈
+                if (myId != null) {
+                    for (int i = 0; i < seatLimit; i++) {
+                        if (isMyUserToken(seatIds[i])) {
+                            boolean on = lv > 12;
+                            if (seatSpeaking[i] != on) {
+                                seatSpeaking[i] = on;
+                                refreshSeatViews();
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }));
         diagHandler.post(new Runnable() {
             @Override public void run() {
-                String mic;
-                if (!voice.isMicEnabled()) mic = "🎙未开麦（点底部话筒）";
-                else if (!voice.isLevelRunning()) mic = "🎙检测失败";
-                else mic = "🎙" + voice.getLastRms() + (voice.isSpeaking() ? " 说话中✓" : " 静音");
-                txtQuality.setText(qualityLabel + " · " + mic);
+                if (!ZegoAudio.get(RoomActivity.this).isStarted()) {
+                    String mic;
+                    if (!micOn) mic = "🎙未开麦（点底部话筒）";
+                    else if (!voice.isLevelRunning()) mic = "🎙检测失败";
+                    else mic = "🎙" + voice.getLastRms() + (voice.isSpeaking() ? " 说话中✓" : " 静音");
+                    txtQuality.setText(qualityLabel + " · " + mic);
+                }
                 diagHandler.postDelayed(this, 700);
             }
         });
@@ -175,11 +344,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             runOnUiThread(() -> {
                 if (myId == null) myId = Net.get().myId; // 身份可能晚于本页到达，实时取一次
                 if (myId == null) return;
-                for (int i = 0; i < 9; i++) {
-                    if (myId.equals(seatIds[i])) {
+                for (int i = 0; i < seatLimit; i++) {
+                    if (isMyUserToken(seatIds[i])) {
                         seatSpeaking[i] = on;
                         // 统一走 adapter 渲染：GridView 会复用 View，直接改缓存引用可能点亮错位麦位
-                        ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
+                        refreshSeatViews();
                         android.util.Log.d("VoiceRing", "local speaking=" + on
                                 + " level=" + level + " seat=" + (i + 1));
                         break;
@@ -198,12 +367,459 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
         bindClicks();
         updateMicIcon();
+        updateSeatActionLabel();
+        updatePermissionHint();
         btnSpeaker.setText(voice.isSpeakerOn() ? "🔊" : "🎧");
 
         Net.get().addListener(this);
         send("room_seats", null);   // 拉取当前麦位快照
-        addChat("欢迎来到「" + roomName + "」：点麦位上麦 → 点底部红色麦克风开麦 → "
-                + "说话时头像出现绿色光圈（没有光圈=没检测到声音或还没开麦）。");
+        send("room_activity", null); // 拉取服务端统一房间动态
+
+        // 从大厅「一起看电影 / 街机 / 屏幕共享」进来时，房间已建好，
+        // 这里自动打开对应功能页；过去这些入口直接进空壳页，服务端拒绝所有操作。
+        String overlay = getIntent().getStringExtra("overlay");
+        if (!TextUtils.isEmpty(overlay)) {
+            getIntent().removeExtra("overlay"); // 只跳一次，转屏/返回不重复
+            final String which = overlay;
+            findViewById(android.R.id.content).post(() -> {
+                if ("watch".equals(which)) openOverlay(WatchActivity.class);
+                else if ("arcade".equals(which)) openOverlay(ArcadeActivity.class);
+                else if ("screen".equals(which)) openScreenShare(true);
+            });
+        }
+        String welcome;
+        if ("companion".equals(roomKind)) {
+            welcome = "💞 二人陪伴房：只有 2 个座位，坐满后其他人进不来。点座位上麦，打字或开麦聊天。";
+        } else if ("party".equals(roomKind)) {
+            welcome = "🎪 聚会房：顶部 1 主位 + 下方 4×4 共 17 座。坐满后新来的人只能打字，上座的人才能语音。";
+        } else {
+            welcome = "欢迎来到「" + roomName + "」：点麦位上麦 → 点底部红色麦克风开麦 → "
+                    + "说话时头像出现绿色光圈（没有光圈=没检测到声音或还没开麦）。";
+        }
+        addChat(welcome);
+    }
+
+    /** 房型视觉与行为同源：同一间房的主题图、文案、座位规则保持一致。 */
+    private void applyRoomMood() {
+        int cover = R.drawable.au_cover_chat;
+        String tag = "聊天房 · 随时进来聊几句";
+        String title = "今天聊点什么？";
+        String sub = "先坐下，朋友会慢慢来";
+        if ("companion".equals(roomKind)) {
+            cover = R.drawable.au_cover_companion;
+            tag = "陪伴房 · 两个人安静开麦";
+            title = "给彼此留一点时间";
+            sub = "两个人的慢节奏，适合聊天、听歌和陪伴";
+        } else if ("party".equals(roomKind)) {
+            cover = R.drawable.au_cover_chat;
+            tag = "派对房 · 多人互动更热闹";
+            title = "一起热闹起来";
+            sub = "上麦、表情、礼物和小游戏，都在这一局里";
+        } else if ("wedding".equals(roomKind)) {
+            cover = R.drawable.au_cover_companion;
+            tag = "婚礼仪式 · 受邀宾客专属";
+            title = "把喜欢的人请到身边";
+            sub = "新人、主持人和受邀角色已由服务端安排";
+        } else if ("ww".equals(roomKind)) {
+            cover = R.drawable.au_cover_wolf;
+            tag = "狼人杀 · 6～12 人推理";
+            title = "今晚谁在说谎？";
+            sub = "进入游戏前先在房间集合，准备好就开局";
+        } else if ("game".equals(roomKind) || "tr".equals(roomKind)) {
+            cover = R.drawable.au_cover_arcade;
+            tag = "方块对战 · 1v1 / 2v2";
+            title = "来一局轻松对战";
+            sub = "先上麦组队，准备好了再开始游戏";
+        }
+        if (roomMoodCover != null) roomMoodCover.setImageResource(cover);
+        if (roomMoodTag != null) roomMoodTag.setText(tag);
+        if (roomMoodTitle != null) roomMoodTitle.setText(title);
+        if (roomMoodSub != null) roomMoodSub.setText(sub);
+    }
+
+    /** 按房型切换座位布局：陪伴房 2 座、聚会房 1+4×4、其他 3×3 */
+    private void applyRoomLayout() {
+        if ("party".equals(roomKind)) {
+            roomCenter.setVisibility(View.GONE);
+            gridSeats.setVisibility(View.GONE);
+            partySeatArea.setVisibility(View.VISIBLE);
+            // 顶部主位：复用 item_voice_seat 渲染 1 号座
+            if (mainSeatSlot != null && mainSeatView == null) {
+                mainSeatView = getLayoutInflater().inflate(R.layout.item_voice_seat, mainSeatSlot, false);
+                mainSeatSlot.addView(mainSeatView);
+                mainSeatSlot.setOnClickListener(v -> onSeatTouch(1));
+                mainSeatSlot.setOnLongClickListener(v -> showSeatManage(1));
+                TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
+                avatar.setOnClickListener(v -> {
+                    if (isMyUserToken(seatIds[0])) showEmotionPicker();
+                    else showSeatMenu(1);
+                });
+            }
+        } else {
+            partySeatArea.setVisibility(View.GONE);
+            // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
+            roomCenter.setVisibility(View.GONE);
+            gridSeats.setVisibility(View.VISIBLE);
+            gridSeats.setNumColumns("companion".equals(roomKind) ? 2 : 3);
+            if (roomCompanionHint != null) {
+                roomCompanionHint.setVisibility("companion".equals(roomKind) ? View.VISIBLE : View.GONE);
+            }
+        }
+        // 陪伴房/聚会房是纯聊天房，隐藏游戏类入口
+        if ("companion".equals(roomKind) || "party".equals(roomKind)) {
+            if (tetrisBar != null) tetrisBar.setVisibility(View.GONE);
+            if (screenBar != null) screenBar.setVisibility(View.GONE);
+            // 方块入口也要隐藏：这类房是纯聊天房，服务端 tr_start 会拒绝，
+            // 留着按钮点了没反应（且会把已隐藏的 tetrisBar 切出来造成空白）。
+            int[] hide = {R.id.vrWolf, R.id.vrWatch, R.id.vrArcade, R.id.vrScreen,
+                    R.id.vrAiFill, R.id.vrTetris};
+            for (int id : hide) { View v = findViewById(id); if (v != null) v.setVisibility(View.GONE); }
+        }
+    }
+
+    /** 刷新所有座位视图（默认网格 / 聚会房 4×4 / 聚会房顶部主位） */
+    private void refreshSeatViews() {
+        if (gridSeats.getAdapter() != null) ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
+        if (gridSeatsParty != null && gridSeatsParty.getAdapter() != null)
+            ((BaseAdapter) gridSeatsParty.getAdapter()).notifyDataSetChanged();
+        renderMainSeat();
+    }
+
+    /** 我是否已上座 */
+    private boolean amISeated() {
+        if (myId == null) return false;
+        for (int i = 0; i < seatLimit; i++) if (isMyUserToken(seatIds[i])) return true;
+        return false;
+    }
+
+    /** 陪伴房/聚会房：未上座者麦克风置灰，明确"只能打字" */
+    private void updateMicAvailability() {
+        if (btnMic == null) return;
+        boolean chatRoom = "companion".equals(roomKind) || "party".equals(roomKind);
+        boolean canSpeak = !chatRoom || amISeated();
+        btnMic.setEnabled(canSpeak);
+        btnMic.setAlpha(canSpeak ? 1f : 0.4f);
+        if (chatRoom && !canSpeak) {
+            micOn = false;
+            voice.setMicEnabled(false);
+            try { ZegoAudio.get(this).setMicEnabled(false); } catch (Exception ignored) { }
+        }
+        updateMicIcon();
+        updateSeatActionLabel();
+    }
+
+    /** 底部主操作：我已上麦时下麦，否则取第一个空位。 */
+    private void toggleMySeat() {
+        int current = mySeat();
+        if (current > 0) {
+            send("room_leave_seat", null);
+            return;
+        }
+        if (spectator) {
+            toast("当前麦位已满，只能打字聊天");
+            return;
+        }
+        for (int i = 0; i < seatLimit; i++) {
+            if (seatIds[i] == null || seatIds[i].isEmpty()) {
+                JSONObject o = new JSONObject();
+                try { o.put("seat", i + 1); } catch (Exception ignored) { }
+                send("room_take_seat", o);
+                return;
+            }
+        }
+        toast("麦位已满，请排队等候");
+    }
+
+    private int mySeat() {
+        if (myId == null) return 0;
+        for (int i = 0; i < seatLimit; i++) if (isMyUserToken(seatIds[i])) return i + 1;
+        return 0;
+    }
+
+    private void updateSeatActionLabel() {
+        if (btnSeatAction == null) return;
+        int current = mySeat();
+        btnSeatAction.setText(current > 0 ? "下麦" : spectator ? "满员" : "上麦");
+        btnSeatAction.setEnabled(current > 0 || !spectator);
+        btnSeatAction.setAlpha(btnSeatAction.isEnabled() ? 1f : 0.45f);
+    }
+
+    private void updatePermissionHint() {
+        if (txtSeatPermission == null) return;
+        txtSeatPermission.setText(isHost ? "房主可管理麦位" : isModerator ? "管理员可管理麦位" : "文明开麦");
+        txtSeatPermission.setTextColor(isModerator ? 0xFFFFC65C : 0xFF2FE6A7);
+        if (btnRoomManage != null) btnRoomManage.setVisibility(isModerator ? View.VISIBLE : View.GONE);
+    }
+
+    private void applyRoomControlState(JSONObject rm) {
+        if (rm == null) return;
+        roomAnnouncement = rm.optString("announcement", "");
+        roomLocked = rm.optBoolean("locked", false);
+        lastMemberCount = rm.optInt("count", lastMemberCount);
+        lastSpectatorCount = rm.optInt("spectatorCount", lastSpectatorCount);
+        if (!TextUtils.isEmpty(rm.optString("name", ""))) {
+            roomName = rm.optString("name");
+            if (txtTitle != null) txtTitle.setText(roomName);
+        }
+        adminIds.clear();
+        JSONArray aa = rm.optJSONArray("admins");
+        if (aa != null) for (int i = 0; i < aa.length(); i++) {
+            String id = aa.optString(i, "");
+            if (!TextUtils.isEmpty(id)) adminIds.add(id);
+        }
+        vipIds.clear();
+        JSONArray vv = rm.optJSONArray("vips");
+        if (vv != null) for (int i = 0; i < vv.length(); i++) {
+            String id = vv.optString(i, ""); if (!TextUtils.isEmpty(id)) vipIds.add(id);
+        }
+        isModerator = isHost || adminIds.contains(myPublicId) || adminIds.contains(myId);
+        JSONArray qq = rm.optJSONArray("queue");
+        queueCount = qq == null ? 0 : qq.length();
+        updateWaiting(rm.optJSONArray("waiting"));
+        updateMemberSummary();
+        renderQueueButton();
+        updatePermissionHint();
+    }
+
+    private void updateRoomLikes(JSONObject data) {
+        if (btnRoomLike == null || data == null) return;
+        updateRoomLevelBadge(data);
+        JSONObject likes = data.optJSONObject("likes");
+        int count = likes == null ? data.optInt("likes", 0) : likes.optInt("likes", 0);
+        btnRoomLike.setText("♥ " + count);
+        JSONObject chest = data.optJSONObject("chest");
+        if (chest == null && likes != null) chest = likes.optJSONObject("chest");
+        renderLikeChest(chest, data);
+    }
+
+    private JSONObject lastLikeChest;
+    private int lastRoomLevel = 0;
+
+    /** 房间等级是房间身份的一部分，固定放在标题旁；经验和权益仍只由服务端返回。 */
+    private void updateRoomLevelBadge(JSONObject source) {
+        if (txtRoomLevel == null || source == null) return;
+        JSONObject lv = source.optJSONObject("roomLevel");
+        if (lv == null) lv = source.optJSONObject("room");
+        int level;
+        int exp;
+        int next;
+        if (lv != null) {
+            level = lv.optInt("level", lastRoomLevel);
+            exp = lv.optInt("exp", 0);
+            next = lv.optInt("next", 0);
+        } else if (source.has("level") || source.has("exp")) {
+            level = source.optInt("level", lastRoomLevel);
+            exp = source.optInt("exp", 0);
+            next = source.optInt("next", 0);
+        } else return;
+        lastRoomLevel = Math.max(0, level);
+        exp = Math.max(0, exp);
+        next = Math.max(exp, next);
+        txtRoomLevel.setText("Lv." + lastRoomLevel);
+        txtRoomLevel.setContentDescription(next > exp
+                ? "房间等级 " + lastRoomLevel + "，经验 " + exp + "，下一等级 " + next
+                : "房间等级 " + lastRoomLevel + "，经验 " + exp);
+    }
+
+    private void renderLikeChest(JSONObject chest, JSONObject source) {
+        lastLikeChest = chest;
+        if (roomLikeChestBanner == null) return;
+        JSONObject knownLevel = source == null ? null : source.optJSONObject("roomLevel");
+        if (knownLevel == null && source != null) knownLevel = source.optJSONObject("room");
+        if (knownLevel != null) lastRoomLevel = knownLevel.optInt("level", lastRoomLevel);
+        if (chest == null || chest.length() == 0) {
+            if (isModerator && lastRoomLevel >= 4) {
+                roomLikeChestBanner.setText("🎁 发起点赞宝箱 · 邀请大家一起为房间加热");
+                roomLikeChestBanner.setVisibility(View.VISIBLE);
+            } else roomLikeChestBanner.setVisibility(View.GONE);
+            return;
+        }
+        int progress = chest.optInt("progress", 0), target = chest.optInt("target", 0);
+        if ("ready".equals(chest.optString("state"))) {
+            roomLikeChestBanner.setText("🎁 点赞宝箱已集满 · 点击领取限时钻");
+        } else {
+            roomLikeChestBanner.setText("🎁 点赞宝箱 " + progress + "/" + target
+                    + " · 还差 " + Math.max(0, target - progress) + " 个赞");
+        }
+        roomLikeChestBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void onLikeChestClick() {
+        try {
+            if (lastLikeChest == null || lastLikeChest.length() == 0) {
+                if (isModerator) send("room_like_chest_start", null);
+                else toast("请等待房主或管理员发起点赞宝箱");
+            } else if ("ready".equals(lastLikeChest.optString("state"))) {
+                send("room_like_chest_claim", null);
+            } else {
+                toast("先为宝箱贡献一个房间赞，集满后即可领取");
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void updateMemberSummary() {
+        if (txtMembers == null) return;
+        int total = lastMemberCount > 0 ? lastMemberCount : seatedCount;
+        int waiting = Math.max(0, lastSpectatorCount);
+        txtMembers.setText("本房间 " + total + " 人 · " + seatedCount + "/" + seatLimit + " 麦位"
+                + (waiting > 0 ? " · 等候 " + waiting : spectator ? " · 满员仅打字" : " · 点空位上麦"));
+    }
+
+    private void updateWaiting(JSONArray waiting) {
+        if (waitingStrip == null || waitingAvatars == null) return;
+        waitingAvatars.removeAllViews();
+        int count = waiting == null ? 0 : waiting.length();
+        lastSpectatorCount = count;
+        for (int i = 0; i < count && i < 12; i++) {
+            JSONObject x = waiting.optJSONObject(i);
+            if (x == null) continue;
+            String id = x.optString("id", ""), name = x.optString("name", "玩家");
+            String av = x.optString("avatar", "");
+            TextView v = new TextView(this);
+            // 等候区头像是房间关系链的一部分，不能因为压缩空间而退化成看不清的字母。
+            v.setTextSize(20);
+            v.setGravity(android.view.Gravity.CENTER);
+            v.setContentDescription(name + " · 等候中");
+            Avatar.apply(v, name, av);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            waitingAvatars.addView(v, lp);
+        }
+        waitingStrip.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        if (waitingCount != null) waitingCount.setText(count > 0 ? count + "人在等候" : "");
+        updateMemberSummary();
+    }
+
+    private void showRocket(JSONObject packet, String text) {
+        if (roomRocketBanner == null || packet == null) return;
+        pendingPacketId = packet.optString("id", "");
+        pendingPacketRoomId = packet.optString("roomId", "");
+        roomRocketBanner.setText(TextUtils.isEmpty(text)
+                ? "🚀 火箭红包：" + packet.optInt("remaining", packet.optInt("total", 0)) + "钻 · 点击抢红包"
+                : text + "  点击抢红包");
+        roomRocketBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void openPendingRocket() {
+        if (TextUtils.isEmpty(pendingPacketId)) return;
+        if (!TextUtils.isEmpty(pendingPacketRoomId) && !pendingPacketRoomId.equals(roomId)) {
+            JSONObject o = new JSONObject();
+            try { o.put("roomId", pendingPacketRoomId); } catch (Exception ignored) { }
+            send("room_join", o);
+            toast("正在进入红包房间…");
+            return;
+        }
+        JSONObject o = new JSONObject();
+        try { o.put("packetId", pendingPacketId); } catch (Exception ignored) { }
+        send("red_packet_open", o);
+    }
+
+    private void showRoomStats(JSONObject m) {
+        if (m == null) return;
+        StringBuilder b = new StringBuilder();
+        JSONObject lv = m.optJSONObject("roomLevel");
+        b.append("房间等级：").append(lv == null ? 0 : lv.optInt("level", 0))
+                .append(" · 经验 ").append(lv == null ? 0 : lv.optInt("exp", 0)).append("\n");
+        b.append("累计点赞：").append(m.optInt("likes", 0))
+                .append("  · 礼物贡献：").append(m.optInt("giftTotal", 0)).append("钻\n");
+        b.append("房间贵宾：").append(m.optInt("vipCount", 0)).append("人\n\n");
+        b.append("点赞榜\n");
+        appendTop(b, m.optJSONArray("topLikers"), "点赞");
+        b.append("\n贡献榜\n");
+        appendTop(b, m.optJSONArray("topGifters"), "贡献");
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间数据")
+                .setMessage(b.toString())
+                .setPositiveButton("知道了", null).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private String roomActivityLine(JSONObject e) {
+        if (e == null) return "";
+        String text = e.optString("text", "").trim();
+        if (!TextUtils.isEmpty(text)) return text;
+        String actor = e.optString("actorName", "玩家");
+        switch (e.optString("type", "")) {
+            case "like": return actor + " 为房间点亮了赞";
+            case "gift": return actor + " 送出了礼物";
+            case "rocket": return actor + " 发射了火箭红包";
+            default: return actor + " 有新的房间动态";
+        }
+    }
+
+    private void renderRoomActivityEvent(JSONObject e) {
+        if (e == null) return;
+        String id = e.optString("eventId", "");
+        if (!TextUtils.isEmpty(id) && roomActivityIds.contains(id)) return;
+        String line = roomActivityLine(e);
+        if (TextUtils.isEmpty(line)) return;
+        if (!TextUtils.isEmpty(id)) roomActivityIds.add(0, id);
+        roomActivityLines.add(0, line);
+        while (roomActivityLines.size() > 30) roomActivityLines.remove(roomActivityLines.size() - 1);
+        while (roomActivityIds.size() > 30) roomActivityIds.remove(roomActivityIds.size() - 1);
+        updateRoomActivityPanel();
+    }
+
+    private void renderRoomActivity(JSONObject m) {
+        roomActivityLines.clear();
+        roomActivityIds.clear();
+        JSONArray items = m == null ? null : m.optJSONArray("items");
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject e = items.optJSONObject(i);
+                if (e == null) continue;
+                String line = roomActivityLine(e);
+                if (TextUtils.isEmpty(line)) continue;
+                roomActivityLines.add(line);
+                roomActivityIds.add(e.optString("eventId", ""));
+            }
+        }
+        while (roomActivityLines.size() > 30) roomActivityLines.remove(roomActivityLines.size() - 1);
+        while (roomActivityIds.size() > 30) roomActivityIds.remove(roomActivityIds.size() - 1);
+        updateRoomActivityPanel();
+    }
+
+    private void updateRoomActivityPanel() {
+        if (roomActivityPanel == null) return;
+        boolean visible = !roomActivityLines.isEmpty();
+        roomActivityPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible && roomActivityText != null) roomActivityText.setText(roomActivityLines.get(0));
+    }
+
+    private void showRoomActivity() {
+        if (roomActivityLines.isEmpty()) { toast("房间暂时还没有动态"); return; }
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间动态")
+                .setItems(roomActivityLines.toArray(new String[0]), null)
+                .setPositiveButton("知道了", null).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void appendTop(StringBuilder b, JSONArray a, String label) {
+        if (a == null || a.length() == 0) { b.append("暂无记录\n"); return; }
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject x = a.optJSONObject(i);
+            if (x != null) b.append(i + 1).append(". ").append(x.optString("name", "玩家"))
+                    .append("  ").append(x.optLong("score", 0)).append(label).append("\n");
+        }
+    }
+
+    private void updateRelationshipLinks(JSONArray links) {
+        if (relationStage != null) relationStage.setLinks(links);
+        if (txtRelationshipHint == null) return;
+        if (links == null || links.length() == 0) {
+            txtRelationshipHint.setText("");
+            return;
+        }
+        txtRelationshipHint.setText("💍 已连接 " + links.length() + " 段关系 · 关系线来自已确认关系");
+    }
+
+    private void renderQueueButton() {
+        if (btnQueueAction == null) return;
+        if (queued) btnQueueAction.setText("已排队" + (queueCount > 0 ? " " + queueCount : ""));
+        else btnQueueAction.setText(queueCount > 0 ? "麦序 " + queueCount : "麦序");
     }
 
     private void bindClicks() {
@@ -212,11 +828,40 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             finish();
         });
         btnMic.setOnClickListener(v -> {
-            micOn = !voice.isMicEnabled();
-            voice.setMicEnabled(micOn);
+            // 陪伴房/聚会房：未上座（含满员旁观者）不能开麦，只能打字
+            if ((("companion".equals(roomKind) || "party".equals(roomKind)))
+                    && !amISeated()) {
+                toast("你还没上座：点一个空座位上麦后才能说话，现在只能打字");
+                return;
+            }
+            // 房主禁麦：被禁麦者不能开麦
+            for (int i = 0; i < seatLimit; i++) {
+                if (isMyUserToken(seatIds[i]) && mutedFlags[i]) {
+                    toast("你已被房主禁麦，无法开麦");
+                    return;
+                }
+            }
+            boolean zegoOn = ZegoAudio.get(this).isStarted();
+            micOn = !micOn;
+            if (zegoOn) {
+                ZegoAudio.get(this).setMicEnabled(micOn);
+            } else {
+                voice.setMicEnabled(micOn);
+            }
             updateMicIcon();
             toast(micOn ? "已开麦 · 说话时你的头像会亮绿色光圈"
                     : "已闭麦 · 光圈熄灭，点底部麦克风重新开麦");
+        });
+        btnSeatAction.setOnClickListener(v -> toggleMySeat());
+        btnQueueAction.setOnClickListener(v -> showQueue());
+        btnMore.setOnClickListener(v -> {
+            boolean show = roomMorePanel.getVisibility() != View.VISIBLE;
+            roomMorePanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) {
+                setGiftPanelVisible(false);
+                tetrisBar.setVisibility(View.GONE);
+                screenBar.setVisibility(View.GONE);
+            }
         });
         btnSpeaker.setOnClickListener(v -> {
             boolean on = !voice.isSpeakerOn();
@@ -231,24 +876,32 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             else toast("发送太快了");
         });
         findViewById(R.id.vrGift).setOnClickListener(v -> {
-            giftPanel.setVisibility(giftPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            setGiftPanelVisible(giftPanel.getVisibility() != View.VISIBLE);
             tetrisBar.setVisibility(View.GONE);
+            roomMorePanel.setVisibility(View.GONE);
             GiftManager.get().requestWallet();
         });
+        findViewById(R.id.vrGiftTitle).setOnClickListener(v -> setGiftPanelVisible(false));
         // 送礼软引导：一点直接展开礼物面板
         findViewById(R.id.vrNudgeSend).setOnClickListener(v -> {
-            giftPanel.setVisibility(View.VISIBLE);
+            setGiftPanelVisible(true);
             tetrisBar.setVisibility(View.GONE);
             screenBar.setVisibility(View.GONE);
+            roomMorePanel.setVisibility(View.GONE);
             GiftManager.get().requestWallet();
         });
         findViewById(R.id.vrSendGift).setOnClickListener(v -> {
+            if (GiftManager.get().isPending()) { toast("上一笔礼物正在核对余额，请稍候"); return; }
             if (selectedGift < 0) { toast("请先选择一个礼物"); return; }
             List<GiftManager.Gift> gs = GiftManager.get().gifts();
             if (selectedGift >= gs.size()) { toast("礼物列表加载中"); return; }
-            GiftManager.get().sendGift(gs.get(selectedGift), "", 1);
-            giftPanel.setVisibility(View.GONE);
-            selectedGift = -1;
+            if (!TextUtils.isEmpty(giftTargetPublicId)) {
+                GiftManager.get().sendGiftPublicId(gs.get(selectedGift), giftTargetPublicId, giftCount);
+            } else {
+                GiftManager.get().sendGift(gs.get(selectedGift), giftTargetId, giftCount);
+            }
+            ((Button) findViewById(R.id.vrSendGift)).setEnabled(false);
+            ((Button) findViewById(R.id.vrSendGift)).setText("核对余额…");
         });
         // 光圈自检：不依赖麦克风，直接点亮自己的头像光圈 2 秒
         // 用于一眼区分"渲染坏了"还是"麦克风没检测到声音"
@@ -256,7 +909,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             if (myId == null) myId = Net.get().myId;
             if (myId == null) { toast("还没连上服务器"); return; }
             boolean seated = false;
-            for (int i = 0; i < 9; i++) if (myId.equals(seatIds[i])) { seated = true; break; }
+            for (int i = 0; i < seatLimit; i++) if (isMyUserToken(seatIds[i])) { seated = true; break; }
             if (!seated) { toast("请先点自己的头像上麦，再测光圈"); return; }
             toast("看你的头像：绿环亮 2 秒＝光圈正常");
             voice.selfTestRing();
@@ -270,6 +923,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             toast("正在邀请 1 位 AI 陪玩上麦…（可继续点添加）");
         });
         // 游戏入口：从房间内进入各自的游戏页
+        // 本周贡献榜：接真实榜单页，不再是无响应的假入口
+        findViewById(R.id.rankBtn).setOnClickListener(v ->
+                startActivity(new android.content.Intent(this, RankActivity.class)));
         // 一起看电影：覆盖页接管语音握手与播放同步，进房前先摘掉本页监听
         findViewById(R.id.vrWatch).setOnClickListener(v -> openOverlay(WatchActivity.class));
         // 一起打街机：内置 H5 街机 + 权威比分榜
@@ -278,7 +934,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         findViewById(R.id.vrScreen).setOnClickListener(v -> {
             screenBar.setVisibility(screenBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
             tetrisBar.setVisibility(View.GONE);
-            giftPanel.setVisibility(View.GONE);
+            setGiftPanelVisible(false);
         });
         findViewById(R.id.svShareMine).setOnClickListener(v -> openScreenShare(true));
         findViewById(R.id.svWatchOther).setOnClickListener(v -> openScreenShare(false));
@@ -291,15 +947,256 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             it.putExtra("room", getIntent().getStringExtra("room"));
             startActivity(it);
         });
-        // 点方块：屏幕内展开三个玩法大按钮，一点即开局
-        findViewById(R.id.vrTetris).setOnClickListener(v -> {
-            if (!isHost) { toast("只有房主能开启对战"); return; }
-            tetrisBar.setVisibility(tetrisBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-            giftPanel.setVisibility(View.GONE);
-        });
-        findViewById(R.id.tetris1v1).setOnClickListener(v -> startTetris("1v1"));
-        findViewById(R.id.tetris2v2).setOnClickListener(v -> startTetris("2v2"));
-        findViewById(R.id.tetrisFfa).setOnClickListener(v -> startTetris("ffa"));
+        // 点方块：进入独立的游戏化准备页（图2），不再展开语音房里的小按钮、也不直接开局
+        findViewById(R.id.vrTetris).setOnClickListener(v -> openTetrisLobby());
+        // 老的三个模式按钮保留但不再显示（tetrisBar 整体已隐藏），点也统一走准备页
+        findViewById(R.id.tetris1v1).setOnClickListener(v -> openTetrisLobby());
+        findViewById(R.id.tetris2v2).setOnClickListener(v -> openTetrisLobby());
+        findViewById(R.id.tetrisFfa).setOnClickListener(v -> openTetrisLobby());
+        btnRoomManage.setOnClickListener(v -> showRoomManage());
+        btnReportRoom.setOnClickListener(v -> showRoomReport());
+    }
+
+    /** 麦序由服务端维护；客户端只提交加入/退出/抱麦请求并展示权威快照。 */
+    private void showQueue() {
+        final ArrayList<String> labels = new ArrayList<>();
+        labels.add(queued ? "退出麦序" : "加入麦序");
+        labels.add("查看当前麦序（" + queueCount + " 人）");
+        if (isModerator) labels.add("抱第一位上麦");
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("麦序")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) send(queued ? "room_queue_leave" : "room_queue_join", null);
+                    else if (which == 1) toast(queueCount == 0 ? "当前没有排队玩家" : "当前麦序共 " + queueCount + " 人");
+                    else if (which == 2) send("room_queue_promote", null);
+                })
+                .setNegativeButton("关闭", null)
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showRoomManage() {
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间管理")
+                .setItems(new String[]{"修改房间资料", "修改房间公告", "设置管理员", "设置房间贵宾", "房间封禁成员", "上锁/解锁", "关闭"},
+                        (d, which) -> {
+                            if (which == 0) showRoomProfileDialog();
+                            else if (which == 1) showAnnouncementDialog();
+                            else if (which == 2) showAdminPicker();
+                            else if (which == 3) showVipPicker();
+                            else if (which == 4) showBanPicker();
+                            else if (which == 5) showRoomLockDialog();
+                        })
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showRoomProfileDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(4), dp(18), 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true); name.setHint("房间名称"); name.setText(roomName);
+        name.setTextColor(0xFFF2F1FA); name.setHintTextColor(0xFF948EC0);
+        box.addView(name, new LinearLayout.LayoutParams(-1, dp(48)));
+        EditText avatar = new EditText(this);
+        avatar.setSingleLine(true); avatar.setHint("房间头像链接（可留空）");
+        avatar.setTextColor(0xFFF2F1FA); avatar.setHintTextColor(0xFF948EC0);
+        box.addView(avatar, new LinearLayout.LayoutParams(-1, dp(48)));
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("房间资料")
+                .setView(box).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
+        dlg.setOnShowListener(v -> dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            String n = name.getText().toString().trim();
+            if (n.length() < 1 || n.length() > 20) { toast("房间名称需为1~20个字符"); return; }
+            JSONObject o = new JSONObject();
+            try { o.put("name", n); o.put("avatar", avatar.getText().toString().trim()); } catch (Exception ignored) { return; }
+            send("room_profile_set", o); dlg.dismiss();
+        }));
+        dlg.show(); ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showRoomLockDialog() {
+        if (!isHost) { toast("只有房主能设置房间密码"); return; }
+        if (roomLocked) {
+            new android.app.AlertDialog.Builder(this).setTitle("解除房间密码")
+                    .setMessage("解除后所有人都可以直接进入房间")
+                    .setNegativeButton("取消", null).setPositiveButton("解除", (d, w) -> {
+                        JSONObject o = new JSONObject();
+                        try { o.put("locked", false); } catch (Exception ignored) { }
+                        send("room_lock_set", o);
+                    })
+                    .show();
+            return;
+        }
+        EditText input = new EditText(this); input.setSingleLine(true); input.setHint("4~12位密码");
+        input.setTextColor(0xFFF2F1FA); input.setHintTextColor(0xFF948EC0);
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("设置房间密码")
+                .setView(input).setNegativeButton("取消", null).setPositiveButton("上锁", null).create();
+        dlg.setOnShowListener(v -> dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            JSONObject o = new JSONObject(); try { o.put("locked", true); o.put("password", input.getText().toString().trim()); } catch (Exception ignored) { return; }
+            send("room_lock_set", o); dlg.dismiss();
+        }));
+        dlg.show(); ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showAnnouncementDialog() {
+        final EditText input = new EditText(this);
+        input.setSingleLine(false);
+        input.setHint("最多 120 字，介绍本房间的主题或规则");
+        input.setText(roomAnnouncement);
+        input.setTextColor(0xFFF2F1FA);
+        input.setHintTextColor(0xFF948EC0);
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间公告")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("发布", null)
+                .create();
+        dlg.setOnShowListener(v -> dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            String text = input.getText().toString().trim();
+            if (text.length() > 120) { toast("公告最多 120 字"); return; }
+            JSONObject o = new JSONObject();
+            try { o.put("text", text); } catch (Exception ignored) { return; }
+            send("room_announcement_set", o);
+            dlg.dismiss();
+        }));
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private ArrayList<String> seatedMemberIds(boolean excludeSelf) {
+        ArrayList<String> ids = new ArrayList<>();
+        for (int i = 0; i < seatLimit; i++) {
+            String id = seatIds[i];
+            if (TextUtils.isEmpty(id) || (excludeSelf && isMyUserToken(id))) continue;
+            ids.add(id);
+        }
+        return ids;
+    }
+
+    private String wireUserToken(JSONObject o) {
+        if (o == null) return "";
+        String publicId = o.optString("publicId", "");
+        return TextUtils.isEmpty(publicId) ? o.optString("id", "") : publicId;
+    }
+
+    private boolean isMyUserToken(String token) {
+        if (TextUtils.isEmpty(token)) return false;
+        return token.equals(myPublicId) || (TextUtils.isEmpty(myPublicId) && token.equals(myId));
+    }
+
+    private String publicIdForSeat(String token) {
+        if (TextUtils.isEmpty(token)) return "";
+        if (token.equals(myId) && !TextUtils.isEmpty(myPublicId)) return myPublicId;
+        for (int i = 0; i < seatLimit; i++) {
+            if (token.equals(seatIds[i]) && !TextUtils.isEmpty(seatPublicIds[i])) return seatPublicIds[i];
+        }
+        // 新协议的座位 token 本身就是 publicId；旧快照没有映射时才返回空。
+        // 开麦号是 1~12 位数字；新快照里座位 token 本身就是公开编号。
+        return token.equals(myPublicId) || token.matches("[1-9]\\d{0,11}") ? token : "";
+    }
+
+    private void putRoomTarget(JSONObject o, String token) throws Exception {
+        String publicId = publicIdForSeat(token);
+        if (!TextUtils.isEmpty(publicId)) o.put("publicId", publicId);
+        else o.put("id", token); // 旧快照没有开麦号时保留兼容回退
+    }
+
+    private void putSocialTarget(JSONObject o, String token) throws Exception {
+        String publicId = publicIdForSeat(token);
+        if (!TextUtils.isEmpty(publicId)) o.put("toPublicId", publicId);
+        else o.put("to", token);
+    }
+
+    private void showAdminPicker() {
+        if (!isHost) { toast("只有房主能设置管理员"); return; }
+        final ArrayList<String> ids = seatedMemberIds(true);
+        if (ids.isEmpty()) { toast("当前没有可设置的房间成员"); return; }
+        String[] labels = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            String publicId = publicIdForSeat(id);
+            boolean admin = adminIds.contains(id) || (!TextUtils.isEmpty(publicId) && adminIds.contains(publicId));
+            labels[i] = (admin ? "取消管理员 · " : "设置管理员 · ")
+                    + seatNames[indexOfSeat(id)];
+        }
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("设置管理员")
+                .setItems(labels, (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try {
+                        String id = ids.get(which), publicId = publicIdForSeat(id);
+                        boolean admin = adminIds.contains(id) || (!TextUtils.isEmpty(publicId) && adminIds.contains(publicId));
+                        putRoomTarget(o, id); o.put("admin", !admin);
+                    }
+                    catch (Exception ignored) { return; }
+                    send("room_admin_set", o);
+                }).setNegativeButton("关闭", null).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showVipPicker() {
+        final ArrayList<String> ids = seatedMemberIds(true);
+        if (ids.isEmpty()) { toast("当前没有可设置的房间成员"); return; }
+        String[] labels = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            String publicId = publicIdForSeat(id);
+            boolean vip = vipIds.contains(id) || (!TextUtils.isEmpty(publicId) && vipIds.contains(publicId));
+            labels[i] = (vip ? "取消贵宾 · " : "设为贵宾 · ") + seatNames[indexOfSeat(id)];
+        }
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("房间贵宾")
+                .setItems(labels, (d, which) -> {
+                    String id = ids.get(which); JSONObject o = new JSONObject();
+                    try {
+                        String publicId = publicIdForSeat(id);
+                        boolean vip = vipIds.contains(id) || (!TextUtils.isEmpty(publicId) && vipIds.contains(publicId));
+                        putRoomTarget(o, id); o.put("vip", !vip);
+                    } catch (Exception ignored) { return; }
+                    send("room_vip_set", o);
+                }).setNegativeButton("关闭", null).create();
+        dlg.show(); ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showBanPicker() {
+        final ArrayList<String> ids = seatedMemberIds(true);
+        if (ids.isEmpty()) { toast("当前没有可封禁的房间成员"); return; }
+        String[] labels = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) labels[i] = "⛔ 移出并封禁 · " + seatNames[indexOfSeat(ids.get(i))];
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间封禁成员")
+                .setItems(labels, (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try { putRoomTarget(o, ids.get(which)); o.put("reason", "房间管理"); }
+                    catch (Exception ignored) { return; }
+                    send("room_ban_set", o);
+                }).setNegativeButton("关闭", null).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private int indexOfSeat(String id) {
+        for (int i = 0; i < seatLimit; i++) if (id.equals(seatIds[i])) return i;
+        return 0;
+    }
+
+    private void showRoomReport() {
+        final String[] reasons = {"涉黄/低俗", "诈骗/私下交易", "政治敏感", "骚扰辱骂", "其他"};
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("举报房间")
+                .setSingleChoiceItems(reasons, -1, (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try { o.put("reason", reasons[which]); o.put("context", "房间 " + roomId + " · " + roomName); }
+                    catch (Exception ignored) { return; }
+                    send("room_report", o);
+                    d.dismiss();
+                }).setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
     }
 
     /** 进入观影/街机覆盖页：摘掉房间监听，传递 room，避免语音信令双处理 */
@@ -307,6 +1204,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         Net.get().removeListener(this);
         android.content.Intent it = new android.content.Intent(this, cls);
         it.putExtra("room", getIntent().getStringExtra("room"));
+        String arcadeGame = getIntent().getStringExtra("arcadeGame");
+        if (arcadeGame != null) it.putExtra("arcadeGame", arcadeGame);
         startActivity(it);
     }
 
@@ -319,6 +1218,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         startActivity(it);
     }
 
+    /** 进方块准备页：所有人都能进（准备阶段人人可点准备），由 1 号位最终开局 */
+    private void openTetrisLobby() {
+        Net.get().removeListener(this);   // 与狼人/对战页一致，避免同屏双处理
+        android.content.Intent it = new android.content.Intent(this, TetrisLobbyActivity.class);
+        it.putExtra("room", getIntent().getStringExtra("room"));
+        startActivity(it);
+        tetrisBar.setVisibility(View.GONE);
+    }
+
+    /** 保留：直接开局入口（仅内部兼容用，正常流程已走准备页） */
     private void startTetris(String mode) {
         JSONObject o = new JSONObject();
         try { o.put("t", "tr_start"); o.put("mode", mode); } catch (Exception ignored) { }
@@ -326,12 +1235,20 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         tetrisBar.setVisibility(View.GONE);
     }
 
+    /** 触屏对象操作：空位=上麦，有人=打开这个人的对象菜单。 */
+    private void onSeatTouch(int seat) {
+        if (seat < 1 || seat > seatLimit) return;
+        String holder = seatIds[seat - 1];
+        if (holder == null || holder.isEmpty()) toggleSeat(seat);
+        else showSeatMenu(seat);
+    }
+
     private void toggleSeat(int seat) {
         JSONObject o = new JSONObject();
         String holder = seatIds[seat - 1];
         try {
             if (holder != null && !holder.isEmpty()) {
-                if (holder.equals(myId)) o.put("t", "room_leave_seat");
+                if (isMyUserToken(holder)) o.put("t", "room_leave_seat");
                 else { toast("这个位置已经有人了"); return; }
             } else {
                 o.put("t", "room_take_seat"); o.put("seat", seat);
@@ -340,16 +1257,214 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         Net.get().send(o);
     }
 
+    /** 房主长按座位：禁麦/解禁、请下座（设计参考 NEChatroom / sealmic 麦位管理） */
+    private boolean showSeatManage(final int seat) {
+        if (!isModerator) { toast("只有房主或管理员能管理麦位"); return true; }
+        if (seat < 1 || seat > seatLimit) return true;
+        final String holder = seatIds[seat - 1];
+        if (holder == null || holder.isEmpty()) return true;
+        if (isMyUserToken(holder)) { toast("这是你自己的座位"); return true; }
+        final String name = seatNames[seat - 1] == null ? ("" + seat + " 号") : seatNames[seat - 1];
+        final boolean isMuted = mutedFlags[seat - 1];
+        String[] items = {isMuted ? "🔊 解除禁麦" : "🔇 禁麦（不能说话）", "👋 请下座位"};
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("管理 " + seat + " 号 · " + name)
+                .setItems(items, (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try {
+                        if (which == 0) {
+                            o.put("t", "room_mute"); putRoomTarget(o, holder); o.put("mute", !isMuted);
+                        } else {
+                            o.put("t", "room_kick_seat"); putRoomTarget(o, holder);
+                        }
+                        Net.get().send(o);
+                    } catch (Exception ignored) { }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+        return true;
+    }
+
+    /** 点击头像菜单：普通用户只看到社交/资料动作，房主才看到麦位管理动作。 */
+    private void showSeatMenu(final int seat) {
+        if (seat < 1 || seat > seatLimit) return;
+        final String holder = seatIds[seat - 1];
+        if (holder == null || holder.isEmpty()) {
+            toggleSeat(seat);
+            return;
+        }
+        final String name = seatNames[seat - 1] == null ? (seat + " 号玩家") : seatNames[seat - 1];
+        final boolean self = isMyUserToken(holder);
+        final ArrayList<String> labels = new ArrayList<>();
+        final ArrayList<Integer> actions = new ArrayList<>();
+        labels.add("👤 查看资料"); actions.add(0);
+        if (self) {
+            labels.add(micOn ? "🔇 闭麦" : "🎙 开麦"); actions.add(1);
+            labels.add("👋 下麦"); actions.add(2);
+        } else {
+            if (isModerator) {
+                labels.add(mutedFlags[seat - 1] ? "🔊 解除禁麦" : "🔇 禁麦"); actions.add(4);
+                labels.add("👋 踢出麦位"); actions.add(5);
+            }
+            labels.add("＋ 关注"); actions.add(6);
+            labels.add("✉ 私信"); actions.add(7);
+            labels.add("⛔ 拉黑"); actions.add(8);
+            labels.add("⚑ 举报"); actions.add(9);
+        }
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle(name + " · " + seat + " 号麦")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    int action = actions.get(which);
+                    if (action == 0) showProfilePreview(seat);
+                    else if (action == 1) btnMic.performClick();
+                    else if (action == 2) send("room_leave_seat", null);
+                    else if (action == 4) sendSeatMute(holder, seat);
+                    else if (action == 5) sendSeatKick(holder, name);
+                    else if (action == 6) sendFollow(holder);
+                    else if (action == 7) showPrivateMessage(holder, name);
+                    else if (action == 8) confirmBlock(holder, name);
+                    else if (action == 9) showUserReport(holder, name);
+                }).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showProfilePreview(int seat) {
+        String id = seatIds[seat - 1];
+        if (TextUtils.isEmpty(id)) { toast("这个麦位还没有用户"); return; }
+        String name = seatNames[seat - 1] == null ? (seat + " 号玩家") : seatNames[seat - 1];
+        String publicId = seatPublicIds[seat - 1];
+        Intent it = new Intent(this, UserProfileActivity.class);
+        it.putExtra("id", id);
+        it.putExtra("publicId", publicId == null ? "" : publicId);
+        it.putExtra("name", name);
+        it.putExtra("avatar", seatAvatars[seat - 1] == null ? "" : seatAvatars[seat - 1]);
+        startActivity(it);
+    }
+
+    private void sendSeatMute(String holder, int seat) {
+        JSONObject o = new JSONObject();
+        try {
+            putRoomTarget(o, holder);
+            o.put("mute", !mutedFlags[seat - 1]);
+        } catch (Exception ignored) { return; }
+        send("room_mute", o);
+    }
+
+    private void sendSeatKick(String holder, String name) {
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("请下麦位")
+                .setMessage("确定请 " + name + " 下麦吗？服务器会校验房主权限和当前对局状态。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认", (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try { putRoomTarget(o, holder); } catch (Exception ignored) { return; }
+                    send("room_kick_seat", o);
+                }).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void sendFollow(String holder) {
+        JSONObject o = new JSONObject();
+        try { putSocialTarget(o, holder); } catch (Exception ignored) { return; }
+        send("follow", o);
+        toast("已发送关注请求，服务器会校验关系和拉黑状态");
+    }
+
+    private void showPrivateMessage(String holder, String name) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("给 " + name + " 说点什么");
+        input.setTextColor(0xFFF2F1FA);
+        input.setHintTextColor(0xFF948EC0);
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("私信 " + name)
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("发送", null)
+                .create();
+        dlg.setOnShowListener(v -> dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            String text = input.getText().toString().trim();
+            if (text.isEmpty()) { toast("请输入内容"); return; }
+            JSONObject o = new JSONObject();
+            try { putSocialTarget(o, holder); o.put("text", text); } catch (Exception ignored) { return; }
+            send("dm_send", o);
+            toast("私信已提交，服务器会进行风控校验");
+            dlg.dismiss();
+        }));
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void confirmBlock(String holder, String name) {
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("拉黑 " + name)
+                .setMessage("拉黑后将阻断私信、关注和部分推荐。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认拉黑", (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try { putSocialTarget(o, holder); } catch (Exception ignored) { return; }
+                    send("block", o);
+                    toast("已提交拉黑请求");
+                }).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void showUserReport(String holder, String name) {
+        final String[] reasons = {"涉黄/低俗", "诈骗/私下交易", "政治敏感", "骚扰辱骂", "其他"};
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("举报 " + name)
+                .setSingleChoiceItems(reasons, -1, (d, which) -> {
+                    JSONObject o = new JSONObject();
+                    try {
+                        putSocialTarget(o, holder);
+                        o.put("reason", reasons[which]);
+                        o.put("context", "房间 " + roomId + " · " + seatLabel(holder));
+                    } catch (Exception ignored) { return; }
+                    send("report", o);
+                    toast("举报已提交给审核队列");
+                    d.dismiss();
+                }).setNegativeButton("取消", null).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private String seatLabel(String holder) {
+        for (int i = 0; i < seatLimit; i++) if (holder.equals(seatIds[i])) return (i + 1) + " 号麦";
+        return "房间成员";
+    }
+
     private void startVoice() {
-        voice.start(myId);
-        voice.setMicEnabled(micOn);
+        // 二选一：配置了 ZEGO 就只用 ZEGO 采集（避免与 WebRTC 抢麦克风导致没声音/没光圈）；
+        // 没配置才用原来的 WebRTC。
+        boolean zegoOn = ZegoAudio.get(this).start(roomId, myId, myName);
+        if (!zegoOn) {
+            voice.start(TextUtils.isEmpty(myPublicId) ? myId : myPublicId);
+            voice.setMicEnabled(micOn);
+        } else {
+            // 陪伴房/聚会房未上座者（含满员旁观者）首帧就不能推流，
+            // 否则 ZEGO 音轨独立于 WebSocket 信令，服务端闸口管不到。
+            boolean seatOnly = "companion".equals(roomKind) || "party".equals(roomKind);
+            micOn = !seatOnly || (seatedAtStart && !spectator);
+            ZegoAudio.get(this).setMicEnabled(micOn);
+        }
+        VoiceService.start(this);
         updateMicIcon();
-        toast("已闭麦，想说话请点底部麦克风按钮");
+        toast(micOn
+                ? (zegoOn ? "ZEGO 语音已启用 · 戴耳机可听到自己" : "已开麦")
+                : "未上座只能打字 · 点一个空座位上麦后即可说话");
     }
 
     private void updateMicIcon() {
         btnMic.setImageResource(micOn ? android.R.drawable.ic_btn_speak_now
                 : android.R.drawable.ic_delete);
+        btnMic.setBackgroundResource(micOn ? R.drawable.bg_room_action_active : R.drawable.bg_room_action);
+        if (txtMicLabel != null) txtMicLabel.setText(micOn ? "闭麦" : "开麦");
+        btnMic.setContentDescription(micOn ? "闭麦" : "开麦");
     }
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] perms,
@@ -392,18 +1507,156 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             }
             if ("err".equals(t)) GiftManager.get().handleMessage(m);
             switch (t) {
-                case "room_joined":
-                case "room_seats": {
+                case "room_joined": {
+                    // 满员旁观者：只能打字，不能上座/语音
+                    spectator = m.optBoolean("spectator", false);
+                    JSONObject rm = m.optJSONObject("room");
+                    if (rm != null) {
+                        roomId = rm.optString("id", roomId);
+                        roomName = rm.optString("name", roomName);
+                        roomKind = rm.optString("kind", roomKind);
+                        int lim = rm.optInt("seatLimit", seatLimit);
+                        if (lim >= 2 && lim <= MAX_SEATS && lim != seatLimit) {
+                            seatLimit = lim;
+                            applyRoomLayout();
+                        }
+                        applyRoomControlState(rm);
+                        updateRoomLikes(rm);
+                        updateWaiting(rm.optJSONArray("waiting"));
+                        JSONArray packets = rm.optJSONArray("activeRedPackets");
+                        if (packets != null && packets.length() > 0) showRocket(packets.optJSONObject(0), "🚀 房间红包正在掉落");
+                    }
                     JSONArray sa = m.optJSONArray("seats");
                     if (sa != null) applySeats(sa);
+                    updateRelationshipLinks(m.optJSONArray("relationshipLinks"));
+                    updateMicAvailability();
+                    if (!TextUtils.isEmpty(pendingPacketId) && pendingPacketRoomId.equals(roomId)) {
+                        JSONObject open = new JSONObject();
+                        open.put("packetId", pendingPacketId);
+                        send("red_packet_open", open);
+                    }
+                    break;
+                }
+                case "room_seats": {
+                    int lim = m.optInt("seatLimit", seatLimit);
+                    if (lim >= 2 && lim <= MAX_SEATS && lim != seatLimit) {
+                        seatLimit = lim;
+                        applyRoomLayout();
+                    }
+                    JSONArray sa = m.optJSONArray("seats");
+                    if (sa != null) applySeats(sa);
+                    updateRelationshipLinks(m.optJSONArray("relationshipLinks"));
+                    lastMemberCount = m.optInt("memberCount", lastMemberCount);
+                    updateWaiting(m.optJSONArray("waiting"));
+                    updateRoomLikes(m);
+                    break;
+                }
+                case "room_likes": {
+                    updateRoomLikes(m);
+                    break;
+                }
+                case "room_like_ok": {
+                    updateRoomLikes(m);
+                    break;
+                }
+                case "room_activity": {
+                    renderRoomActivity(m);
+                    break;
+                }
+                case "room_activity_event": {
+                    renderRoomActivityEvent(m.optJSONObject("event"));
+                    break;
+                }
+                case "room_like_chest": {
+                    renderLikeChest(m.optJSONObject("chest"), m);
+                    break;
+                }
+                case "room_like_chest_start_ok": {
+                    renderLikeChest(m.optJSONObject("chest"), m);
+                    addChat("🎁 点赞宝箱已发起，大家每5分钟可贡献一个赞");
+                    break;
+                }
+                case "room_like_chest_claim_ok": {
+                    renderLikeChest(m.optJSONObject("chest"), m);
+                    toast("点赞宝箱奖励 +" + m.optInt("amount", 0) + " 限时钻");
+                    break;
+                }
+                case "companion_reward": {
+                    JSONArray rewards = m.optJSONArray("rewards");
+                    if (rewards != null && rewards.length() > 0) {
+                        StringBuilder sb = new StringBuilder("陪伴奖励：");
+                        for (int i = 0; i < rewards.length(); i++) {
+                            JSONObject r = rewards.optJSONObject(i);
+                            if (r != null) sb.append(r.optString("item", r.optString("name", "奖励"))).append("  ");
+                        }
+                        addChat("🌙 " + sb.toString());
+                        toast(sb.toString());
+                    }
+                    break;
+                }
+                case "room_level": {
+                    updateRoomLevelBadge(m);
+                    addChat("🏠 房间等级 " + m.optInt("level", 0) + " · 经验 " + m.optInt("exp", 0));
+                    break;
+                }
+                case "room_settings": {
+                    JSONObject rm = m.optJSONObject("room");
+                    if (rm != null) { applyRoomControlState(rm); updateRoomLikes(rm); }
+                    break;
+                }
+                case "room_vips": {
+                    vipIds.clear(); JSONArray vv = m.optJSONArray("vips");
+                    if (vv != null) for (int i = 0; i < vv.length(); i++) vipIds.add(vv.optString(i, ""));
+                    break;
+                }
+                case "room_rocket":
+                case "rocket_broadcast": {
+                    JSONObject p = m.optJSONObject("packet");
+                    if (p != null) { showRocket(p, m.optString("text", "🚀 火箭红包已发射")); addChat(m.optString("text", "🚀 火箭红包已发射")); }
+                    break;
+                }
+                case "room_red_packet": {
+                    JSONObject p = m.optJSONObject("packet");
+                    if (p != null && p.optInt("remaining", 0) <= 0 && roomRocketBanner != null) roomRocketBanner.setVisibility(View.GONE);
+                    break;
+                }
+                case "red_packet_open_ok": {
+                    toast("恭喜抢到 " + m.optInt("amount", 0) + " 钻限时红包");
+                    if (roomRocketBanner != null) roomRocketBanner.setVisibility(View.GONE);
+                    break;
+                }
+                case "room_stats": {
+                    showRoomStats(m);
+                    break;
+                }
+                case "voice_seat_off": {
+                    // 下座即失去语音资格：停麦并提示
+                    micOn = false;
+                    voice.setMicEnabled(false);
+                    try { ZegoAudio.get(RoomActivity.this).setMicEnabled(false); } catch (Exception ignored) { }
+                    updateMicAvailability();
+                    toast("已下座，语音关闭 · 想说话请重新点座位上麦");
                     break;
                 }
                 case "room_members": {
+                    // 服务端资料变更后专门推的成员卡：直接改座位显示，
+                    // 不能只存进缓存——用户会看到"改了头像但麦位还是旧的"。
                     JSONArray ma = m.optJSONArray("members");
-                    if (ma != null) for (int i = 0; i < ma.length(); i++) {
-                        JSONObject mm = ma.optJSONObject(i);
-                        if (mm == null) continue;
-                        Avatar.remember(mm.optString("id"), mm.optString("avatar", ""));
+                    if (ma != null) {
+                        for (int i = 0; i < ma.length(); i++) {
+                            JSONObject mm = ma.optJSONObject(i);
+                            if (mm == null) continue;
+                            String uid = wireUserToken(mm);
+                            String nm = mm.optString("name", "");
+                            String av = mm.optString("avatar", "");
+                            Avatar.remember(uid, av);
+                            patchSeatSnapshot(uid, nm, av);
+                            if (isMyUserToken(uid) && !TextUtils.isEmpty(nm)) {
+                                myName = nm;
+                                Net.get().pendingHello = nm;
+                            }
+                        }
+                        applySeats(lastSeats != null ? lastSeats : new JSONArray());
                     }
                     break;
                 }
@@ -413,21 +1666,25 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     addChat("📢 " + m.optString("text"));
                     break;
                 case "room_member_joined": {
-                    String joinId = m.optString("id");
+                    String joinId = m.optString("publicId", m.optString("id"));
                     boolean bot = joinId.startsWith("bot_");
                     // AI 陪玩静默入场：不刷聊天、不弹特效，只更新人数；真人进场特效可叠加
                     txtMembers.setText("本房间 " + m.optInt("count") + " 人"
                             + (bot ? "" : " · " + m.optString("name") + " 进来了"));
                     if (!bot) {
                         addChat(m.optString("name") + " 进来了");
-                        if (joinId != null && !joinId.equals(myId))
+                        if (!isMyUserToken(joinId))
                             fx.showEnter(m.optString("name", "玩家"), m.optBoolean("noble", false));
+                        JSONObject entryAssets = m.optJSONObject("assets");
+                        String entryBanner = entryAssets == null ? "" : entryAssets.optString("banner", "");
+                        if (!TextUtils.isEmpty(entryBanner))
+                            fx.showBarrage("✨ " + m.optString("name", "玩家") + " · " + entryBanner);
                         if (voice.isStarted()) voice.peerJoined(joinId, true, "room");
                     }
                     break;
                 }
                 case "room_member_left": {
-                    String leftId = m.optString("id");
+                    String leftId = m.optString("publicId", m.optString("id"));
                     boolean bot = leftId.startsWith("bot_");
                     txtMembers.setText("本房间 " + m.optInt("count") + " 人"
                             + (bot ? "" : " · " + m.optString("name") + " 离开了"));
@@ -436,22 +1693,72 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 }
                 case "room_host_changed":
-                    hostIdOfLast = m.optString("host");
-                    isHost = myId != null && myId.equals(hostIdOfLast);
-                    ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
+                    hostIdOfLast = m.optString("hostPublicId", m.optString("host", ""));
+                    isHost = isMyUserToken(hostIdOfLast);
+                    isModerator = isHost || adminIds.contains(myPublicId) || adminIds.contains(myId);
+                    updatePermissionHint();
+                    refreshSeatViews();
                     toast(m.optString("name") + " 接任房主");
+                    break;
+                case "room_admins": {
+                    adminIds.clear();
+                    JSONArray aa = m.optJSONArray("admins");
+                    if (aa != null) for (int i = 0; i < aa.length(); i++) {
+                        String id = aa.optString(i, "");
+                        if (!TextUtils.isEmpty(id)) adminIds.add(id);
+                    }
+                    isModerator = isHost || adminIds.contains(myPublicId) || adminIds.contains(myId);
+                    updatePermissionHint();
+                    break;
+                }
+                case "room_announcement":
+                    roomAnnouncement = m.optString("announcement", "");
+                    if (!TextUtils.isEmpty(roomAnnouncement)) addChat("📌 房间公告：" + roomAnnouncement);
+                    break;
+                case "room_queue": {
+                    queueCount = m.optInt("count", 0);
+                    queued = m.optBoolean("queued", queued);
+                    renderQueueButton();
+                    break;
+                }
+                case "room_queue_promoted":
+                    queued = false;
+                    renderQueueButton();
+                    toast("已被抱上 " + m.optInt("seat", 0) + " 号麦，点开麦即可说话");
+                    break;
+                case "room_report_ok":
+                    toast(m.optString("msg", "举报已提交给审核队列"));
+                    break;
+                case "room_banned":
+                    toast(m.optString("msg", "你已被房间移出"));
+                    finish();
                     break;
                 case "voice_state": {
                     if (!"room".equals(m.optString("channel", "room"))) break;
-                    String uid = m.optString("uid");
+                    String uid = m.optString("publicId", m.optString("uid"));
                     boolean on = m.optBoolean("on");
-                    for (int i = 0; i < 9; i++) {
+                    for (int i = 0; i < seatLimit; i++) {
                         if (uid.equals(seatIds[i])) {
                             seatSpeaking[i] = on;
-                            ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
+                            refreshSeatViews();
                             android.util.Log.d("VoiceRing", "net voice_state on=" + on + " seat=" + (i + 1));
                             break;
                         }
+                    }
+                    break;
+                }
+                case "seat_emotion": {
+                    int seat = m.optInt("seat", 0);
+                    String uid = m.optString("publicId", m.optString("uid", ""));
+                    String id = m.optString("id", "");
+                    if (seat >= 1 && seat <= seatLimit && uid.equals(seatIds[seat - 1])
+                            && !TextUtils.isEmpty(SeatEmotion.emoji(id))) {
+                        int idx = seat - 1;
+                        seatEmotions[idx] = id;
+                        seatEmotionUntil[idx] = Math.max(System.currentTimeMillis() + 300,
+                                m.optLong("until", System.currentTimeMillis() + 3200));
+                        refreshSeatViews();
+                        scheduleEmotionClear(idx, uid, seatEmotionUntil[idx]);
                     }
                     break;
                 }
@@ -462,9 +1769,18 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     voice.onSignal(m.optString("from"), m.optJSONObject("data"),
                             m.optString("channel", "room"));
                     break;
-                case "profile":
+                case "profile": {
+                    String pid = m.optString("publicId", m.optString("id"));
+                    patchSeatSnapshot(pid, m.optString("name", ""), m.optString("avatar", ""));
+                    if (isMyUserToken(pid) && !TextUtils.isEmpty(m.optString("name", ""))) {
+                        myName = m.optString("name");
+                        Net.get().pendingHello = myName;
+                        getSharedPreferences("kaimaila", MODE_PRIVATE).edit()
+                                .putString("name", myName).apply();
+                    }
                     applySeats(lastSeats != null ? lastSeats : new JSONArray());
                     break;
+                }
                 case "tr_started": {
                     // 与狼人页一致：进方块游戏页前摘掉房间监听，避免同屏双处理
                     Net.get().removeListener(this);
@@ -490,54 +1806,178 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         }
     }
 
+    /** 用新资料修补座位快照，避免 profile 回放时把旧头像/旧昵称又刷回去 */
+    private void patchSeatSnapshot(String uid, String name, String avatar) {
+        if (TextUtils.isEmpty(uid) || lastSeats == null) return;
+        try {
+            for (int i = 0; i < lastSeats.length(); i++) {
+                JSONObject s = lastSeats.optJSONObject(i);
+                if (s == null || !uid.equals(wireUserToken(s))) continue;
+                if (!TextUtils.isEmpty(name)) s.put("name", name);
+                if (!TextUtils.isEmpty(avatar)) s.put("avatar", avatar);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void scheduleEmotionClear(final int idx, final String uid, final long until) {
+        long delay = Math.max(80L, until - System.currentTimeMillis() + 40L);
+        diagHandler.postDelayed(() -> {
+            if (idx < 0 || idx >= seatLimit) return;
+            if (uid.equals(seatIds[idx]) && seatEmotionUntil[idx] == until
+                    && System.currentTimeMillis() >= until) {
+                seatEmotions[idx] = null;
+                seatEmotionUntil[idx] = 0L;
+                refreshSeatViews();
+            }
+        }, delay);
+    }
+
+    private void bindSeatEmotion(TextView view, int idx) {
+        if (view == null) return;
+        String id = idx >= 0 && idx < seatEmotions.length ? seatEmotions[idx] : null;
+        if (id != null && seatEmotionUntil[idx] > System.currentTimeMillis()) {
+            view.setText(SeatEmotion.emoji(id));
+            view.setContentDescription(SeatEmotion.label(id));
+            view.setVisibility(View.VISIBLE);
+        } else {
+            view.setText("");
+            view.setVisibility(View.GONE);
+        }
+    }
+
     private JSONArray lastSeats;
 
     private void applySeats(JSONArray sa) {
         lastSeats = sa;
         // 快照刷新不熄灭正在说话的人的光圈
-        String[] speakingIds = new String[9];
-        boolean[] speakingFlags = new boolean[9];
-        for (int i = 0; i < 9; i++) {
+        String[] speakingIds = new String[MAX_SEATS];
+        boolean[] speakingFlags = new boolean[MAX_SEATS];
+        for (int i = 0; i < seatLimit; i++) {
             speakingIds[i] = seatIds[i]; speakingFlags[i] = seatSpeaking[i];
-            seatNames[i] = null; seatIds[i] = null; seatAvatars[i] = null;
+            seatNames[i] = null; seatIds[i] = null; seatPublicIds[i] = null; seatAvatars[i] = null;
+            seatAssetMarkers[i] = "";
             seatHost[i] = false; seatMic[i] = false; seatMuted[i] = false;
             seatSpeaking[i] = false; seatMult[i] = null; seatNoble[i] = false;
+            seatEmotions[i] = null; seatEmotionUntil[i] = 0L;
         }
         seatedCount = 0;
         for (int i = 0; i < sa.length(); i++) {
             JSONObject s = sa.optJSONObject(i);
             if (s == null) continue;
-            String id = s.optString("id");
+            String id = wireUserToken(s);
             if (id == null || id.isEmpty()) continue;
             int seat = s.optInt("seat", i + 1);
-            if (seat < 1 || seat > 9) continue;
+            if (seat < 1 || seat > seatLimit) continue;
             int idx = seat - 1;
             seatNames[idx] = s.optString("name");
             seatIds[idx] = id;
+            seatPublicIds[idx] = s.optString("publicId", id);
+            if (isMyUserToken(id) && !TextUtils.isEmpty(seatPublicIds[idx])) {
+                myPublicId = seatPublicIds[idx];
+                getSharedPreferences("kaimaila", MODE_PRIVATE).edit().putString("publicId", myPublicId).apply();
+            }
             String av = s.optString("avatar", "");
             seatAvatars[idx] = av.isEmpty() ? Avatar.of(id) : av;
             Avatar.remember(id, seatAvatars[idx]);
+            seatAssetMarkers[idx] = assetMarker(s.optJSONObject("assets"));
             seatHost[idx] = id.equals(hostIdOfLast);
             seatNoble[idx] = s.optBoolean("noble", false);
             seatMult[idx] = s.has("mult") ? String.valueOf(s.optDouble("mult", 1.0)) : null;
+            JSONObject emotion = s.optJSONObject("emotion");
+            if (emotion != null && emotion.optLong("until", 0L) > System.currentTimeMillis()) {
+                String emotionId = emotion.optString("id", "");
+                if (!TextUtils.isEmpty(SeatEmotion.emoji(emotionId))) {
+                    seatEmotions[idx] = emotionId;
+                    seatEmotionUntil[idx] = emotion.optLong("until");
+                    scheduleEmotionClear(idx, id, seatEmotionUntil[idx]);
+                }
+            }
             seatMic[idx] = false;
-            seatMuted[idx] = id.equals(myId) && !micOn;
-            for (int k = 0; k < 9; k++) {
+            mutedFlags[idx] = s.optBoolean("muted", false); // 房主禁麦（服务端权威）
+            seatMuted[idx] = mutedFlags[idx] || (isMyUserToken(id) && !micOn);
+            for (int k = 0; k < seatLimit; k++) {
                 if (speakingFlags[k] && id.equals(speakingIds[k])) { seatSpeaking[idx] = true; break; }
             }
             seatedCount++;
         }
-        txtMembers.setText("本房间 " + seatedCount + "/9 麦位 · 点空位上麦");
-        ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
+        isModerator = isHost || adminIds.contains(myPublicId) || adminIds.contains(myId);
+        updatePermissionHint();
+        updateMemberSummary();
+        refreshSeatViews();
+        renderMainSeat();
+        updateMicAvailability();
+        updateSeatActionLabel();
+        renderGiftTargets();
     }
     private String hostIdOfLast;
 
+    /** 只把已穿戴的公开身份资产压缩成小标记，详情仍通过点击头像查看资料。 */
+    private String assetMarker(JSONObject assets) {
+        if (assets == null) return "";
+        StringBuilder out = new StringBuilder();
+        String frame = assets.optString("frame", "");
+        String mount = assets.optString("mount", "");
+        String aura = assets.optString("aura", "");
+        String ring = assets.optString("ring", "");
+        if (!TextUtils.isEmpty(frame) && !"基础星环".equals(frame)) out.append("✦");
+        if (!TextUtils.isEmpty(mount)) out.append("  · 座驾");
+        if (!TextUtils.isEmpty(aura)) out.append("  · 光环");
+        if (!TextUtils.isEmpty(ring) && !"单身尾戒".equals(ring)) out.append("  · 关系");
+        return out.toString();
+    }
+
+    /** 聚会房顶部主位：渲染 1 号座 */
+    private void renderMainSeat() {
+        if (mainSeatView == null) return;
+        int idx = 0;
+        TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
+        TextView name = mainSeatView.findViewById(R.id.vsName);
+        TextView crown = mainSeatView.findViewById(R.id.vsCrown);
+        TextView mic = mainSeatView.findViewById(R.id.vsMic);
+        TextView muted = mainSeatView.findViewById(R.id.vsMuted);
+        TextView bubble = mainSeatView.findViewById(R.id.vsLevelBubble);
+        TextView badge = mainSeatView.findViewById(R.id.vsBadge);
+        TextView status = mainSeatView.findViewById(R.id.vsStatus);
+        TextView asset = mainSeatView.findViewById(R.id.vsAsset);
+        TextView emotion = mainSeatView.findViewById(R.id.vsEmotion);
+        seatRings[idx] = mainSeatView.findViewById(R.id.vsSpeakRing);
+        boolean speaking = seatNames[idx] != null && seatSpeaking[idx];
+        SpeakRing.set(seatRings[idx], speaking);
+        if (seatNames[idx] == null) {
+            avatar.setText("+"); avatar.setBackgroundResource(R.drawable.ww_seat_empty);
+            name.setText("主位"); status.setText("点击上麦");
+            mainSeatView.setBackgroundResource(R.drawable.bg_seat_card_empty);
+            crown.setVisibility(View.GONE); mic.setVisibility(View.GONE);
+            muted.setVisibility(View.GONE); bubble.setVisibility(View.GONE); badge.setVisibility(View.GONE);
+            asset.setVisibility(View.GONE);
+            bindSeatEmotion(emotion, idx);
+        } else {
+            Avatar.applySeat(avatar, seatIds[idx], seatNames[idx], seatAvatars[idx], idx);
+            name.setText(seatNames[idx]);
+            mainSeatView.setBackgroundResource(speaking ? R.drawable.bg_seat_card_speaking
+                    : isMyUserToken(seatIds[idx]) ? R.drawable.bg_seat_card_me : R.drawable.bg_seat_card);
+            status.setText("★ 主位"); status.setTextColor(0xFFFFD25E);
+            crown.setVisibility(seatHost[idx] ? View.VISIBLE : View.GONE);
+            mic.setVisibility(seatMic[idx] ? View.VISIBLE : View.GONE);
+            muted.setVisibility(seatMuted[idx] ? View.VISIBLE : View.GONE);
+            bubble.setVisibility(seatMult[idx] != null ? View.VISIBLE : View.GONE);
+            if (seatMult[idx] != null) bubble.setText(seatMult[idx] + "×");
+            badge.setVisibility(seatNoble[idx] ? View.VISIBLE : View.GONE);
+            asset.setText(seatAssetMarkers[idx]);
+            asset.setVisibility(TextUtils.isEmpty(seatAssetMarkers[idx]) ? View.GONE : View.VISIBLE);
+            bindSeatEmotion(emotion, idx);
+        }
+    }
+
     // ------------------------------------------------------------ 座位适配器
     private class SeatAdapter extends BaseAdapter {
-        @Override public int getCount() { return 9; }
+        private final int offset;
+        SeatAdapter(int offset) { this.offset = offset; }
+        @Override public int getCount() { return seatLimit - offset; }
         @Override public Object getItem(int i) { return null; }
         @Override public long getItemId(int i) { return i; }
         @Override public View getView(int i, View cv, @NonNull ViewGroup parent) {
+            int idx = i + offset;
             View v = cv;
             if (v == null) v = LayoutInflater.from(RoomActivity.this)
                     .inflate(R.layout.item_voice_seat, parent, false);
@@ -549,14 +1989,29 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             TextView bubble = v.findViewById(R.id.vsLevelBubble);
             TextView badge = v.findViewById(R.id.vsBadge);
             TextView status = v.findViewById(R.id.vsStatus);
-            seatRings[i] = v.findViewById(R.id.vsSpeakRing);
-            boolean speaking = seatNames[i] != null && seatSpeaking[i];
-            boolean isMe = seatIds[i] != null && seatIds[i].equals(myId);
-            SpeakRing.set(seatRings[i], speaking);
-            if (seatNames[i] == null) {
+            TextView asset = v.findViewById(R.id.vsAsset);
+            TextView emotion = v.findViewById(R.id.vsEmotion);
+            seatRings[idx] = v.findViewById(R.id.vsSpeakRing);
+            View.OnClickListener seatClick = view -> {
+                if (isMyUserToken(seatIds[idx])) showEmotionPicker();
+                else showSeatMenu(idx + 1);
+            };
+            v.setOnClickListener(seatClick);
+            v.setClickable(true);
+            v.setFocusable(true);
+            avatar.setOnClickListener(seatClick);
+            avatar.setContentDescription(seatNames[idx] == null
+                    ? ("空位 " + (idx + 1) + "，点击上麦")
+                    : (isMyUserToken(seatIds[idx])
+                    ? (seatNames[idx] + "，点击发送座位情绪")
+                    : (seatNames[idx] + "，点击查看操作")));
+            boolean speaking = seatNames[idx] != null && seatSpeaking[idx];
+            boolean isMe = isMyUserToken(seatIds[idx]);
+            SpeakRing.set(seatRings[idx], speaking);
+            if (seatNames[idx] == null) {
                 avatar.setText("+");
-                avatar.setBackgroundResource(R.drawable.ww_seat_empty);
-                name.setText("空位 " + (i + 1));
+                avatar.setBackgroundResource(R.drawable.voice_seat_empty);
+                name.setText("空位 " + (idx + 1));
                 v.setBackgroundResource(R.drawable.bg_seat_card_empty);
                 status.setText("点击上麦");
                 status.setTextColor(0xFF8A92B2);
@@ -565,9 +2020,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 muted.setVisibility(View.GONE);
                 bubble.setVisibility(View.GONE);
                 badge.setVisibility(View.GONE);
+                asset.setVisibility(View.GONE);
+                bindSeatEmotion(emotion, idx);
             } else {
-                Avatar.applySeat(avatar, seatIds[i], seatNames[i], seatAvatars[i], i);
-                name.setText(seatNames[i]);
+                Avatar.applySeat(avatar, seatIds[idx], seatNames[idx], seatAvatars[idx], idx);
+                name.setText(seatNames[idx]);
                 // 卡片背景按状态：发言中绿 > 我蓝 > 普通玻璃
                 v.setBackgroundResource(speaking ? R.drawable.bg_seat_card_speaking
                         : isMe ? R.drawable.bg_seat_card_me : R.drawable.bg_seat_card);
@@ -575,64 +2032,378 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     status.setText("发言中");
                     status.setTextColor(0xFF2DE2A8);
                 } else if (isMe) {
-                    status.setText("你 · " + (i + 1) + " 麦");
+                    status.setText("你 · " + (idx + 1) + " 麦");
                     status.setTextColor(0xFF38BDF8);
-                } else if (seatHost[i]) {
+                } else if (seatHost[idx]) {
                     status.setText("房主");
                     status.setTextColor(0xFFFFC978);
-                } else if (seatMuted[i]) {
+                } else if (seatMuted[idx]) {
                     status.setText("闭麦");
                     status.setTextColor(0xFF8A92B2);
                 } else {
-                    status.setText((i + 1) + " 麦");
+                    status.setText((idx + 1) + " 麦");
                     status.setTextColor(0xFF8A92B2);
                 }
-                crown.setVisibility(seatHost[i] ? View.VISIBLE : View.GONE);
-                mic.setVisibility(seatMic[i] ? View.VISIBLE : View.GONE);
-                muted.setVisibility(seatMuted[i] ? View.VISIBLE : View.GONE);
+                crown.setVisibility(seatHost[idx] ? View.VISIBLE : View.GONE);
+                mic.setVisibility(seatMic[idx] ? View.VISIBLE : View.GONE);
+                muted.setVisibility(seatMuted[idx] ? View.VISIBLE : View.GONE);
                 // 粉红倍率气泡：让"送谁更划算"一眼可见（凶手同款）
-                if (seatMult[i] != null && !"1.0".equals(seatMult[i])) {
-                    bubble.setText(seatMult[i]);
+                if (seatMult[idx] != null && !"1.0".equals(seatMult[idx])) {
+                    bubble.setText(seatMult[idx]);
                     bubble.setVisibility(View.VISIBLE);
                 } else bubble.setVisibility(View.GONE);
-                badge.setVisibility(seatNoble[i] ? View.VISIBLE : View.GONE);
+                badge.setVisibility(seatNoble[idx] ? View.VISIBLE : View.GONE);
+                asset.setText(seatAssetMarkers[idx]);
+                asset.setVisibility(TextUtils.isEmpty(seatAssetMarkers[idx]) ? View.GONE : View.VISIBLE);
+                bindSeatEmotion(emotion, idx);
             }
             return v;
         }
     }
 
-    private void buildGiftPanel() {
-        final ArrayList<String> labels = new ArrayList<>();
-        labels.add("礼物加载中…");
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_list_item_1, labels) {
-            @NonNull @Override public View getView(int position, View cv, @NonNull ViewGroup parent) {
-                View v = super.getView(position, cv, parent);
-                TextView t = v.findViewById(android.R.id.text1);
-                List<GiftManager.Gift> gs = GiftManager.get().gifts();
-                t.setText(position < gs.size() ? gs.get(position).label() : labels.get(0));
-                t.setTextColor(position == selectedGift ? 0xFFFFD25E : 0xFFF5F6FA);
-                t.setTextSize(12);
-                t.setGravity(android.view.Gravity.CENTER);
-                return v;
-            }
-        };
-        gridGifts.setAdapter(adapter);
-        gridGifts.setOnItemClickListener((p, v, pos, id) -> {
-            selectedGift = pos;
-            ((BaseAdapter) gridGifts.getAdapter()).notifyDataSetChanged();
+    /** 只允许已上座用户发座位情绪；广播后由所有客户端贴到同一麦位头像上。 */
+    private void showEmotionPicker() {
+        if (!amISeated()) {
+            toast("请先上座，座位上的表情才会展示");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(14), dp(16), dp(8));
+        box.setBackgroundResource(R.drawable.bg_emotion_dialog);
+
+        TextView title = new TextView(this);
+        title.setText("座位情绪");
+        title.setTextColor(0xFFF6F7FB);
+        title.setTextSize(18);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        box.addView(title, new LinearLayout.LayoutParams(-1, dp(28)));
+
+        TextView hint = new TextView(this);
+        hint.setText("只贴在你的麦位头像上，约 3 秒后自动收起");
+        hint.setTextColor(0xFF8190AB);
+        hint.setTextSize(11);
+        box.addView(hint, new LinearLayout.LayoutParams(-1, dp(24)));
+
+        GridView grid = new GridView(this);
+        grid.setNumColumns(4);
+        grid.setHorizontalSpacing(dp(6));
+        grid.setVerticalSpacing(dp(6));
+        grid.setPadding(0, dp(6), 0, dp(8));
+        grid.setAdapter(new EmotionAdapter());
+        box.addView(grid, new LinearLayout.LayoutParams(-1, dp(286)));
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setView(box).setNegativeButton("取消", null).create();
+        grid.setOnItemClickListener((parent, view, position, id) -> {
+            JSONObject o = new JSONObject();
+            try { o.put("id", SeatEmotion.IDS[position]); } catch (Exception ignored) { }
+            send("seat_emotion", o);
+            dlg.dismiss();
         });
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private void buildGiftPanel() {
+        giftCardAdapter = new GiftCardAdapter();
+        gridGifts.setAdapter(giftCardAdapter);
+        gridGifts.setOnItemClickListener((p, v, pos, id) -> {
+            if (pos >= giftIndexes.size()) return;
+            selectedGift = giftIndexes.get(pos);
+            giftCardAdapter.notifyDataSetChanged();
+            updateGiftSummary();
+        });
+        giftTarget.setOnClickListener(v -> showGiftTargetPicker());
+        giftTabs[0].setOnClickListener(v -> selectGiftCategory(0));
+        giftTabs[1].setOnClickListener(v -> selectGiftCategory(1));
+        giftTabs[2].setOnClickListener(v -> selectGiftCategory(2));
+        giftCounts[0].setOnClickListener(v -> selectGiftCount(1));
+        giftCounts[1].setOnClickListener(v -> selectGiftCount(5));
+        giftCounts[2].setOnClickListener(v -> selectGiftCount(10));
+        refreshGiftPanel();
+        renderGiftTargets();
+    }
+
+    /**
+     * 礼物托盘与底部操作栏互斥显示：房间操作仍然可随时恢复，
+     * 但不会和礼物列表争抢有限的竖向空间，避免送出按钮被系统裁切。
+     */
+    private void setGiftPanelVisible(boolean visible) {
+        giftPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (roomActionBar != null) {
+            roomActionBar.setVisibility(visible ? View.GONE : View.VISIBLE);
+        }
+        if (roomTable != null) {
+            roomTable.setVisibility(visible ? View.GONE : View.VISIBLE);
+        }
+        if (visible) {
+            TextView title = findViewById(R.id.vrGiftTitle);
+            if (title != null) title.setContentDescription("关闭礼物面板");
+        }
+    }
+
+    private void selectGiftCategory(int category) {
+        giftCategory = category;
+        selectedGift = -1;
+        refreshGiftPanel();
+    }
+
+    private void selectGiftCount(int count) {
+        giftCount = count;
+        updateGiftCountStyle();
+        updateGiftSummary();
+    }
+
+    /** 只做客户端展示分组；礼物 id、单价、扣款仍由服务端目录和订单协议决定。 */
+    private void refreshGiftPanel() {
+        if (giftCardAdapter == null) return;
+        giftIndexes.clear();
+        List<GiftManager.Gift> gs = GiftManager.get().gifts();
+        for (int i = 0; i < gs.size(); i++) {
+            int price = gs.get(i).price;
+            boolean match = giftCategory == 0 ? price <= 131
+                    : giftCategory == 1 ? price > 131 && price < 1000
+                    : price >= 1000;
+            if (match) giftIndexes.add(i);
+        }
+        if (selectedGift >= 0 && !giftIndexes.contains(selectedGift)) selectedGift = -1;
+        updateGiftTabStyle();
+        giftCardAdapter.notifyDataSetChanged();
+        updateGiftSummary();
+    }
+
+    private void updateGiftTabStyle() {
+        for (int i = 0; i < giftTabs.length; i++) {
+            boolean active = i == giftCategory;
+            giftTabs[i].setBackgroundResource(active ? R.drawable.bg_gift_chip_on : R.drawable.bg_gift_chip_off);
+            giftTabs[i].setTextColor(active ? 0xFF080B17 : 0xFFB7C2D8);
+            giftTabs[i].setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        }
+        updateGiftCountStyle();
+    }
+
+    private void updateGiftCountStyle() {
+        int[] counts = {1, 5, 10};
+        for (int i = 0; i < giftCounts.length; i++) {
+            boolean active = counts[i] == giftCount;
+            giftCounts[i].setBackgroundResource(active ? R.drawable.bg_gift_chip_on : R.drawable.bg_gift_chip_off);
+            giftCounts[i].setTextColor(active ? 0xFF080B17 : 0xFFB7C2D8);
+            giftCounts[i].setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        }
+    }
+
+    private void updateGiftSummary() {
+        List<GiftManager.Gift> gs = GiftManager.get().gifts();
+        if (selectedGift < 0 || selectedGift >= gs.size()) {
+            giftHint.setText("选一份礼物，让你的心意在房间里被看见");
+            giftCost.setText("合计 0 钻");
+            ((Button) findViewById(R.id.vrSendGift)).setText("选择礼物后送出");
+            return;
+        }
+        GiftManager.Gift g = gs.get(selectedGift);
+        int cost = g.price * giftCount;
+        giftHint.setText(g.emoji + "  " + g.name + " · " + g.price + "钻/个");
+        giftCost.setText("合计 " + cost + " 钻");
+        ((Button) findViewById(R.id.vrSendGift)).setText("送出 " + g.name + " · " + cost + "钻");
+    }
+
+    /** 礼物目标用小头像选择：不再让用户从长文字名单里找人。 */
+    private void renderGiftTargets() {
+        if (giftTargetStrip == null) return;
+        giftTargetStrip.removeAllViews();
+        addGiftTargetChip("", "", "全场", "", true);
+        boolean selectedStillPresent = giftTargetId.isEmpty();
+        for (int i = 0; i < seatLimit; i++) {
+            if (seatIds[i] == null || seatIds[i].isEmpty() || isMyUserToken(seatIds[i])) continue;
+            String id = seatIds[i];
+            String publicId = seatPublicIds[i] == null ? "" : seatPublicIds[i];
+            String name = TextUtils.isEmpty(seatNames[i]) ? (i + 1) + "号" : seatNames[i];
+            addGiftTargetChip(id, publicId, name, seatAvatars[i], false);
+            if (id.equals(giftTargetId)) selectedStillPresent = true;
+        }
+        if (!selectedStillPresent) {
+            giftTargetId = "";
+            giftTargetPublicId = "";
+            giftTargetName = "全场";
+            giftTarget.setText("送给全场");
+        }
+    }
+
+    private void addGiftTargetChip(final String id, final String publicId, final String name, final String avatar, boolean global) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.VERTICAL);
+        chip.setGravity(android.view.Gravity.CENTER);
+        chip.setPadding(dp(3), dp(2), dp(3), dp(2));
+        chip.setContentDescription("礼物目标 " + name);
+        chip.setBackgroundResource(id.equals(giftTargetId) ? R.drawable.bg_gift_item_selected : R.drawable.bg_gift_item);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(54), dp(60));
+        cp.setMargins(dp(3), 0, dp(3), 0);
+        chip.setLayoutParams(cp);
+
+        TextView avatarView = new TextView(this);
+        avatarView.setGravity(android.view.Gravity.CENTER);
+        avatarView.setTextSize(18);
+        avatarView.setContentDescription("选择 " + name);
+        if (global) {
+            avatarView.setText("🌐");
+            avatarView.setBackgroundResource(R.drawable.bg_gift_chip_on);
+        } else {
+            Avatar.apply(avatarView, name, avatar);
+        }
+        chip.addView(avatarView, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextColor(0xFFF6F7FB);
+        label.setTextSize(11);
+        label.setGravity(android.view.Gravity.CENTER);
+        label.setMaxLines(1);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.addView(label, new LinearLayout.LayoutParams(-1, dp(18)));
+        chip.setOnClickListener(v -> {
+            giftTargetId = id;
+            giftTargetPublicId = publicId == null ? "" : publicId;
+            giftTargetName = name;
+            giftTarget.setText("送给" + name);
+            renderGiftTargets();
+        });
+        giftTargetStrip.addView(chip);
+    }
+
+    private void showGiftTargetPicker() {
+        final ArrayList<String> names = new ArrayList<>();
+        final ArrayList<String> ids = new ArrayList<>();
+        final ArrayList<String> publicIds = new ArrayList<>();
+        names.add("全场");
+        ids.add("");
+        publicIds.add("");
+        for (int i = 0; i < seatNames.length; i++) {
+            if (seatIds[i] == null || seatNames[i] == null || seatNames[i].trim().isEmpty()) continue;
+            if (isMyUserToken(seatIds[i])) continue;
+            names.add((i + 1) + "号麦 · " + seatNames[i]);
+            ids.add(seatIds[i]);
+            publicIds.add(seatPublicIds[i] == null ? "" : seatPublicIds[i]);
+        }
+        int checked = ids.indexOf(giftTargetId);
+        if (checked < 0) checked = 0;
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("送给谁")
+                .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, which) -> {
+                    giftTargetId = ids.get(which);
+                    giftTargetPublicId = publicIds.get(which);
+                    giftTargetName = names.get(which);
+                    giftTarget.setText("送给" + giftTargetName + " ▾");
+                    d.dismiss();
+                }).create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private final class EmotionAdapter extends BaseAdapter {
+        @Override public int getCount() { return SeatEmotion.EMOJIS.length; }
+        @Override public Object getItem(int position) { return SeatEmotion.IDS[position]; }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout card = new LinearLayout(RoomActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(android.view.Gravity.CENTER);
+            card.setPadding(dp(2), dp(5), dp(2), dp(4));
+            card.setBackgroundResource(R.drawable.bg_emotion_item);
+            card.setContentDescription(SeatEmotion.LABELS[position]);
+            card.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(62)));
+
+            TextView emoji = new TextView(RoomActivity.this);
+            emoji.setText(SeatEmotion.EMOJIS[position]);
+            emoji.setGravity(android.view.Gravity.CENTER);
+            emoji.setTextSize(25);
+            card.addView(emoji, new LinearLayout.LayoutParams(-1, dp(34)));
+
+            TextView label = new TextView(RoomActivity.this);
+            label.setText(SeatEmotion.LABELS[position]);
+            label.setGravity(android.view.Gravity.CENTER);
+            label.setTextColor(0xFFB7C2D8);
+            label.setTextSize(11);
+            card.addView(label, new LinearLayout.LayoutParams(-1, dp(19)));
+            return card;
+        }
+    }
+
+    private final class GiftCardAdapter extends BaseAdapter {
+        @Override public int getCount() { return giftIndexes.isEmpty() ? 1 : giftIndexes.size(); }
+        @Override public Object getItem(int position) {
+            if (giftIndexes.isEmpty()) return null;
+            return GiftManager.get().gifts().get(giftIndexes.get(position));
+        }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout card = new LinearLayout(RoomActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(android.view.Gravity.CENTER);
+            card.setPadding(dp(1), dp(1), dp(1), dp(1));
+            // 礼物名和价格必须可读；用卡片高度换取层级，不用 8sp 小字硬塞。
+            card.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(58)));
+            if (giftIndexes.isEmpty()) {
+                card.setBackgroundResource(R.drawable.bg_gift_item);
+                TextView loading = new TextView(RoomActivity.this);
+                loading.setText("礼物加载中…");
+                loading.setTextColor(0xFF8190AB);
+                loading.setTextSize(11);
+                loading.setGravity(android.view.Gravity.CENTER);
+                card.addView(loading, new LinearLayout.LayoutParams(-1, -1));
+                return card;
+            }
+            int giftIndex = giftIndexes.get(position);
+            GiftManager.Gift g = GiftManager.get().gifts().get(giftIndex);
+            boolean selected = selectedGift == giftIndex;
+            card.setBackgroundResource(selected ? R.drawable.bg_gift_item_selected : R.drawable.bg_gift_item);
+            card.setSelected(selected);
+            card.setContentDescription(g.label());
+
+            TextView icon = new TextView(RoomActivity.this);
+            icon.setText(g.emoji);
+            icon.setGravity(android.view.Gravity.CENTER);
+            icon.setTextSize(25);
+            card.addView(icon, new LinearLayout.LayoutParams(-1, dp(24)));
+
+            TextView name = new TextView(RoomActivity.this);
+            name.setText(g.name);
+            name.setGravity(android.view.Gravity.CENTER);
+            name.setMaxLines(1);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setTextColor(selected ? 0xFF080B17 : 0xFFF6F7FB);
+            name.setTextSize(11);
+            card.addView(name, new LinearLayout.LayoutParams(-1, dp(15)));
+
+            TextView price = new TextView(RoomActivity.this);
+            price.setText(g.price + "钻");
+            price.setGravity(android.view.Gravity.CENTER);
+            price.setTextColor(selected ? 0xFF0E584E : 0xFFFFD166);
+            price.setTextSize(11);
+            card.addView(price, new LinearLayout.LayoutParams(-1, dp(12)));
+            return card;
+        }
     }
 
     @Override public void onOpen() {
         // 断线重连后重拉麦位/成员，避免座位停在断线前的旧快照
-        if (Net.get().didRehello()) { send("room_seats", null); send("room_members", null); }
+        // room_members 只有服务端在资料变更时主动广播，没有对应的请求协议，
+        // 之前发了也是石沉大海；重连只需 room_seats + ww_state 即可拉回权威快照。
+        if (Net.get().didRehello()) { send("room_seats", null); }
     }
     @Override public void onClosed(String reason) { toast("与服务器断开"); }
     @Override public void onError(String reason) { toast("网络错误: " + reason); }
 
     @Override protected void onResume() {
         super.onResume();
+        // 在大厅改过昵称/头像后回到房间，必须重读本机资料并同步给 ZEGO，
+        // 否则 Activity 存活期间一直用 onCreate 时的旧名字。
+        myName = getSharedPreferences("kaimaila", MODE_PRIVATE).getString("name", myName);
         // 从游戏页返回时恢复监听（Net.addListener 幂等，已存在则不会重复）
         Net.get().addListener(this);
         // 狼人页 onDestroy 会把 GiftManager listener 置空，返回房间必须重设，
@@ -656,5 +2427,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         voice.setQualityListener(null);
         voice.setSpeakingListener(null);
         voice.stop();
+        ZegoAudio.get(this).setLevelListener(null);
+        ZegoAudio.get(this).stop();
+        VoiceService.stop(this);
     }
 }

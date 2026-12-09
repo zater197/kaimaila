@@ -4,12 +4,12 @@
     android:background="@color/bg_page">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:paddingBottom="28dp">
+        android:orientation="vertical" android:paddingBottom="@dimen/kai_content_bottom">
 
         <!-- 标题栏 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:gravity="center_vertical"
-            android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="14dp" android:paddingBottom="10dp">
+            android:paddingStart="@dimen/kai_page_edge" android:paddingEnd="@dimen/kai_page_edge" android:paddingTop="@dimen/kai_screen_top" android:paddingBottom="@dimen/kai_text_gap">
             <TextView android:id="@+id/btnBack" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:text="‹ 返回" android:textColor="@color/green" android:textSize="16sp"
                 android:paddingEnd="16dp" android:paddingTop="6dp" android:paddingBottom="6dp" />
@@ -21,7 +21,7 @@
         </LinearLayout>
 
         <TextView android:id="@+id/tvResult" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge"
             android:text="点击卡片下方按钮完成操作，所有数值由服务器实时结算" android:textColor="@color/txt2"
             android:textSize="12sp" android:gravity="center" android:background="@drawable/dm_card"
             android:padding="10dp" />
@@ -29,8 +29,8 @@
         <!-- 身份资产 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="我的身份资产" android:textColor="@color/gold" android:textSize="15sp" android:textStyle="bold" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -65,8 +65,8 @@
         <!-- 每日签到 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="📅 每日签到" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
             <TextView android:id="@+id/gvSignDetail" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -105,8 +105,8 @@
         <!-- 每日任务：一点直达行为（凶手同款） -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="🎯 每日任务 · 早上5点刷新" android:textColor="@color/txt"
                 android:textSize="15sp" android:textStyle="bold" />
@@ -117,16 +117,33 @@
                 android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="8dp" />
         </LinearLayout>
 
+        <!-- 运营活动：活动由后台发布，进度/领奖由服务端校验 -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/dm_card"
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="🎉 进行中活动" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="完成真实行为后自动累计，奖励由服务端发放" android:textColor="@color/faint" android:textSize="11sp" android:layout_marginTop="4dp" />
+            <LinearLayout android:id="@+id/gvActivityList" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="4dp" />
+        </LinearLayout>
+
         <!-- 双币兑换 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="💎 钻石兑换金币（1 : 100）" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
             <TextView android:id="@+id/gvDiamonds" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="当前钻石：0" android:textColor="@color/aurora_blue" android:textSize="12sp"
                 android:layout_marginTop="8dp" />
+            <TextView android:id="@+id/btnFreeGift" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="领取今日免费小花" android:textColor="#111114" android:textSize="12sp" android:gravity="center"
+                android:paddingTop="8dp" android:paddingBottom="8dp" android:layout_marginTop="8dp"
+                android:background="@drawable/dm_green_btn" />
             <EditText android:id="@+id/etDiamonds" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:hint="输入要兑换的钻石数" android:inputType="number" android:background="@drawable/edit_bg"
                 android:textColor="@color/txt" android:textColorHint="@color/txt2" android:padding="10dp"
@@ -140,8 +157,8 @@
         <!-- 称号佩戴 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="🏅 称号佩戴" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
             <TextView android:id="@+id/gvTitles" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -188,8 +205,8 @@
         <!-- 贵族 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="👑 贵族特权" android:textColor="@color/gold" android:textSize="15sp" android:textStyle="bold" />
             <TextView android:id="@+id/gvNobleDetail" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -204,12 +221,12 @@
         <!-- 亲密关系 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="💞 亲密关系 / CP" android:textColor="@color/pink" android:textSize="15sp" android:textStyle="bold" />
             <EditText android:id="@+id/etIntUid" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="对方 ID" android:background="@drawable/edit_bg" android:textColor="@color/txt"
+                android:hint="输入对方开麦号" android:background="@drawable/edit_bg" android:textColor="@color/txt"
                 android:textColorHint="@color/txt2" android:padding="10dp" android:layout_marginTop="8dp" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginTop="10dp">
@@ -223,15 +240,15 @@
                     android:layout_marginStart="6dp" android:background="@drawable/dm_green_outline" />
             </LinearLayout>
             <TextView android:id="@+id/gvIntResult" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="输入对方 ID 查询；互送礼物也会涨亲密值（520 可求婚 / 1314 结为伴侣）"
+                android:text="输入对方开麦号查询；互送礼物也会涨亲密值（520 可求婚 / 1314 结为伴侣）"
                 android:textColor="@color/txt2" android:textSize="12sp" android:layout_marginTop="8dp" />
         </LinearLayout>
 
         <!-- 粉丝团 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="⭐ 粉丝团（当前房间）" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
             <TextView android:id="@+id/gvFans" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -258,12 +275,12 @@
         <!-- 守护 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="🛡 守护（100 钻 / 天）" android:textColor="@color/pink" android:textSize="15sp" android:textStyle="bold" />
             <EditText android:id="@+id/etGuardUid" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="对方 ID" android:background="@drawable/edit_bg" android:textColor="@color/txt"
+                android:hint="输入对方开麦号" android:background="@drawable/edit_bg" android:textColor="@color/txt"
                 android:textColorHint="@color/txt2" android:padding="10dp" android:layout_marginTop="8dp" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginTop="10dp">
@@ -287,12 +304,12 @@
         <!-- 师徒 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="🎓 师徒（荣耀 Lv2 可收徒）" android:textColor="@color/aurora_blue" android:textSize="15sp" android:textStyle="bold" />
             <EditText android:id="@+id/etMentorUid" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="对方 ID" android:background="@drawable/edit_bg" android:textColor="@color/txt"
+                android:hint="输入对方开麦号" android:background="@drawable/edit_bg" android:textColor="@color/txt"
                 android:textColorHint="@color/txt2" android:padding="10dp" android:layout_marginTop="8dp" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginTop="10dp">
@@ -316,10 +333,10 @@
         <!-- 家族车队 -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
-            android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="12dp"
-            android:padding="14dp">
+            android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
+            android:padding="@dimen/kai_card_padding">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="🏎 家族车队（贵族可创建）" android:textColor="@color/gold" android:textSize="15sp" android:textStyle="bold" />
+                android:text="🏎 联盟车队（贵族可创建）" android:textColor="@color/gold" android:textSize="15sp" android:textStyle="bold" />
             <EditText android:id="@+id/etFamilyName" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:hint="家族名（2-8 字）" android:background="@drawable/edit_bg" android:textColor="@color/txt"
                 android:textColorHint="@color/txt2" android:padding="10dp" android:layout_marginTop="8dp" />
@@ -334,8 +351,26 @@
                 android:text="加入家族" android:textColor="@color/green" android:textSize="13sp" android:gravity="center"
                 android:paddingTop="9dp" android:paddingBottom="9dp" android:layout_marginTop="10dp"
                 android:background="@drawable/dm_green_outline" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:layout_marginTop="8dp">
+                <TextView android:id="@+id/btnFamilySign" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:text="联盟签到" android:textColor="@color/green"
+                    android:textSize="12sp" android:gravity="center" android:paddingTop="9dp" android:paddingBottom="9dp"
+                    android:background="@drawable/dm_green_outline" />
+                <TextView android:id="@+id/btnFamilySpin" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="联盟扭蛋"
+                    android:textColor="#111114" android:textSize="12sp" android:gravity="center"
+                    android:paddingTop="9dp" android:paddingBottom="9dp" android:background="@drawable/dm_green_btn" />
+            </LinearLayout>
             <TextView android:id="@+id/gvFamilyResult" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="" android:textColor="@color/txt2" android:textSize="12sp" android:layout_marginTop="8dp" />
+            <TextView android:id="@+id/gvFamilyMembers" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="成员会显示在这里" android:textColor="@color/faint" android:textSize="11sp"
+                android:layout_marginTop="6dp" android:maxLines="2" android:ellipsize="end" />
+            <TextView android:id="@+id/btnFamilyChat" android:layout_width="match_parent" android:layout_height="44dp"
+                android:text="进入联盟群聊 ›" android:textColor="@color/green" android:textSize="13sp"
+                android:textStyle="bold" android:gravity="center" android:layout_marginTop="8dp"
+                android:background="@drawable/dm_green_outline" />
         </LinearLayout>
 
     </LinearLayout>

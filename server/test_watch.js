@@ -9,13 +9,17 @@ process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-watch.j
 try { require('fs').unlinkSync(require('path').join(__dirname, 'data', 'test-watch.json')); } catch (_) {}
 process.env.SOCIAL_BOTS = '0';
 process.env.KM_CLOUD = '0';
+process.env.KM_MEDIA_ALLOWLIST = 'cdn.example.com';
 
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
 const path = require('path');
+const crypto = require('crypto');
 const Watch = require('./watch');
 
 const PORT = 3292;
+const HOST_UID = 'u' + crypto.randomBytes(8).toString('hex');
+const GUEST_UID = 'u' + crypto.randomBytes(8).toString('hex');
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: !!ok });
@@ -25,9 +29,9 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 class Client {
   constructor() {
-    this.id = null; this.q = [];
+    this.id = null; this.publicId = null; this.q = [];
     this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-    this.ws.on('message', raw => { try { this.q.push(JSON.parse(raw)); } catch (_) {} });
+    this.ws.on('message', raw => { try { const m = JSON.parse(raw); if (m.t === 'hello_ok') { this.id = m.id; this.publicId = m.publicId; } this.q.push(m); } catch (_) {} });
   }
   ready() { return new Promise((res, rej) => {
     const t = setInterval(() => { if (this.q.some(m => m.t === 'welcome')) { clearInterval(t); res(); } }, 20);
@@ -66,8 +70,8 @@ class Client {
   const host = new Client(), guest = new Client();
   try {
     await Promise.all([host.ready(), guest.ready()]);
-    host.send({ t: 'hello', uid: 'watchHost', name: '放映员' });
-    guest.send({ t: 'hello', uid: 'watchGuest', name: '观众' });
+    host.send({ t: 'hello', uid: HOST_UID, name: '放映员' });
+    guest.send({ t: 'hello', uid: GUEST_UID, name: '观众' });
     await sleep(200);
 
     host.send({ t: 'room_create', name: '观影测试房', kind: 'chat' });
@@ -82,7 +86,7 @@ class Client {
     host.send({ t: 'watch_peers' });
     const peers = await host.wait('watch_peers');
     check('watch_peers 返回房间成员', Array.isArray(peers.peers)
-      && peers.peers.includes('watchHost') && peers.peers.includes('watchGuest'),
+      && peers.peers.includes(host.publicId) && peers.peers.includes(guest.publicId),
       'peers=' + JSON.stringify(peers.peers));
 
     // watch_sync：未放映时返回空状态
@@ -103,7 +107,7 @@ class Client {
     check('房主放映成功', open.url === 'https://cdn.example.com/movie.mp4'
       && open.title === '测试电影' && open.playing === false, 'url=' + open.url);
     const openGuest = await guest.wait('watch_state');
-    check('放映状态广播到观众', openGuest.url === open.url && openGuest.by === 'watchHost');
+    check('放映状态广播到观众', openGuest.url === open.url && openGuest.by === HOST_UID);
     check('放映版本递增', open.ver >= 1, 'ver=' + open.ver);
 
     // URL 安全过滤：javascript: 被清空

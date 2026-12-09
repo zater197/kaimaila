@@ -47,13 +47,14 @@ public class ScreenViewActivity extends AppCompatActivity
 
     private VoiceManager voice;
     private VoiceManager.SpeakingListener speakingCb;
-    private String myId, sharer = "", sharerName = "", roomJson;
+    private String myId, myPublicId, sharer = "", sharerName = "", roomJson;
     private boolean isShareRole = false, sharing = false, micOn = false, watchSent = false;
     private long frameCount = 0, fpsWindowStart = 0;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_screen_view);
+        EdgeToEdgeHelper.apply(this);
 
         screenImage = findViewById(R.id.svImage);
         txtTitle = findViewById(R.id.svTitle);
@@ -69,6 +70,8 @@ public class ScreenViewActivity extends AppCompatActivity
         roomJson = getIntent().getStringExtra("room");
         isShareRole = "share".equals(getIntent().getStringExtra("role"));
         myId = Net.get().myId;
+        myPublicId = Net.get().myPublicId;
+        if (myPublicId == null || myPublicId.isEmpty()) myPublicId = myId;
 
         voice = VoiceManager.get(this);
         micOn = voice.isMicEnabled();
@@ -92,7 +95,10 @@ public class ScreenViewActivity extends AppCompatActivity
                 watchSent = true;
             }
         }
-        btnBack.setOnClickListener(v -> finish());
+        // 共享者直接返回会留下前台截屏服务在后台继续跑，必须先停流再退出
+        btnBack.setOnClickListener(v -> {
+            if (sharing) doStopShare(); else finish();
+        });
         btnMic.setOnClickListener(v -> toggleMic());
         setupVoice();
         requestMicIfNeeded();
@@ -179,7 +185,7 @@ public class ScreenViewActivity extends AppCompatActivity
 
     @SuppressLint("MissingPermission")
     private void startVoice() {
-        voice.start(myId == null ? "me" : myId);
+        voice.start(myPublicId == null || myPublicId.isEmpty() ? "me" : myPublicId);
         voice.setSpeakerOn(true);
         updateMicIcon();
         // 拉取房间成员发起语音握手（覆盖页接管）
@@ -224,9 +230,9 @@ public class ScreenViewActivity extends AppCompatActivity
                 }
             });
         } else if ("room_member_joined".equals(t)) {
-            if (voice.isStarted()) voice.peerJoined(m.optString("id"), true, "room");
+            if (voice.isStarted()) voice.peerJoined(m.optString("publicId", m.optString("id")), true, "room");
         } else if ("room_member_left".equals(t)) {
-            voice.peerLeft(m.optString("id"), "room");
+            voice.peerLeft(m.optString("publicId", m.optString("id")), "room");
         } else if ("signal".equals(t)) {
             voice.onSignal(m.optString("from"), m.optJSONObject("data"), m.optString("channel", "room"));
         }

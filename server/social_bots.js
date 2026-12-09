@@ -13,10 +13,14 @@
 'use strict';
 
 const store = require('./store');
-const cloud = require('./cloud_store');
+const PublicId = require('./public_id');
+// 本机部署不连接外部大模型；保留脚本化陪玩回复，避免私信离开本机服务器。
+const AI_ENABLED = false;
 
-// 大模型回复开关：默认开启；KM_AI_BOTS=0 关闭（确定性测试用）
-const AI_ENABLED = process.env.KM_AI_BOTS !== '0' && process.env.SOCIAL_BOTS !== '0';
+function publicActorId(id) {
+  const raw = String(id || '');
+  return raw.startsWith('bot_') ? raw : PublicId.publicIdOf(store, raw);
+}
 
 const PROFILES = [
   { id: 'bot_nuan',  name: '小柔', tag: '陪玩官' },
@@ -133,14 +137,14 @@ class SocialBots {
     bots.forEach((bot, i) => {
       this.later(() => {
         this.follow(bot.id, s.id);
-        this.sendToUser(s.id, { t: 'follow', from: bot.id, fromName: bot.name,
-          fromAvatar: '', target: s.id, at: Date.now(), auto: true });
+        this.sendToUser(s.id, { t: 'follow', fromPublicId: publicActorId(bot.id), fromName: bot.name,
+          fromAvatar: '', targetPublicId: publicActorId(s.id), at: Date.now(), auto: true });
       }, 250 + i * 350);
       this.later(() => {
         const text = i === 0
           ? `欢迎来开麦啦，我是${bot.name}，已经关注你啦，晚上一起开麦吗？`
           : GREETINGS[(i - 1) % GREETINGS.length];
-        this.sendToUser(s.id, { t: 'dm', from: bot.id, fromName: bot.name,
+        this.sendToUser(s.id, { t: 'dm', fromPublicId: publicActorId(bot.id), fromName: bot.name,
           fromAvatar: '', text, time: Date.now() });
       }, 550 + i * 500);
     });
@@ -152,11 +156,11 @@ class SocialBots {
     const bot = this.profile(targetId);
     this.later(() => {
       this.follow(bot.id, from.id);
-      this.sendToUser(from.id, { t: 'follow', from: bot.id, fromName: bot.name,
-        fromAvatar: '', target: from.id, at: Date.now(), auto: true });
+      this.sendToUser(from.id, { t: 'follow', fromPublicId: publicActorId(bot.id), fromName: bot.name,
+        fromAvatar: '', targetPublicId: publicActorId(from.id), at: Date.now(), auto: true });
     }, 400);
     this.later(() => {
-      this.sendToUser(from.id, { t: 'dm', from: bot.id, fromName: bot.name,
+      this.sendToUser(from.id, { t: 'dm', fromPublicId: publicActorId(bot.id), fromName: bot.name,
         fromAvatar: '', text: '谢谢关注！以后开黑直接私信我就行。', time: Date.now() });
     }, 900);
   }
@@ -199,23 +203,10 @@ class SocialBots {
     this.replyState.set(from.id, st);
     const kind = keywordKind(text);
     const fallback = () => pick(REPLIES[kind], this.rnd);
-    if (AI_ENABLED && cloud.available) {
-      // 真实大模型拟人回复；超时/失败自动降级到固定话术，不影响体验
-      cloud.aiReply(text, bot.name, Number(process.env.KM_AI_TIMEOUT_MS || 6000))
-        .then(reply => {
-          // 大模型偶尔会答非所问；有明确话题时确保回复仍然对题
-          let textOut = typeof reply === 'string' ? reply.trim() : '';
-          if (!textOut || (kind !== 'default' && keywordKind(textOut) === 'default'))
-            textOut = fallback();
-          this.sendToUser(from.id, { t: 'dm', from: bot.id, fromName: bot.name,
-            fromAvatar: '', text: textOut, time: Date.now() });
-        });
-    } else {
-      this.later(() => {
-        this.sendToUser(from.id, { t: 'dm', from: bot.id, fromName: bot.name,
-          fromAvatar: '', text: fallback(), time: Date.now() });
-      }, 450 + Math.floor(this.rnd() * 900));
-    }
+    this.later(() => {
+      this.sendToUser(from.id, { t: 'dm', fromPublicId: publicActorId(bot.id), fromName: bot.name,
+        fromAvatar: '', text: fallback(), time: Date.now() });
+    }, 450 + Math.floor(this.rnd() * 900));
   }
 
   /** 机器人自己发动态，让广场持续有人气 */

@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.animation.AnimationUtils;
@@ -41,8 +42,8 @@ import java.util.LinkedList;
 import java.util.Set;
 
 /**
- * 狼人杀房间（9 人标准局）
- * 视觉：紫色夜空 + 狼影圆月 + 环形座位（左1-6 / 右7-9 + 空位锁）
+ * 狼人杀房间（6~12 人动态局，含守卫与警长竞选）
+ * 视觉：紫色夜空 + 狼影圆月 + 环形座位 + 中心大圆显示板
  * 规则：服务器权威裁判；客户端只负责展示身份、操作面板、聊天与投票。
  */
 public class WerewolfActivity extends AppCompatActivity implements Net.Listener {
@@ -51,8 +52,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             "🐻 熊熊曲奇", "🍵 小花杯", "🌈 彩虹云朵", "🍔 汉堡", "🌙 月念星湫安", "👍 赞"
     };
     private static final String[] GIFT_EMOJI = {"🐻", "🍵", "🌈", "🍔", "🌙", "👍"};
+    private static final int MAX_SEATS = 12;
 
     private TextView txtRoomName, txtNotice, txtMyRole, txtCountdown, txtChat, txtTableInfo;
+    private View centerBoard;
     // 设计稿对齐：公告栏图标 / 存活标签 / 上一句发言 / 我的身份卡
     private TextView txtPhaseIcon, txtAliveTag, txtLastSpeech, txtLastSpeechNo, txtRoleIcon, txtRoleDesc;
     private View lastSpeechPill, myRoleCard;
@@ -72,28 +75,37 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     private boolean wolfVoiceOn = false;
     private static final int REQ_WOLF_MIC = 2201;
 
-    private final View[] seats = new View[9];
-    private final TextView[] avatars = new TextView[9];
-    private final TextView[] names = new TextView[9];
-    private final TextView[] statuses = new TextView[9];
-    private final TextView[] badges = new TextView[9];
-    private final TextView[] crowns = new TextView[9];
-    private final TextView[] mics = new TextView[9];
-    private final View[] rings = new View[9];
-    private final boolean[] speaking = new boolean[9];
-    private final boolean[] aliveFlags = new boolean[9];
+    private final View[] seats = new View[MAX_SEATS];
+    private final TextView[] avatars = new TextView[MAX_SEATS];
+    private final TextView[] names = new TextView[MAX_SEATS];
+    private final TextView[] statuses = new TextView[MAX_SEATS];
+    private final TextView[] badges = new TextView[MAX_SEATS];
+    private final TextView[] crowns = new TextView[MAX_SEATS];
+    private final TextView[] mics = new TextView[MAX_SEATS];
+    private final TextView[] emotions = new TextView[MAX_SEATS];
+    private final View[] rings = new View[MAX_SEATS];
+    private final boolean[] speaking = new boolean[MAX_SEATS];
+    private final String[] seatEmotionIds = new String[MAX_SEATS];
+    private final long[] seatEmotionUntil = new long[MAX_SEATS];
+    private final boolean[] aliveFlags = new boolean[MAX_SEATS];
+    private final boolean[] badgeFlags = new boolean[MAX_SEATS];
 
     /** 本地说话 → 我的座位光圈立即亮/灭；夜间狼人走私密频道 */
     private VoiceManager.SpeakingListener speakingCb;
 
-    private String myId, myName, myRole, roomId, roomName, hostId;
+    private String myId, myPublicId, myName, myRole, roomId, roomName, hostId;
     private int mySeat = -1;
+    private int seatLimit = 9;
     private boolean isHost = false, ready = false, micOn = false;
     private boolean isSeat1 = false;
     private int seatedCount = 0;
     private VoiceManager voice;
     private String phase = "lobby";
     private int selectedGift = -1;
+    /** 礼物接收者 uid；空串代表送全场。定向送礼选人后写入这里 */
+    private String selectedGiftTo = "";
+    /** 房间全体成员（含未上座的旁观者），定向送礼选人用；与座位快照分开维护 */
+    private JSONArray lastRoomMembers;
     private long promptDeadline = 0;
 
     // 触屏优先：行动时点屏幕上的座位/大按钮即可，不再弹文字列表
@@ -115,13 +127,28 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     private int fxSeq = 0;
     private FxOverlay fxOverlayGlobal; // 礼物全屏特效 + 全服飘屏（与语音房统一表现）
     private int waitDot = 0;
-    private final TextView[] roleBadges = new TextView[9];
+    private final TextView[] roleBadges = new TextView[MAX_SEATS];
     private final Set<String> wolfMateIds = new HashSet<>();
     private JSONArray lastReveal = null;
     private String pendingAct = null;       // 等待点座位的行动
     private String pendingSkipMode = null;  // 跳过按钮该走哪条协议
     private boolean witchPoisonMode = false;
-    private final String[] targetIdsBySeat = new String[9];
+    private int badgeSignupDay = 0;
+
+    // ---- 信息中心：让看得见的玩家知道「谁上警/警下、轮到谁、谁投了谁、票型历史」 ----
+    private String speechOrderText = "";        // 发言顺序，如 3号➔5号➔1号
+    private int currentSpeakerSeat = -1;        // 当前正在发言的座位（收到 ww_speech 时更新）
+    private String liveVoteLine = "";           // 实时放逐票型：3→5 4→5 6→弃
+    private String liveVoteTally = "";          // 实时票数：5号2票 3号1票
+    private int liveVoteCount = 0, liveVoteTotal = 0;
+    private String badgeVoteLine = "";          // 警徽票型
+    private int badgeVoteCount = 0;
+    private final boolean[] badgeOnSeat = new boolean[MAX_SEATS];   // 上警座位
+    private final boolean[] badgeOffSeat = new boolean[MAX_SEATS];  // 警下座位
+    private boolean badgeSignupKnown = false;
+    private final StringBuilder voteHistoryText = new StringBuilder(); // 票型历史（回看）
+
+    private final String[] targetIdsBySeat = new String[MAX_SEATS];
     private final Handler handler = new Handler();
     // 屏幕按钮二连击确认，替代确认弹窗
     private View armedView = null;
@@ -143,7 +170,11 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             long left = promptDeadline > 0
                     ? (promptDeadline - System.currentTimeMillis()) / 1000 : 0;
             if (promptDeadline > 0) {
-                txtCountdown.setText(left > 0 ? left + " 秒内操作" : "操作时间到");
+                if ("speech".equals(phase)) {
+                    txtCountdown.setText(left > 0 ? left + "s 发言" : "发言结束");
+                } else {
+                    txtCountdown.setText(left > 0 ? left + " 秒内操作" : "操作时间到");
+                }
             }
             if (actionBar != null && actionBar.getVisibility() == View.VISIBLE) {
                 String label = actionActorLabel();
@@ -165,10 +196,15 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_werewolf);
+        EdgeToEdgeHelper.apply(this);
 
         txtRoomName = findViewById(R.id.txtRoomName);
         txtNotice = findViewById(R.id.txtNotice);
         txtTableInfo = findViewById(R.id.txtTableInfo);
+        centerBoard = findViewById(R.id.centerBoard);
+        // 标准房不使用 AI 凑人数；AI 只应存在于明确标注的测试/陪玩模式，不能出现在正常验收房。
+        View fillAi = findViewById(R.id.btnFillAI);
+        if (fillAi != null) fillAi.setVisibility(View.GONE);
         txtPhaseIcon = findViewById(R.id.txtPhaseIcon);
         txtAliveTag = findViewById(R.id.txtAliveTag);
         txtLastSpeech = findViewById(R.id.txtLastSpeech);
@@ -229,6 +265,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
 
         myName = getSharedPreferences("kaimaila", MODE_PRIVATE).getString("name", "");
         myId = Net.get().myId;
+        myPublicId = getSharedPreferences("kaimaila", MODE_PRIVATE)
+                .getString("publicId", TextUtils.isEmpty(Net.get().myPublicId) ? "" : Net.get().myPublicId);
         voice = VoiceManager.get(this);
         micOn = voice.isMicEnabled();
         btnMic.setImageResource(micOn ? android.R.drawable.ic_btn_speak_now
@@ -238,46 +276,32 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             room = room.optJSONObject("room") != null ? room.optJSONObject("room") : room;
             roomName = room.optString("name", "狼人杀房间");
             roomId = room.optString("id", "");
-            hostId = room.optString("hostId", room.optString("host"));
+            hostId = room.optString("hostPublicId", room.optString("hostId", room.optString("host")));
+            seatLimit = Math.max(6, Math.min(MAX_SEATS, room.optInt("seatLimit", 9)));
         } catch (Exception ignored) { }
-        isHost = myId != null && myId.equals(hostId);
+        isHost = isMyUserToken(hostId);
         txtRoomName.setText(roomName);
+        updateSeatLimitButton();
         btnStart.setVisibility(isHost ? View.VISIBLE : View.GONE);
 
         buildSeats();
         buildGiftPanel();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        // AI 凑人数：点一次邀请 1 位 AI 陪玩入座，可连点到 9 人
-        findViewById(R.id.btnFillAI).setOnClickListener(v -> {
-            if (!isHost) { toast("只有房主能邀请 AI 陪玩"); return; }
-            JSONObject o = new JSONObject();
-            try { o.put("t", "room_fill_bots"); } catch (Exception ignored) { }
-            Net.get().send(o);
-            toast("已邀请 1 位 AI 陪玩，可继续点添加");
-        });
-        findViewById(R.id.btnRules).setOnClickListener(v -> showRules());
-        findViewById(R.id.btnFind).setOnClickListener(v -> toast("分享房间号 " + roomId + "，快叫朋友来玩"));
+        // 正常房不显示凑人数入口。服务端仍保留测试协议，供内部联调专用，不进入用户路径。
+        findViewById(R.id.btnVoteLog).setOnClickListener(v -> showVoteHistory());
+        // 人数上限：点按钮弹出 6/9/12 人选择，不再靠循环点击猜
+        findViewById(R.id.btnFind).setOnClickListener(v -> showSeatLimitPicker());
         findViewById(R.id.btnShare).setOnClickListener(v -> toast("房间号：" + roomId));
-        findViewById(R.id.btnMore).setOnClickListener(v -> showRules());
-        // 墨刀底栏：举手发言 / 投票（接入现有行动流程）
-        findViewById(R.id.btnHand).setOnClickListener(v -> {
-            if ("speech".equals(phase)) toast("轮到你发言时点麦克风开麦说话");
-            else toast("当前不是发言阶段，请等待法官提示");
-        });
-        findViewById(R.id.btnVoteBar).setOnClickListener(v -> {
-            if ("vote".equals(phase)) {
-                pendingAct = "vote";
-                pendingSkipMode = "vote";
-                highlightTargets();
-                toast("请点一个玩家头像投票，或点行动栏弃票");
-            } else toast("投票阶段开始后再投票");
-        });
+        // 表情：点选后作为一条发言发到公屏（不占麦克风，安静表达态度）
+        findViewById(R.id.btnEmoji).setOnClickListener(v -> showEmojiPicker());
         btnMic.setOnClickListener(v -> {
-            // 只由用户点击控制，任何阶段/轮次都不会自动开麦
-            micOn = !voice.isMicEnabled();
+            // 只由用户点击控制，任何阶段/轮次都不会自动开麦；
+            // ZEGO 模式下必须同时同步 WebRTC 与 ZEGO 的静音状态，否则按钮说闭麦但 SDK 仍在采集。
+            micOn = !micOn;
             voice.setMicEnabled(micOn);
-            btnMic.setImageResource(micOn ? android.R.drawable.ic_btn_speak_now : android.R.drawable.ic_delete);
+            ZegoAudio.get(this).setMicEnabled(micOn);
+            updateMicButton();
             toast(micOn ? "已开麦 · 说话时你的座位会亮绿色光圈"
                     : "已闭麦 · 光圈熄灭，点麦克风重新开麦");
         });
@@ -296,7 +320,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         btnStart.setOnClickListener(v -> {
             if ("speech".equals(phase)) { send("ww_begin_vote", null); return; }
             if (!isHost && !isSeat1) { toast("只有房主或 1 号麦位玩家可以开局"); return; }
-            if (seatedCount < 9) { toast("需要 9 人全部上麦才能开局（当前 " + seatedCount + " 人）"); return; }
+            if (seatedCount < seatLimit) { toast("需要 " + seatLimit + " 人上麦；房主可手动邀请 AI 陪玩"); return; }
             send("ww_start", null);
         });
         btnEnd.setOnClickListener(v -> {
@@ -307,31 +331,26 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             String text = edtChat.getText().toString().trim();
             if (TextUtils.isEmpty(text)) return;
             JSONObject o = new JSONObject();
-            try { o.put("t", "ww_speak"); o.put("text", text); } catch (Exception ignored) { }
+            try {
+                // 未开局：房间公聊；开局后：游戏内发言（服务端按阶段校验身份/死者）
+                o.put("t", "lobby".equals(phase) ? "chat" : "ww_speak");
+                o.put("text", text);
+            } catch (Exception ignored) { }
             Net.get().send(o);
             edtChat.setText("");
         });
-        // 快捷发言 chips：点一下直接发言
-        int[] quick = {R.id.quickSay1, R.id.quickSay2, R.id.quickSay3, R.id.quickSay4};
-        String[] quickText = {"我是好人", "投 7 号", "狼坑在 3 号", "我过麦"};
-        for (int qi = 0; qi < quick.length; qi++) {
-            final String qt = quickText[qi];
-            findViewById(quick[qi]).setOnClickListener(v -> {
-                JSONObject o = new JSONObject();
-                try { o.put("t", "ww_speak"); o.put("text", qt); } catch (Exception ignored) { }
-                Net.get().send(o);
-                toast("已发言：" + qt);
-            });
-        }
         findViewById(R.id.btnGift).setOnClickListener(v -> {
             giftPanel.setVisibility(giftPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         });
+        findViewById(R.id.btnGiftTarget).setOnClickListener(v -> showGiftTargetPicker());
+        bindPerspectiveAndActions();
         findViewById(R.id.btnSendGift).setOnClickListener(v -> {
             if (selectedGift < 0) { toast("请先选择一个礼物"); return; }
             java.util.List<GiftManager.Gift> gs = GiftManager.get().gifts();
             if (selectedGift >= gs.size()) { toast("礼物列表加载中，请稍候"); return; }
-            // 独立礼物协议：服务端权威定价 + 幂等 + 独立广播，不再伪装成发言
-            GiftManager.get().sendGift(gs.get(selectedGift), "", 1);
+            // 独立礼物协议：服务端权威定价 + 幂等 + 独立广播；to 为空即送全场
+            GiftManager.get().sendGift(gs.get(selectedGift), selectedGiftTo, 1);
+            toast(TextUtils.isEmpty(selectedGiftTo) ? "已送给全场" : "已定向送出");
             giftPanel.setVisibility(View.GONE);
             selectedGift = -1;
         });
@@ -345,17 +364,17 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                 if (!ok) toast(msg);
             }
             @Override public void onGiftReceived(JSONObject b) {
-                String line = "🎁 " + b.optString("fromName") + " 送出 "
+                String toName = b.optString("toName");
+                String line = "🎁 " + b.optString("fromName") + " 送给 "
+                        + (TextUtils.isEmpty(toName) ? "全场" : toName) + " "
                         + b.optString("emoji") + " " + b.optString("name")
                         + (b.optInt("count", 1) > 1 ? " ×" + b.optInt("count") : "");
                 addChat(line);
                 // 礼物全屏特效与语音房统一：大 emoji + 礼物名 + 送出者→接收者 + 礼物主题色
-                String toName = b.optString("toName");
                 String sub = b.optString("fromName", "玩家") + " → "
                         + (toName.isEmpty() ? "全场" : toName) + " 送出 " + b.optString("name")
                         + (b.optInt("count", 1) > 1 ? " ×" + b.optInt("count") : "");
-                fxOverlayGlobal.showGift(b.optString("emoji"), b.optString("name"), sub,
-                        b.optString("color"));
+                fxOverlayGlobal.showGiftDetail(b, sub);
             }
         });
         GiftManager.get().requestCatalog();
@@ -369,9 +388,21 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                 != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this,
                     new String[]{Manifest.permission.RECORD_AUDIO}, REQ_WOLF_MIC);
-        } else voice.start(myId);
+        } else {
+            voice.start(TextUtils.isEmpty(myPublicId) ? myId : myPublicId);
+            VoiceService.start(this);
+            boolean zegoOn = ZegoAudio.get(this).start(roomId, myId, myName);
+            if (zegoOn) {
+                voice.stopLevelMonitorForExternal();
+                // 进房只启动音频引擎，麦克风必须保持关闭，直到用户点击麦克风按钮。
+                micOn = false;
+                voice.setMicEnabled(false);
+                ZegoAudio.get(this).setMicEnabled(false);
+                updateMicButton();
+            }
+        }
         speakingCb = (on, level, channel) -> {
-            if (mySeat < 1 || mySeat > 9) return;
+            if (mySeat < 1 || mySeat > MAX_SEATS) return;
             // silent=夜晚静默，不是狼人私密频道，绝不能点亮任何光圈
             if (!"wolf".equals(channel) && !"room".equals(channel)) return;
             if ("wolf".equals(channel) && (!"werewolf".equals(myRole) || !"night".equals(phase))) return;
@@ -383,6 +414,12 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             });
         };
         voice.setSpeakingListener(speakingCb);
+        // ZEGO 启用时用自己的采集电平驱动同一套说话状态机：本地光圈 + voice_state 广播
+        // 都走 voice 的 speakingCb，夜晚 wolf/silent 频道隔离也不会被绕过。
+        ZegoAudio.get(this).setLevelListener(level -> {
+            if (!ZegoAudio.get(WerewolfActivity.this).isStarted()) return;
+            runOnUiThread(() -> voice.reportExternalSpeaking(level > 12, Math.round(level)));
+        });
         // 请求当前座位快照（服务器若已在狼人杀房间会回 ww_seats）
         send("ww_state", null);
         handler.post(tick);
@@ -392,11 +429,111 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                                                      @NonNull int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
         if (code == REQ_WOLF_MIC && results.length > 0
-                && results[0] == PackageManager.PERMISSION_GRANTED) voice.start(myId);
+                && results[0] == PackageManager.PERMISSION_GRANTED) {
+            voice.start(TextUtils.isEmpty(myPublicId) ? myId : myPublicId);
+            VoiceService.start(this);
+            boolean zegoOn = ZegoAudio.get(this).start(roomId, myId, myName);
+            if (zegoOn) {
+                voice.stopLevelMonitorForExternal();
+                // 获取权限后仍保持闭麦；采集/推流必须由用户主动点击控制。
+                micOn = false;
+                voice.setMicEnabled(false);
+                ZegoAudio.get(this).setMicEnabled(false);
+                updateMicButton();
+            }
+        }
         else if (code == REQ_WOLF_MIC) {
             toast("没有麦克风权限，狼人夜间只能用文字密语");
             // 权限被拒后仍要同步一次身份/阶段，避免界面停在错误状态
             send("ww_state", null);
+        }
+    }
+
+    /**
+     * 身份相关区块的统一显隐：未发身份一律不显示；发身份后只显示本人身份的那一个面板。
+     * 彻底移除“视角切换”演示能力——真实对局中玩家只该看到自己的身份与功能。
+     */
+    private void applyIdentityVisibility() {
+        boolean hasRole = !TextUtils.isEmpty(myRole);
+        int[][] rolePanels = {
+            {R.id.seerPanel}, {R.id.wolfPanel}, {R.id.witchPanel},
+            {R.id.hunterPanel}, {R.id.civPanel}
+        };
+        String[] panelRoles = {"seer", "werewolf", "witch", "hunter", "villager"};
+        for (int i = 0; i < panelRoles.length; i++) {
+            View p = findViewById(rolePanels[i][0]);
+            if (p != null) p.setVisibility(hasRole && panelRoles[i].equals(myRole) ? View.VISIBLE : View.GONE);
+        }
+        if (myRoleCard != null) myRoleCard.setVisibility(hasRole ? View.VISIBLE : View.GONE);
+        View perspRow = findViewById(R.id.perspRow);
+        if (perspRow != null) perspRow.setVisibility(View.GONE); // 视角切换器：真实对局永不显示
+        View privateNotice = findViewById(R.id.privateNoticeTx);
+        if (privateNotice != null && !hasRole) privateNotice.setVisibility(View.GONE);
+    }
+
+    private void bindPerspectiveAndActions() {
+        // 身份面板不再由“视角切换按钮”驱动；这些按钮已隐藏，仅保留空实现避免空指针
+        View seerPanel = findViewById(R.id.seerPanel);
+        View wPanel = findViewById(R.id.wolfPanel);
+        View witchP = findViewById(R.id.witchPanel);
+        View hunterP = findViewById(R.id.hunterPanel);
+        View civP = findViewById(R.id.civPanel);
+
+        View pSeer = findViewById(R.id.perspSeer);
+        View pWolf = findViewById(R.id.perspWolf);
+        View pWitch = findViewById(R.id.perspWitch);
+        View pHunter = findViewById(R.id.perspHunter);
+        View pCiv = findViewById(R.id.perspCiv);
+
+        View[] pBtns = {pSeer, pWolf, pWitch, pHunter, pCiv};
+        View[] pPanels = {seerPanel, wPanel, witchP, hunterP, civP};
+
+        for (int i = 0; i < pBtns.length; i++) {
+            final int idx = i;
+            if (pBtns[i] != null) {
+                pBtns[i].setOnClickListener(v -> {
+                    for (int j = 0; j < pPanels.length; j++) {
+                        if (pPanels[j] != null) pPanels[j].setVisibility(j == idx ? View.VISIBLE : View.GONE);
+                        if (pBtns[j] != null) {
+                            if (j == idx) {
+                                pBtns[j].setBackgroundResource(R.drawable.bg_cat_on);
+                                ((TextView) pBtns[j]).setTextColor(0xFF04231A);
+                            } else {
+                                pBtns[j].setBackgroundResource(R.drawable.bg_cat_off);
+                                ((TextView) pBtns[j]).setTextColor(getResources().getColor(R.color.txt));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        View flowBtn = findViewById(R.id.wwFlowBtn);
+        if (flowBtn != null) {
+            flowBtn.setOnClickListener(v -> {
+                if ("ready".equals(phase) || "waiting".equals(phase)) {
+                    if (isHost || isSeat1) send("ww_start", null);
+                    else toast("点上方【准备】参与开局");
+                } else if ("speech".equals(phase)) {
+                    send("ww_begin_vote", null);
+                } else {
+                    toast("阶段自动推进中");
+                }
+            });
+        }
+        View explodeBtn = findViewById(R.id.wwExplodeBtn);
+        if (explodeBtn != null) {
+            explodeBtn.setOnClickListener(v -> {
+                if ("werewolf".equals(myRole)) armConfirm(v, "再点确认自爆", () -> send("ww_suicide", null));
+                else toast("只有狼人能自爆");
+            });
+        }
+        View hunterBtn = findViewById(R.id.wwHunterBtn);
+        if (hunterBtn != null) {
+            hunterBtn.setOnClickListener(v -> {
+                if ("hunter".equals(myRole)) toast("出局时会自动触发开枪动作");
+                else toast("只有猎人出局时可开枪");
+            });
         }
     }
 
@@ -437,8 +574,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         for (int i = 0; i < wolfMates.length(); i++) {
             JSONObject mate = wolfMates.optJSONObject(i);
             if (mate == null) continue;
-            String id = mate.optString("id");
-            if (id.equals(myId)) continue;
+            String id = publicToken(mate);
+            if (isMyUserToken(id)) continue;
             int seat = mate.optInt("seat", 0);
             voice.peerJoined(id, mySeat > 0 && mySeat < seat, "wolf");
         }
@@ -492,11 +629,93 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void updateSeatLimitButton() {
+        View b = findViewById(R.id.btnFind);
+        TextView roomSub = findViewById(R.id.txtRoomSub);
+        if (b instanceof TextView) ((TextView) b).setText(seatLimit + "人局 ▾");
+        if (roomSub != null) roomSub.setText(seatLimit + " 人局 · 积分场");
+    }
+
+    /**
+     * 礼物面板点外部关闭：面板可见时，触摸落在面板矩形之外就收起。
+     * 不用全屏遮罩，避免挡住公屏和座位；面板内的 grid/按钮正常响应。
+     */
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_DOWN && giftPanel != null
+                && giftPanel.getVisibility() == View.VISIBLE) {
+            int[] loc = new int[2];
+            giftPanel.getLocationOnScreen(loc);
+            float x = ev.getRawX(), y = ev.getRawY();
+            if (x < loc[0] || x > loc[0] + giftPanel.getWidth()
+                    || y < loc[1] || y > loc[1] + giftPanel.getHeight()) {
+                giftPanel.setVisibility(View.GONE);
+                selectedGift = -1;
+                selectedGiftTo = "";
+                updateGiftTargetButton();
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private int indexOfLimit(int n) { return n <= 6 ? 0 : (n <= 9 ? 1 : 2); }
+
+    /** 人数上限选择器：明确列出 6/9/12 人局，房主在准备阶段可随时切换 */
+    private void showSeatLimitPicker() {
+        if (!isHost) { toast("只有房主能切换人数上限"); return; }
+        if (!"lobby".equals(phase) && !"gameover".equals(phase)) {
+            toast("对局中不能切换人数上限，结束本局后再改"); return;
+        }
+        final int[] limits = {6, 9, 12};
+        String[] labels = {"6 人局", "9 人局", "12 人局"};
+        // 锚定在人数按钮下方的真·下拉菜单（不是居中对话框），点空白自动收起
+        View anchor = findViewById(R.id.btnFind);
+        android.widget.ListPopupWindow popup = new android.widget.ListPopupWindow(this);
+        popup.setAnchorView(anchor);
+        popup.setWidth(Math.max(dp(120), anchor.getWidth()));
+        popup.setAdapter(new android.widget.ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @NonNull @Override public android.view.View getView(int pos, android.view.View cv,
+                                                                 @NonNull android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setTextSize(14);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(0, dp(10), 0, dp(10));
+                t.setTextColor(pos == indexOfLimit(seatLimit) ? 0xFF2FE6A7 : 0xFFE8E4F5);
+                return t;
+            }
+        });
+        popup.setModal(true);   // 点击空白自动收起
+        popup.setOnItemClickListener((parent, view, which, id) -> {
+            int next = limits[which];
+            JSONObject o = new JSONObject();
+            try { o.put("t", "room_set_limit"); o.put("limit", next); }
+            catch (Exception ignored) { }
+            Net.get().send(o);
+            toast("已申请切换为 " + next + " 人局，请稍候");
+            popup.dismiss();
+        });
+        popup.show();
+    }
+
+    private void updateMicButton() {
+        if (btnMic == null) return;
+        btnMic.setImageResource(micOn ? android.R.drawable.ic_btn_speak_now
+                : android.R.drawable.ic_delete);
+    }
+
+    private void rebuildSeats() {
+        FrameLayout stage = findViewById(R.id.seatStage);
+        for (int i = 0; i < MAX_SEATS; i++) if (seats[i] != null) stage.removeView(seats[i]);
+        buildSeats();
+    }
+
     private void buildSeats() {
         FrameLayout stage = findViewById(R.id.seatStage);
-        int sw = dp(56), sh = dp(78);
-        for (int i = 0; i < 9; i++) {
+        int sw = seatLimit >= 11 ? dp(54) : dp(66);
+        int sh = seatLimit >= 11 ? dp(70) : dp(82);
+        for (int i = 0; i < MAX_SEATS; i++) {
             View v = LayoutInflater.from(this).inflate(R.layout.ww_seat, null, false);
+            v.setVisibility(i < seatLimit ? View.VISIBLE : View.GONE);
             // 先用居中占位，等舞台测量完成后按实际宽高摆椭圆（避免小屏座位跑出屏幕）
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(sw, sh);
             lp.gravity = Gravity.CENTER;
@@ -509,6 +728,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             roleBadges[i] = v.findViewById(R.id.seatRole);
             crowns[i] = v.findViewById(R.id.seatCrown);
             mics[i] = v.findViewById(R.id.seatMic);
+            emotions[i] = v.findViewById(R.id.seatEmotion);
             rings[i] = v.findViewById(R.id.seatSpeakRing);
             badges[i].setText(String.valueOf(i + 1));
             resetSeat(i);
@@ -529,6 +749,16 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                         Net.get().send(e);
                         promptDeadline = 0;
                         txtCountdown.setText("");
+                    } else if ("badge_vote".equals(act) || "badge_transfer".equals(act)) {
+                        JSONObject e = new JSONObject();
+                        try {
+                            e.put("t", "ww_badge_action");
+                            e.put("act", "badge_vote".equals(act) ? "vote" : "transfer");
+                            e.put("target", tid);
+                        } catch (Exception ignored) { }
+                        Net.get().send(e);
+                        promptDeadline = 0;
+                        txtCountdown.setText("");
                     } else {
                         sendAction(act, tid);
                     }
@@ -542,30 +772,43 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                         ? (String) avatars[pos].getTag() : null;
                 JSONObject o = new JSONObject();
                 try {
-                    if (holder != null && holder.equals(myId)) o.put("t", "room_leave_seat");
+                    if (holder != null && isMyUserToken(holder)) o.put("t", "room_leave_seat");
                     else { o.put("t", "room_take_seat"); o.put("seat", pos + 1); }
                 } catch (Exception ignored) { }
                 Net.get().send(o);
             });
             stage.addView(v);
         }
-        // 测量完成后按容器真实宽高计算椭圆半径，保证 9 个座位完整落在屏幕内
+        // 测量完成后按容器真实宽高计算椭圆半径，保证座位完整落在屏幕内
         stage.post(() -> layoutSeats(stage, sw, sh));
     }
 
-    /** 按舞台实际尺寸摆放 9 人椭圆：半径留足边距，任何屏幕都不裁切座位 */
+    /** 6~12 名玩家均匀环绕中心显示板：座位完整可见、名字不截断、不压中心圆 */
     private void layoutSeats(FrameLayout stage, int sw, int sh) {
         int w = stage.getWidth(), h = stage.getHeight();
         if (w <= 0 || h <= 0) return;
-        // 半径 = 半宽/半高 - 座位自身尺寸 - 安全边距，确保最外侧座位完整可见
-        int rx = Math.max(dp(70), w / 2 - sw - dp(10));
-        int ry = Math.max(dp(96), h / 2 - sh - dp(8));
-        for (int i = 0; i < 9; i++) {
-            if (seats[i] == null) continue;
+        // 半径按舞台实际尺寸算，尽量外扩让座位贴近桌沿、离开中心圆盘，同时不出屏。
+        // gravity=CENTER 时 leftMargin/topMargin 是相对中心的偏移，不能再减 sw/2。
+        int rx = Math.max(dp(80), w / 2 - sw / 2 - dp(2));
+        int ry = Math.max(dp(70), h / 2 - sh / 2 - dp(2));
+        int r = Math.min(rx, ry); // 强制正圆：横竖半径相同
+        // 显示板 3 倍放大，但不能压住座位：按座位内沿收敛到最大可用直径。
+        int boardSize = Math.min(dp(288), Math.max(dp(160), 2 * (r - sh / 2 - dp(2))));
+        if (centerBoard != null) {
+            centerBoard.setLayoutParams(new FrameLayout.LayoutParams(boardSize, boardSize, Gravity.CENTER));
+        }
+        if (txtTableInfo != null) {
+            txtTableInfo.setLayoutParams(new FrameLayout.LayoutParams(boardSize, boardSize, Gravity.CENTER));
+        }
+        // 正圆桌视觉：顶部留空作主持位，n 名玩家以 360/n 度间隔均匀围坐。
+        double step = 360.0 / Math.max(1, seatLimit);
+        for (int i = 0; i < MAX_SEATS; i++) {
+            if (seats[i] == null || i >= seatLimit) continue;
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) seats[i].getLayoutParams();
-            double a = Math.toRadians(-90 + i * 40);
-            lp.leftMargin = (int) Math.round(Math.cos(a) * rx - sw / 2f);
-            lp.topMargin = (int) Math.round(Math.sin(a) * ry - sh / 2f);
+            lp.gravity = Gravity.CENTER;
+            double a = Math.toRadians(-90 + (i + 1) * step);
+            lp.leftMargin = (int) Math.round(Math.cos(a) * r);
+            lp.topMargin = (int) Math.round(Math.sin(a) * r);
             seats[i].setLayoutParams(lp);
         }
     }
@@ -584,13 +827,46 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         avatars[i].setTag(null);
         crowns[i].setVisibility(View.GONE);
         mics[i].setVisibility(View.GONE);
+        emotions[i].setVisibility(View.GONE);
+        emotions[i].setText("");
+        seatEmotionIds[i] = null;
+        seatEmotionUntil[i] = 0L;
         roleBadges[i].setVisibility(View.GONE);
         roleBadges[i].setText("");
+        badgeFlags[i] = false;
+        aliveFlags[i] = false;
         SpeakRing.set(rings[i], speaking[i]);
     }
 
+    private void bindSeatEmotion(int i) {
+        if (emotions[i] == null) return;
+        String id = seatEmotionIds[i];
+        if (!TextUtils.isEmpty(id) && seatEmotionUntil[i] > System.currentTimeMillis()) {
+            emotions[i].setText(SeatEmotion.emoji(id));
+            emotions[i].setContentDescription(SeatEmotion.label(id));
+            emotions[i].setVisibility(View.VISIBLE);
+        } else {
+            emotions[i].setText("");
+            emotions[i].setVisibility(View.GONE);
+        }
+    }
+
+    private void scheduleSeatEmotionClear(final int idx, final String uid, final long until) {
+        long delay = Math.max(80L, until - System.currentTimeMillis() + 40L);
+        handler.postDelayed(() -> {
+            if (idx < 0 || idx >= seatLimit) return;
+            Object tag = avatars[idx].getTag();
+            if (uid.equals(tag instanceof String ? (String) tag : "")
+                    && seatEmotionUntil[idx] == until && System.currentTimeMillis() >= until) {
+                seatEmotionIds[idx] = null;
+                seatEmotionUntil[idx] = 0L;
+                bindSeatEmotion(idx);
+            }
+        }, delay);
+    }
+
     private void clearSpeakingRings() {
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             speaking[i] = false;
             SpeakRing.clear(rings[i]);
         }
@@ -620,13 +896,95 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             selectedGift = pos;
             ((ArrayAdapter<?>) gridGifts.getAdapter()).notifyDataSetChanged();
         });
+        updateGiftTargetButton();
+    }
+
+    /** 礼物面板顶部的“送给谁”按钮：空=全场，否则显示目标昵称 */
+    private void updateGiftTargetButton() {
+        View b = findViewById(R.id.btnGiftTarget);
+        if (!(b instanceof TextView)) return;
+        String label = "全场";
+        if (!TextUtils.isEmpty(selectedGiftTo)) {
+            String nm = nameOfId(selectedGiftTo);
+            int seat = seatOfId(selectedGiftTo);
+            label = (seat > 0 ? seat + "号 " : "") + (TextUtils.isEmpty(nm) ? "玩家" : nm);
+        }
+        ((TextView) b).setText("送给：" + label + " ▾");
+    }
+
+    private String nameOfId(String id) {
+        JSONArray[] arrs = {lastPlayers, lastSeats, lastRoomMembers};
+        for (JSONArray arr : arrs) {
+            if (arr == null) continue;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && id.equals(publicToken(o))) return o.optString("name", "");
+            }
+        }
+        return "";
+    }
+
+    /** 选送礼对象：优先房间全体成员（含未上座者），退回座位快照 */
+    private void showGiftTargetPicker() {
+        final ArrayList<String> names = new ArrayList<>();
+        final ArrayList<String> ids = new ArrayList<>();
+        names.add("全场（房间所有人）");
+        ids.add("");
+        JSONArray source = (lastRoomMembers != null && lastRoomMembers.length() > 0)
+                ? lastRoomMembers : lastPlayers;
+        if (source != null) {
+            for (int i = 0; i < source.length(); i++) {
+                JSONObject p = source.optJSONObject(i);
+                if (p == null) continue;
+                String id = publicToken(p);
+                if (TextUtils.isEmpty(id) || isMyUserToken(id)) continue;
+                int seat = seatOfId(id);
+                String nm = p.optString("name", "玩家");
+                names.add((seat > 0 ? seat + "号 " : "") + nm);
+                ids.add(id);
+            }
+        }
+        if (names.size() == 1) { toast("房间里暂时没有其他人，先邀请几位玩家吧"); return; }
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("这份礼物送给谁")
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    selectedGiftTo = ids.get(which);
+                    updateGiftTargetButton();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    /** 上座后 30 秒未准备自动离座（准备阶段） */
+    private Runnable autoLeaveTask;
+    private void cancelAutoLeave() {
+        if (autoLeaveTask != null) { handler.removeCallbacks(autoLeaveTask); autoLeaveTask = null; }
+    }
+    private void scheduleAutoLeave() {
+        cancelAutoLeave();
+        if (!"lobby".equals(phase) || ready || mySeat <= 0) return;
+        autoLeaveTask = () -> {
+            if ("lobby".equals(phase) && !ready && mySeat > 0) {
+                send("room_leave_seat", null);
+                toast("30 秒未准备，已自动离开座位");
+                mySeat = -1;
+            }
+            autoLeaveTask = null;
+        };
+        handler.postDelayed(autoLeaveTask, 30000);
     }
 
     private void toggleReady() {
         ready = !ready;
         btnReady.setText(ready ? "已准备" : "准备");
         btnReady.setBackgroundResource(ready ? R.drawable.ww_ready_done : R.drawable.ww_ready_btn);
-        send("ww_ready", null);
+        // 必须带 ready 布尔值，否则服务端 m.ready!==false 永远视为准备，无法取消
+        JSONObject o = new JSONObject();
+        try { o.put("ready", ready); } catch (Exception ignored) { }
+        send("ww_ready", o);
+        if (ready) cancelAutoLeave(); else scheduleAutoLeave();
     }
 
     private void send(String type, JSONObject extra) {
@@ -656,7 +1014,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     private void pulseRingByName(String speaker) {
         if (TextUtils.isEmpty(speaker)) return;
         int target = -1;
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             TextView nm = names[i];
             if (nm != null && speaker.equals(nm.getText().toString())) { target = i; break; }
         }
@@ -668,14 +1026,83 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         });
     }
 
-    /** 按昵称查座位号（1~9），找不到返回 0 */
+    /** 按昵称查座位号（1~seatLimit），找不到返回 0 */
     private int seatNoOfName(String speaker) {
         if (TextUtils.isEmpty(speaker)) return 0;
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             TextView nm = names[i];
             if (nm != null && speaker.equals(nm.getText().toString())) return i + 1;
         }
         return 0;
+    }
+
+    /** 按玩家 id 查座位号（1~seatLimit），找不到返回 0 */
+    private int seatOfId(String pid) {
+        if (TextUtils.isEmpty(pid) || lastPlayers == null) return 0;
+        for (int i = 0; i < lastPlayers.length(); i++) {
+            JSONObject p = lastPlayers.optJSONObject(i);
+            if (p != null && pid.equals(publicToken(p))) return p.optInt("seat", 0);
+        }
+        return 0;
+    }
+
+    /** 把一轮票型聚合入历史文本（含警徽票/放逐票），供「票型记录」回看 */
+    private void appendVoteHistory(String kind, JSONArray detail, String result) {
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        if (detail != null) {
+            for (int i = 0; i < detail.length(); i++) {
+                JSONObject d = detail.optJSONObject(i);
+                if (d == null) continue;
+                String target = d.optString("target", "弃票");
+                String voter = d.optString("name", "?");
+                List<String> list = groups.get(target);
+                if (list == null) { list = new ArrayList<>(); groups.put(target, list); }
+                list.add(voter);
+            }
+        }
+        voteHistoryText.append("【第 ").append(lastPhaseDay).append(" 天 · ")
+                .append(kind).append("】\n");
+        for (Map.Entry<String, List<String>> e : groups.entrySet()) {
+            voteHistoryText.append("  ").append(e.getKey()).append(" ← ")
+                    .append(TextUtils.join("、", e.getValue())).append("\n");
+        }
+        if (!TextUtils.isEmpty(result)) voteHistoryText.append("  结果：").append(result).append("\n");
+        voteHistoryText.append("\n");
+    }
+
+    /** 用服务端权威 history 重建票型回看（含警徽票与放逐票） */
+    private void rebuildVoteHistory(JSONArray history) {
+        voteHistoryText.setLength(0);
+        if (history == null) return;
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject h = history.optJSONObject(i);
+            if (h == null) continue;
+            int day = h.optInt("day");
+            String kind = "badge".equals(h.optString("kind")) ? "警徽票" : "放逐票";
+            appendVoteHistoryAt(day, kind, h.optJSONArray("detail"), h.optString("result"));
+        }
+    }
+
+    private void appendVoteHistoryAt(int day, String kind, JSONArray detail, String result) {
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        if (detail != null) {
+            for (int i = 0; i < detail.length(); i++) {
+                JSONObject d = detail.optJSONObject(i);
+                if (d == null) continue;
+                String target = d.optString("target", "弃票");
+                String voter = d.optString("name", "?");
+                List<String> list = groups.get(target);
+                if (list == null) { list = new ArrayList<>(); groups.put(target, list); }
+                list.add(voter);
+            }
+        }
+        voteHistoryText.append("【第 ").append(day).append(" 天 · ").append(kind).append("】\n");
+        for (Map.Entry<String, List<String>> e : groups.entrySet()) {
+            voteHistoryText.append("  ").append(e.getKey()).append(" ← ")
+                    .append(TextUtils.join("、", e.getValue())).append("\n");
+        }
+        if (!TextUtils.isEmpty(result)) voteHistoryText.append("  结果：").append(result).append("\n");
+        voteHistoryText.append("\n");
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
@@ -698,15 +1125,59 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     fxOverlayGlobal.showBarrage(m.optString("text", "全服飘屏：送出大额礼物"));
                     addChat("📢 " + m.optString("text"));
                     break;
+                case "ww_badge": {
+                    String step = m.optString("step");
+                    String holder = m.optString("holderName");
+                    // 警上/警下名单：signups 是 {id: true/false}，映射成座位显示在中间显示板
+                    JSONObject signups = m.optJSONObject("signups");
+                    if (signups != null) {
+                        Arrays.fill(badgeOnSeat, false);
+                        Arrays.fill(badgeOffSeat, false);
+                        badgeSignupKnown = true;
+                        java.util.Iterator<String> it = signups.keys();
+                        while (it.hasNext()) {
+                            String pid = it.next();
+                            int seat = seatOfId(pid);
+                            if (seat < 1 || seat > seatLimit) continue;
+                            if (signups.optBoolean(pid)) badgeOnSeat[seat - 1] = true;
+                            else badgeOffSeat[seat - 1] = true;
+                        }
+                        refreshTableAndAlive(lastPhaseDay);
+                        updateSeats(lastPlayers, lastSeats, phase);
+                    }
+                    // 警徽票实时票型
+                    if ("vote_progress".equals(step)) {
+                        badgeVoteCount = m.optInt("count");
+                        JSONObject ballot = m.optJSONObject("ballot");
+                        if (ballot != null) badgeVoteLine = ballot.optString("line", "");
+                        refreshTableAndAlive(lastPhaseDay);
+                    }
+                    if ("done".equals(step)) {
+                        addChat(TextUtils.isEmpty(holder) ? "🛡 本局无警长"
+                                : "🛡 " + holder + " 当选警长");
+                        playFx("警长", "🛡");
+                        // 警徽票型进历史（若本轮有投票）
+                        JSONArray bdetail = m.optJSONArray("detail");
+                        if (bdetail != null && bdetail.length() > 0) {
+                            appendVoteHistory("警徽票", bdetail, holder);
+                        }
+                        badgeVoteLine = "";
+                    }
+                    break;
+                }
+                case "chat":
+                    // 开局前的房间闲聊走统一 chat 协议；游戏内发言才走 ww_speak。
+                    addChat("💬 " + m.optString("from", "玩家") + "：" + m.optString("text"));
+                    break;
                 case "voice_state": {
                     String ch = m.optString("channel", "room");
                     boolean on = m.optBoolean("on");
-                    String uid = m.optString("uid");
+                    String uid = m.optString("publicId", m.optString("uid"));
                     // 夜间只显示狼人私密频道光圈；天亮只显示公麦光圈
                     if ("wolf".equals(ch) && (!"night".equals(phase)
                             || !"werewolf".equals(myRole))) break;
                     if ("room".equals(ch) && "night".equals(phase)) break;
-                    for (int i = 0; i < 9; i++) {
+                    for (int i = 0; i < seatLimit; i++) {
                         if (uid.equals(avatars[i].getTag())) {
                             speaking[i] = on;
                             SpeakRing.set(rings[i], on);
@@ -717,12 +1188,17 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                 }
                 case "ww_state":
                 case "ww_seats":
+                    String wireHost = m.optString("hostPublicId", m.optString("host"));
+                    if (!TextUtils.isEmpty(wireHost)) {
+                        hostId = wireHost;
+                        isHost = isMyUserToken(wireHost);
+                    }
                     updateSeats(m.optJSONArray("players"), m.optJSONArray("seats"),
                             m.optString("phase", phase));
                     break;
                 case "ww_ready": {
-                    String id = m.optString("id");
-                    if (id.equals(myId)) {
+                    String id = m.optString("publicId", m.optString("id"));
+                    if (isMyUserToken(id)) {
                         ready = m.optBoolean("ready");
                         btnReady.setText(ready ? "已准备" : "准备");
                         btnReady.setBackgroundResource(ready ? R.drawable.ww_ready_done : R.drawable.ww_ready_btn);
@@ -730,6 +1206,14 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     break;
                 }
                 case "ww_role": {
+                    // 新一局发身份：清空上一局的信息中心，避免残留上局的上警/票型
+                    voteHistoryText.setLength(0);
+                    speechOrderText = ""; currentSpeakerSeat = -1;
+                    liveVoteLine = ""; liveVoteTally = ""; liveVoteCount = 0; liveVoteTotal = 0;
+                    badgeVoteLine = ""; badgeVoteCount = 0;
+                    badgeSignupKnown = false;
+                    Arrays.fill(badgeOnSeat, false); Arrays.fill(badgeOffSeat, false);
+                    badgeSignupDay = 0;
                     myRole = m.optString("role");
                     mySeat = m.optInt("seat", -1);
                     txtMyRole.setText(roleName(myRole));
@@ -749,6 +1233,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                         myRoleCard.setVisibility(View.VISIBLE);
                     }
                     addChat("🎭 你的身份是【" + roleName(myRole) + "】，请守住秘密。");
+                    // 只显示与本人身份匹配的功能面板，其余身份区块永不露出
+                    applyIdentityVisibility();
                     showRoleCard(myRole, m.optString("desc"));
                     updateSeats(m.optJSONArray("players"), m.optJSONArray("seats"), phase);
                     break;
@@ -773,11 +1259,15 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                         }
                     }
                     addChat(sb.toString());
+                    TextView matesView = findViewById(R.id.wolfMates);
+                    if (matesView != null) matesView.setText(sb.toString());
                     if ("night".equals(phase)) connectWolfVoice();
                     break;
                 }
                 case "ww_wolf_chat": {
-                    String line = "🐺【密语】" + m.optString("from") + "：" + m.optString("text");
+                    String line = "🐺 " + m.optString("from") + "：" + m.optString("text");
+                    TextView log = findViewById(R.id.wolfChatLog);
+                    if (log != null) log.append(line + "\n");
                     wolfChat.append(line + "\n");
                     wolfScroll.post(() -> wolfScroll.fullScroll(View.FOCUS_DOWN));
                     // 绝不 TTS 朗读：旁边的人可能听见
@@ -788,10 +1278,54 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     voice.onSignal(m.optString("from"), m.optJSONObject("data"), ch);
                     break;
                 }
-                case "room_members":
+                case "seat_emotion": {
+                    int seat = m.optInt("seat", 0);
+                    String uid = m.optString("publicId", m.optString("uid", ""));
+                    String id = m.optString("id", "");
+                    if (seat >= 1 && seat <= seatLimit && uid.equals(avatars[seat - 1].getTag())
+                            && !TextUtils.isEmpty(SeatEmotion.emoji(id))) {
+                        int idx = seat - 1;
+                        seatEmotionIds[idx] = id;
+                        seatEmotionUntil[idx] = Math.max(System.currentTimeMillis() + 300,
+                                m.optLong("until", System.currentTimeMillis() + 3200));
+                        bindSeatEmotion(idx);
+                        scheduleSeatEmotionClear(idx, uid, seatEmotionUntil[idx]);
+                    }
+                    break;
+                }
+                case "room_members": {
+                    // 服务端在资料变更时主动推成员卡：必须用它修补快照，
+                    // 不能拿旧的 lastSeats 原样回放，否则座位还是旧头像/旧昵称。
+                    JSONArray mm = m.optJSONArray("members");
+                    if (mm != null) {
+                        lastRoomMembers = mm;
+                        for (int i = 0; i < mm.length(); i++) patchProfileSnapshot(mm.optJSONObject(i));
+                        updateSeats(lastPlayers, lastSeats, phase);
+                        updateGiftTargetButton();
+                    }
+                    break;
+                }
                 case "profile": {
-                    // 头像变更即时反映到座位；全局缓存已由网络层登记
+                    patchProfileSnapshot(m);
                     updateSeats(lastPlayers, lastSeats, phase);
+                    break;
+                }
+                case "voice_seat_off": {
+                    // 房主禁麦 / 踢下座：立刻停推流，别让"禁麦"只写在座位上
+                    micOn = false;
+                    ZegoAudio.get(WerewolfActivity.this).setMicEnabled(false);
+                    updateMicButton();
+                    toast("你已被房主禁麦");
+                    break;
+                }
+                case "room_host_changed": {
+                    String newHost = m.optString("hostPublicId", m.optString("host"));
+                    if (!TextUtils.isEmpty(newHost)) {
+                        hostId = newHost;
+                        isHost = isMyUserToken(newHost);
+                        updateControls();
+                        updateSeats(lastPlayers, lastSeats, phase);
+                    }
                     break;
                 }
                 case "ww_phase":
@@ -817,6 +1351,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     String kind = m.optString("kind");
                     String text = m.optString("text");
                     String prefix = "lastword".equals(kind) ? "💬 【遗言】" :
+                            "badge".equals(kind) ? "🛡 【警上】" :
                             "system".equals(kind) ? "" : "🗣 ";
                     String from = m.optString("from");
                     addChat(prefix + from + "：" + text);
@@ -835,16 +1370,43 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                         // 保证「谁在说话」对玩家可见（真人仍走权威 voice_state）。
                         pulseRingByName(from);
                         // 设计稿「上一句发言」药丸：发言者 + 内容 + 座号
+                        int seatNo = m.optInt("seat", seatNoOfName(from));
                         if (lastSpeechPill != null) {
                             txtLastSpeech.setText(from + "：" + text);
-                            int seatNo = seatNoOfName(from);
                             txtLastSpeechNo.setText(seatNo > 0 ? seatNo + " 号" : "");
                             lastSpeechPill.setVisibility(View.VISIBLE);
+                        }
+                        // 信息中心：谁正在发言（发言阶段/竞选发言阶段）
+                        if (("speech".equals(phase) || "badge_speech".equals(phase))
+                                && seatNo > 0) {
+                            currentSpeakerSeat = seatNo;
+                            refreshTableAndAlive(lastPhaseDay);
                         }
                     }
                     break;
                 }
+                case "ww_vote_progress": {
+                    // 放逐票型实时上屏：谁投了谁 + 票数统计
+                    liveVoteCount = m.optInt("count");
+                    liveVoteTotal = m.optInt("total");
+                    JSONObject ballot = m.optJSONObject("ballot");
+                    if (ballot != null) {
+                        liveVoteLine = ballot.optString("line", "");
+                        liveVoteTally = ballot.optString("tally", "");
+                    }
+                    voteCount = liveVoteCount;
+                    refreshTableAndAlive(lastPhaseDay);
+                    break;
+                }
                 case "room_seats": {
+                    int newLimit = m.optInt("seatLimit", seatLimit);
+                    if (newLimit != seatLimit && newLimit >= 6 && newLimit <= MAX_SEATS) {
+                        seatLimit = newLimit;
+                        updateSeatLimitButton();
+                        rebuildSeats();
+                        updateSeats(lastPlayers, m.optJSONArray("seats"), phase);
+                        break;
+                    }
                     JSONArray seatsArr = m.optJSONArray("seats");
                     if (seatsArr != null) updateSeats(null, seatsArr, phase);
                     break;
@@ -880,34 +1442,116 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     }
 
     /**
-     * 设计稿圆盘三行：小字「第 N 天」/ 大字「8 人」/ 小字「存活」；
-     * 同步顶栏存活标签与公告栏阶段图标（☀ 天亮 / 🌙 夜晚 / 🗳 投票 / 🎙 发言）
+     * 中间显示板 = 信息中心：把底层裁判状态翻译成玩家看得见的指示。
+     * 分阶段展示：上警/警下名单、轮到谁发言、实时票型、放逐结果。
+     */
+    private CharSequence buildBoardText(boolean lobby, int alive, int day) {
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        String head, big, tail = "", detail = "";
+
+        if (lobby) {
+            head = "🎙 等待开局"; big = String.valueOf(alive); tail = seatLimit + " 人局 · 点开始补 AI";
+        } else if ("badge".equals(phase)) {
+            // 警上报名：列出谁上警、谁警下（玩家最关心的第一手信息）
+            String on = seatsLine(badgeOnSeat), off = seatsLine(badgeOffSeat);
+            int onN = countBool(badgeOnSeat), offN = countBool(badgeOffSeat);
+            head = "🛡 警长竞选 · 上警报名";
+            big = onN + " 人上警";
+            detail = "警上：" + (TextUtils.isEmpty(on) ? "—" : on)
+                    + "\n警下：" + (TextUtils.isEmpty(off) ? "—" : off)
+                    + "\n" + (badgeSignupKnown ? "已报名 " + (onN + offN) + "/" + alive : "等待报名…");
+            tail = "警长末位发言 · 1.5 票";
+        } else if ("badge_speech".equals(phase)) {
+            head = "🗣 竞选发言";
+            big = currentSpeakerSeat > 0 ? currentSpeakerSeat + " 号发言中" : "候选人发言";
+            detail = "候选人：" + (TextUtils.isEmpty(seatsLine(badgeOnSeat)) ? "—" : seatsLine(badgeOnSeat))
+                    + "\n按顺序竞选，其他人听";
+            tail = "结束后投警徽票";
+        } else if ("badge_vote".equals(phase)) {
+            head = "🛡 警徽投票";
+            big = badgeVoteCount + "/" + countAlive();
+            detail = TextUtils.isEmpty(badgeVoteLine) ? "候选人不能投票 · 点座位投票"
+                    : "票型：" + badgeVoteLine;
+            tail = "已投 · 警长 1.5 票";
+        } else if ("badge_transfer".equals(phase)) {
+            head = "🛡 警徽移交"; big = "移交"; detail = "现任警长选择继承人或撕徽"; tail = "等待警长操作";
+        } else if ("vote".equals(phase)) {
+            head = "🗳 放逐投票 · 第" + day + "天";
+            big = liveVoteCount + "/" + Math.max(1, liveVoteTotal);
+            detail = TextUtils.isEmpty(liveVoteLine) ? "点座位投票 · 可弃票"
+                    : "票型：" + liveVoteLine + (TextUtils.isEmpty(liveVoteTally) ? "" : "\n" + liveVoteTally);
+            tail = "已投票 · 票型实时公开";
+        } else if ("exiled".equals(phase)) {
+            head = "🗳 放逐结果 · 第" + day + "天";
+            big = TextUtils.isEmpty(liveVoteTally) ? "已开票" : liveVoteTally;
+            detail = TextUtils.isEmpty(liveVoteLine) ? "本轮投票已结算" : "票型：" + liveVoteLine;
+            tail = "点下方 📋 看历史票型";
+        } else if ("speech".equals(phase)) {
+            head = "🎙 发言 · 第" + day + "天";
+            big = currentSpeakerSeat > 0 ? currentSpeakerSeat + " 号发言中" : "自由发言";
+            detail = TextUtils.isEmpty(speechOrderText) ? "依次发言 · 点输入框发言"
+                    : "顺序：" + speechOrderText;
+            tail = alive + " 人存活 · 狼人可自爆";
+        } else if ("night".equals(phase)) {
+            head = "🌙 第" + day + "夜"; big = "天黑"; detail = "请闭眼 · 身份行动中"; tail = alive + " 人存活";
+        } else if ("dawn".equals(phase)) {
+            head = "☀ 第" + day + "天天亮"; big = String.valueOf(alive); detail = "请睁眼 · 昨晚结果见公告"; tail = "人存活";
+        } else if ("gameover".equals(phase)) {
+            head = "🏁 终局"; big = String.valueOf(alive); detail = "身份已揭晓 · 点 📋 看全部票型"; tail = "人存活";
+        } else {
+            head = stageLabel(phase); big = String.valueOf(alive); detail = ""; tail = "人存活";
+        }
+
+        sb.append(head).append("\n");
+        int bigStart = sb.length();
+        sb.append(big);
+        sb.setSpan(new android.text.style.RelativeSizeSpan(2.1f), bigStart, sb.length(), 0);
+        sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF2DE2A8), bigStart, sb.length(), 0);
+        sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bigStart, sb.length(), 0);
+        if (!TextUtils.isEmpty(detail)) sb.append("\n").append(detail);
+        if (!TextUtils.isEmpty(tail)) sb.append("\n").append(tail);
+        return sb;
+    }
+
+    /** 把布尔座位数组拼成「3、5、7 号」 */
+    private String seatsLine(boolean[] flags) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < seatLimit; i++) {
+            if (!flags[i]) continue;
+            if (s.length() > 0) s.append("、");
+            s.append(i + 1);
+        }
+        return s.length() > 0 ? s.append(" 号").toString() : "";
+    }
+
+    private int countBool(boolean[] flags) {
+        int n = 0;
+        for (int i = 0; i < seatLimit; i++) if (flags[i]) n++;
+        return n;
+    }
+
+    /**
+     * 设计稿圆盘三行：同步顶栏存活标签与阶段图标（☀ 天亮 / 🌙 夜晚 / 🗳 投票 / 🎙 发言）
      */
     private void refreshTableAndAlive(int day) {
         boolean lobby = "lobby".equals(phase);
         int alive = lobby ? countSeated() : countAlive();
+        // 等待玩家入房时不显示空心大圆盘，避免把标准房做成“凑人数验收房”。
+        // 真正开局后才显示阶段/发言/投票信息板，中心区域服务于游戏而不是装饰。
+        if (centerBoard != null) centerBoard.setVisibility(lobby ? View.GONE : View.VISIBLE);
         if (txtTableInfo != null) {
-            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-            String head = lobby ? "等待开局" : "第 " + day + " " + stageLabel(phase);
-            sb.append(head);
-            sb.append("\n");
-            int bigStart = sb.length();
-            sb.append(String.valueOf(alive));
-            sb.setSpan(new android.text.style.RelativeSizeSpan(2.8f), bigStart, sb.length(), 0);
-            sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF2DE2A8), bigStart, sb.length(), 0);
-            sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bigStart, sb.length(), 0);
-            sb.append(" 人");
-            sb.setSpan(new android.text.style.RelativeSizeSpan(1.1f), bigStart + String.valueOf(alive).length(),
-                    sb.length(), 0);
-            sb.append("\n").append(lobby ? "坐满 9 人开局" : "存活");
-            txtTableInfo.setText(sb);
+            txtTableInfo.setText(buildBoardText(lobby, alive, day));
         }
         if (txtAliveTag != null) txtAliveTag.setText(alive + " 人存活");
         if (txtPhaseIcon != null) {
             String icon;
             switch (phase) {
                 case "night": icon = "🌙"; break;
-                case "vote": icon = "🗳"; break;
+                case "vote":
+            case "badge_vote": icon = "🗳"; break;
+            case "badge":
+            case "badge_speech":
+            case "badge_transfer": icon = "🛡"; break;
                 case "speech": icon = "🎙"; break;
                 case "dawn": icon = "☀"; break;
                 case "gameover": icon = "🏁"; break;
@@ -923,6 +1567,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             case "night": return "夜";
             case "day": return "天";
             case "vote": return "投票";
+            case "badge": case "badge_speech": case "badge_vote": case "badge_transfer": return "警长";
             case "speech": return "发言";
             case "gameover": return "终局";
             case "lobby": return "局";
@@ -932,23 +1577,66 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
 
     private int countSeated() {
         int n = 0;
-        for (int i = 0; i < 9; i++) if (avatars[i] != null && avatars[i].getTag() != null) n++;
+        for (int i = 0; i < seatLimit; i++) if (avatars[i] != null && avatars[i].getTag() != null) n++;
         return n;
     }
 
     private int countAlive() {
         int n = 0;
-        for (int i = 0; i < 9; i++) if (aliveFlags[i]) n++;
+        for (int i = 0; i < seatLimit; i++) if (aliveFlags[i]) n++;
         return n;
+    }
+
+    /** 从 ww_badge 的候选人 id 列表生成可按座位点击的目标数组 */
+    private JSONArray badgeTargets(JSONObject m) {
+        JSONArray out = new JSONArray();
+        JSONObject badge = m.optJSONObject("badge");
+        JSONArray ids = badge == null ? null : badge.optJSONArray("candidates");
+        if (ids == null || lastPlayers == null) return out;
+        for (int i = 0; i < ids.length(); i++) {
+            String id = ids.optString(i);
+            for (int k = 0; k < lastPlayers.length(); k++) {
+                JSONObject p = lastPlayers.optJSONObject(k);
+                if (p != null && id.equals(publicToken(p))) { out.put(p); break; }
+            }
+        }
+        return out;
+    }
+
+    private void showBadgeSignupDialog(int day) {
+        if (!"lobby".equals(phase) && !"gameover".equals(phase) && badgeSignupDay == day) return;
+        badgeSignupDay = day;
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("警长竞选")
+                .setMessage("是否上警？警长末位发言、投票按 1.5 票计，死后可移交警徽。")
+                .setPositiveButton("上警", (d, w) -> {
+                    JSONObject e = new JSONObject();
+                    try { e.put("t", "ww_badge_action"); e.put("act", "signup"); e.put("signup", true); }
+                    catch (Exception ignored) { }
+                    Net.get().send(e);
+                })
+                .setNegativeButton("不上警", (d, w) -> {
+                    JSONObject e = new JSONObject();
+                    try { e.put("t", "ww_badge_action"); e.put("act", "signup"); e.put("signup", false); }
+                    catch (Exception ignored) { }
+                    Net.get().send(e);
+                })
+                .setCancelable(false)
+                .create();
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
     }
 
     private void handlePhase(JSONObject m) {
         phase = m.optString("phase");
         int day = m.optInt("day");
         lastPhaseDay = day;
+        // 阶段切换先清掉上一段倒计时；发言阶段下面会按服务端 duration 重设。
+        promptDeadline = 0;
+        txtCountdown.setText("");
         refreshTableAndAlive(day);
         dismissPrompt();
-        findViewById(R.id.btnSuicide).setVisibility(View.GONE);
+        if (findViewById(R.id.btnSuicide) != null) findViewById(R.id.btnSuicide).setVisibility(View.GONE);
         if (!"night".equals(phase)) {
             if (wolfVoiceOn) {
                 wolfVoiceOn = false;
@@ -1002,7 +1690,29 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             case "speech": {
                 JSONObject so = m.optJSONObject("speechOrder");
                 String desc = so == null ? "依次发言" : so.optString("text", "依次发言");
+                currentSpeakerSeat = -1; // 新一轮发言，等待第一个人开口
+                speechOrderText = "";
+                liveVoteLine = ""; liveVoteTally = "";
                 txtNotice.setText("第 " + day + " 天 · " + desc);
+                long speechMs = m.optLong("duration", 90000L);
+                promptDeadline = System.currentTimeMillis() + speechMs;
+                txtCountdown.setText((speechMs / 1000) + "s 发言");
+                // 发言顺序只在游戏开始后按服务端随机顺序展示，lobby 不提前泄露
+                View orderStrip = findViewById(R.id.orderStrip);
+                TextView orderText = findViewById(R.id.orderText);
+                if (so != null && so.has("order")) {
+                    org.json.JSONArray ord = so.optJSONArray("order");
+                    if (ord != null && ord.length() > 0) {
+                        StringBuilder sb2 = new StringBuilder();
+                        for (int k = 0; k < ord.length(); k++) {
+                            if (k > 0) sb2.append(" ➔ ");
+                            sb2.append(ord.optInt(k)).append(" 号");
+                        }
+                        if (orderText != null) orderText.setText(sb2.toString());
+                        if (orderStrip != null) orderStrip.setVisibility(View.VISIBLE);
+                        speechOrderText = sb2.toString();
+                    }
+                }
                 if (isHost) btnStart.setText("开始");
                 addChat("📢 " + desc + "；狼人可在投票前自爆。");
                 if (!voice.isMicEnabled()) toast("发言阶段：需要说话请自己点麦克风开麦");
@@ -1012,17 +1722,75 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             case "vote":
                 txtNotice.setText("第 " + day + " 天 · 投票\n🗳 开始投票放逐");
                 voteCount = 0;
+                liveVoteCount = 0; liveVoteTotal = countAlive();
+                liveVoteLine = ""; liveVoteTally = "";
                 refreshVoteCount();
                 if (isHost) btnStart.setText("开票");
                 break;
             case "exiled": {
                 JSONObject ex = m.optJSONObject("exiled");
+                // 放逐票型写入历史 + 中间显示板定格本轮结果
+                JSONArray exDetail = m.optJSONArray("detail");
+                String exName = ex == null ? "平票·无人出局" : ex.optString("name", "无人");
+                // 服务端推来完整历史时以其为准重建（含中途加入/断线重连），否则本地追加
+                JSONArray hist = m.optJSONArray("history");
+                if (hist != null && hist.length() > 0) rebuildVoteHistory(hist);
+                else appendVoteHistory("放逐票", exDetail, exName);
                 txtNotice.setText(ex == null ? "平票 · 无人出局" : "🗳 放逐结果");
                 // 身份留到终局统一公布，这里只显示出局者（旁观者也在看）
                 addChat(ex == null ? "平票或全员弃票，今天无人出局。"
                         : "🗳 " + ex.optString("name") + " 被放逐，身份暂不公布");
                 playFx("白天出局的人", "⛓");
                 showVoteCard(m.optJSONArray("detail"), ex);
+                break;
+            }
+            case "badge":
+                txtNotice.setText("第 " + day + " 天 · 警上报名");
+                addChat("🛡 警长竞选开始，请选择是否上警。");
+                showBadgeSignupDialog(day);
+                break;
+            case "badge_speech":
+                txtNotice.setText("第 " + day + " 天 · 竞选发言");
+                addChat("🗣 候选人开始竞选发言，请在输入框发言。");
+                break;
+            case "badge_vote": {
+                txtNotice.setText("第 " + day + " 天 · 警徽投票");
+                JSONArray cands = badgeTargets(m);
+                bindTargetsBySeat(cands);
+                pendingAct = "badge_vote";
+                pendingSkipMode = "badge_vote";
+                actionBar.setVisibility(View.VISIBLE);
+                witchBar.setVisibility(View.GONE);
+                actionTitle.setText("投警徽票");
+                actionIcon.setText("🛡");
+                actionHint.setText("点击候选人座位投票，候选人本人不能投票");
+                actionSkip.setText("弃票");
+                highlightTargets();
+                break;
+            }
+            case "badge_transfer": {
+                JSONObject badge = m.optJSONObject("badge");
+                boolean isHolder = badge != null && isMyUserToken(badge.optString("holder"));
+                txtNotice.setText("第 " + day + " 天 · 警徽移交");
+                if (isHolder) {
+                    JSONArray alive = new JSONArray();
+                    if (lastPlayers != null) for (int i = 0; i < lastPlayers.length(); i++) {
+                        JSONObject p = lastPlayers.optJSONObject(i);
+                        if (p != null && p.optBoolean("alive") && !isMyUserToken(publicToken(p))) alive.put(p);
+                    }
+                    bindTargetsBySeat(alive);
+                    pendingAct = "badge_transfer";
+                    pendingSkipMode = "badge_transfer";
+                    actionBar.setVisibility(View.VISIBLE);
+                    witchBar.setVisibility(View.GONE);
+                    actionTitle.setText("移交警徽");
+                    actionIcon.setText("🛡");
+                    actionHint.setText("点击存活玩家继承警徽，或撕毁警徽");
+                    actionSkip.setText("撕毁");
+                    highlightTargets();
+                } else {
+                    addChat("🛡 警长正在移交警徽，请稍候。");
+                }
                 break;
             }
             case "gameover": {
@@ -1042,8 +1810,9 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     }
 
     private void showSuicideButtonIfWolf(int day) {
-        findViewById(R.id.btnSuicide).setVisibility(
-                "werewolf".equals(myRole) && !isDead(myId) ? View.VISIBLE : View.GONE);
+        // 自爆按钮只在底部 phaseActions 保留一处（wwExplodeBtn），圆盘里的 btnSuicide 已移除显示
+        View suicide = findViewById(R.id.btnSuicide);
+        if (suicide != null) suicide.setVisibility(View.GONE);
         if ("werewolf".equals(myRole)) txtNotice.setText("第 " + day + " 天 · 发言\n🎙 发言中（狼人可自爆）");
     }
 
@@ -1093,6 +1862,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         if ("kill".equals(act)) return "选择淘汰目标（狼人）";
         if ("vote".equals(act)) return "选择放逐对象";
         if ("hunt".equals(act)) return "选择开枪目标（猎人）";
+        if ("guard".equals(act)) return "选择守护目标（守卫）";
         return hintTitle(act);
     }
 
@@ -1108,12 +1878,12 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             JSONObject t = targets.optJSONObject(i);
             if (t == null) continue;
             int seat = t.optInt("seat", 0);
-            if (seat >= 1 && seat <= 9) targetIdsBySeat[seat - 1] = t.optString("id");
+            if (seat >= 1 && seat <= seatLimit) targetIdsBySeat[seat - 1] = publicToken(t);
         }
     }
 
     private void highlightTargets() {
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             if (seats[i] == null) continue;
             boolean pickable = targetIdsBySeat[i] != null && !targetIdsBySeat[i].isEmpty();
             seats[i].setBackgroundResource(pickable ? R.drawable.ww_seat_target : 0);
@@ -1125,6 +1895,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         if ("kill".equals(act)) return "🔪";
         if ("vote".equals(act)) return "🗳";
         if ("hunt".equals(act)) return "🔫";
+        if ("guard".equals(act)) return "🛡";
         return "👉";
     }
 
@@ -1140,6 +1911,16 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             txtCountdown.setText("");
         } else if ("witch".equals(mode)) {
             witchSkip();
+        } else if ("badge_vote".equals(mode)) {
+            JSONObject e = new JSONObject();
+            try { e.put("t", "ww_badge_action"); e.put("act", "vote"); e.put("target", "skip"); }
+            catch (Exception ignored) { }
+            Net.get().send(e);
+        } else if ("badge_transfer".equals(mode)) {
+            JSONObject e = new JSONObject();
+            try { e.put("t", "ww_badge_action"); e.put("act", "transfer"); e.put("destroy", true); }
+            catch (Exception ignored) { }
+            Net.get().send(e);
         } else if ("lastword".equals(mode)) {
             // 不能只改本地文案：服务端和同局玩家都必须知道死者放弃发言。
             // 走 normal ww_speak 发一条公开标记，服务端广播 kind=lastword，
@@ -1163,7 +1944,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         actionBar.setVisibility(View.GONE);
         witchBar.setVisibility(View.VISIBLE);
         btnWitchSave.setVisibility(mVictimId != null ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < 9; i++) if (seats[i] != null) seats[i].setBackgroundResource(0);
+        for (int i = 0; i < seatLimit; i++) if (seats[i] != null) seats[i].setBackgroundResource(0);
         txtNotice.setText("🧙 " + hint + " · 点一个按钮");
         refreshWaitBar();
     }
@@ -1246,11 +2027,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         findViewById(R.id.popOk).setOnClickListener(v -> hidePopCard());
         popCard.setOnClickListener(v -> hidePopCard());
         voteCard.setOnClickListener(v -> voteCard.setVisibility(View.GONE));
-        findViewById(R.id.voteClose).setOnClickListener(v -> voteCard.setVisibility(View.GONE));
         findViewById(R.id.voteDetail).setOnClickListener(v -> {
             voteDetailOn = !voteDetailOn;
             voteText.setText(voteDetailOn ? voteFull : voteBrief);
-            ((Button) findViewById(R.id.voteDetail)).setText(voteDetailOn ? "收起详情" : "查看详情");
+            ((TextView) findViewById(R.id.voteDetail)).setText(voteDetailOn ? "收起详情" : "查看详情");
         });
         fxOverlay.setOnClickListener(v -> {
             fxSeq++;
@@ -1402,8 +2182,15 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         voteFull = full.toString();
         voteDetailOn = false;
         voteText.setText(voteBrief);
-        ((Button) findViewById(R.id.voteDetail)).setText("查看详情");
+        ((TextView) findViewById(R.id.voteDetail)).setText("查看详情");
         voteCard.setVisibility(View.VISIBLE);
+    }
+
+    /** 票型记录回看：把服务端权威历史以信息卡展示，点关闭回到游戏 */
+    private void showVoteHistory() {
+        String text = voteHistoryText.length() > 0
+                ? voteHistoryText.toString() : "本局还没有产生投票记录。\n\n投票开始后，每一轮「谁投了谁」都会记录在这里，随时可回看。";
+        showCard("📋 票型记录", text);
     }
 
     /** 屏幕内信息卡：身份/规则/终局都用它，点关闭即可 */
@@ -1428,7 +2215,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         Arrays.fill(targetIdsBySeat, null);
         if (actionBar != null) actionBar.setVisibility(View.GONE);
         if (witchBar != null) witchBar.setVisibility(View.GONE);
-        for (int i = 0; i < 9; i++) if (seats[i] != null) seats[i].setBackgroundResource(0);
+        for (int i = 0; i < seatLimit; i++) if (seats[i] != null) seats[i].setBackgroundResource(0);
         refreshWaitBar();
     }
 
@@ -1437,33 +2224,84 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         promptDeadline = 0;
     }
 
+    private String publicToken(JSONObject o) {
+        if (o == null) return "";
+        String publicId = o.optString("publicId", "");
+        return TextUtils.isEmpty(publicId) ? o.optString("id", "") : publicId;
+    }
+
+    private boolean isMyUserToken(String token) {
+        if (TextUtils.isEmpty(token)) return false;
+        return token.equals(myPublicId) || (TextUtils.isEmpty(myPublicId) && token.equals(myId));
+    }
+
+    private boolean sameUserToken(String a, String b) {
+        if (TextUtils.isEmpty(a) || TextUtils.isEmpty(b)) return false;
+        return a.equals(b) || (a.equals(myId) && b.equals(myPublicId))
+                || (a.equals(myPublicId) && b.equals(myId));
+    }
+
     private boolean isDead(String id) {
-        for (int i = 0; i < 9; i++) {
-            if (avatars[i].getTag() instanceof String && avatars[i].getTag().equals(id))
+        for (int i = 0; i < seatLimit; i++) {
+            if (avatars[i].getTag() instanceof String && sameUserToken((String) avatars[i].getTag(), id))
                 return names[i].getText().toString().contains("出局");
         }
         return false;
     }
 
     // ---------------------------------------------------------------- 座位渲染
+    /** 用 profile/room_members 的新资料修补本地快照，避免回放旧头像/旧昵称 */
+    private void patchProfileSnapshot(JSONObject patch) {
+        if (patch == null) return;
+        String id = publicToken(patch);
+        if (TextUtils.isEmpty(id)) return;
+        String name = patch.optString("name", "");
+        String avatar = patch.optString("avatar", "");
+        JSONArray[] snaps = { lastSeats, lastPlayers };
+        try {
+            for (JSONArray snap : snaps) {
+                if (snap == null) continue;
+                for (int i = 0; i < snap.length(); i++) {
+                    JSONObject o = snap.optJSONObject(i);
+                    if (o == null || !id.equals(publicToken(o))) continue;
+                    if (!TextUtils.isEmpty(name)) o.put("name", name);
+                    if (!TextUtils.isEmpty(avatar)) o.put("avatar", avatar);
+                }
+            }
+        } catch (Exception ignored) { }
+        if (isMyUserToken(id)) {
+            if (!TextUtils.isEmpty(name)) {
+                myName = name;
+                Net.get().pendingHello = name;
+                getSharedPreferences("kaimaila", MODE_PRIVATE).edit().putString("name", name).apply();
+            }
+            if (!TextUtils.isEmpty(avatar)) {
+                Net.get().myAvatar = avatar;
+                Avatar.remember(id, avatar);
+            }
+        } else {
+            if (!TextUtils.isEmpty(avatar)) Avatar.remember(id, avatar);
+        }
+    }
+
     private void updateSeats(JSONArray ps, JSONArray seatArr, String ph) {
         if (ps == null && seatArr == null) return;
         // 座位快照刷新不熄灭正在说话的人
-        String[] speakingIds = new String[9];
-        boolean[] speakingFlags = new boolean[9];
-        for (int i = 0; i < 9; i++) {
+        String[] speakingIds = new String[MAX_SEATS];
+        boolean[] speakingFlags = new boolean[MAX_SEATS];
+        for (int i = 0; i < seatLimit; i++) {
             speakingIds[i] = avatars[i].getTag() instanceof String ? (String) avatars[i].getTag() : null;
             speakingFlags[i] = speaking[i];
         }
         if (seatArr != null) lastSeats = seatArr;
         if (ps != null) lastPlayers = ps;
         if (!TextUtils.isEmpty(ph)) phase = ph;
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             // 换座后光圈按玩家 id 重新归属，绝不能留在旧座位上空亮
             speaking[i] = false;
             resetSeat(i);
             if ("lobby".equals(phase) || "gameover".equals(phase))
-                names[i].setText("空位 · 点击上麦");
+                names[i].setText("点击上麦");
         }
         // 麦位占用：房间里的人数可能远多于 9，只有坐上麦位的人参与
         seatedCount = 0;
@@ -1472,23 +2310,38 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             for (int i = 0; i < seatArr.length(); i++) {
                 JSONObject s = seatArr.optJSONObject(i);
                 if (s == null) continue;
-                String id = s.optString("id");
+                String id = publicToken(s);
                 if (TextUtils.isEmpty(id)) continue;
                 int seat = s.optInt("seat", i + 1);
-                if (seat < 1 || seat > 9) continue;
+                if (seat < 1 || seat > seatLimit) continue;
                 int idx = seat - 1;
                 String name = s.optString("name");
                 String av = s.optString("avatar", "");
+                if (isMyUserToken(id)) {
+                    // 自己的资料以本机为准：快照可能是改头像/改名前的旧值
+                    if (!TextUtils.isEmpty(Net.get().myAvatar)) av = Net.get().myAvatar;
+                    if (!TextUtils.isEmpty(myName)) name = myName;
+                }
                 applySeatAvatar(idx, id, name, av);
                 avatars[idx].setTag(id);
-                for (int k = 0; k < 9; k++) {
+                JSONObject emotion = s.optJSONObject("emotion");
+                if (emotion != null && emotion.optLong("until", 0L) > System.currentTimeMillis()) {
+                    String emotionId = emotion.optString("id", "");
+                    if (!TextUtils.isEmpty(SeatEmotion.emoji(emotionId))) {
+                        seatEmotionIds[idx] = emotionId;
+                        seatEmotionUntil[idx] = emotion.optLong("until");
+                        bindSeatEmotion(idx);
+                        scheduleSeatEmotionClear(idx, id, seatEmotionUntil[idx]);
+                    }
+                }
+                for (int k = 0; k < seatLimit; k++) {
                     if (speakingFlags[k] && id.equals(speakingIds[k])) { speaking[idx] = true; break; }
                 }
                 names[idx].setText(name + "（点击下麦）");
                 badges[idx].setText(String.valueOf(seat));
                 seatedCount++;
-                if (seat == 1 && id.equals(myId)) isSeat1 = true;
-                if (id.equals(hostId)) crowns[idx].setVisibility(View.VISIBLE);
+                if (seat == 1 && isMyUserToken(id)) isSeat1 = true;
+                if (sameUserToken(id, hostId)) crowns[idx].setVisibility(View.VISIBLE);
             }
         }
         // 玩家状态覆盖：存活/准备/出局/结算公开身份
@@ -1497,15 +2350,20 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                 JSONObject p = ps.optJSONObject(i);
                 if (p == null) continue;
                 int seat = p.optInt("seat", 0);
-                int idx = seat >= 1 && seat <= 9 ? seat - 1 : -1;
+                int idx = seat >= 1 && seat <= seatLimit ? seat - 1 : -1;
                 if (idx < 0) continue;
-                String id = p.optString("id"), name = p.optString("name");
+                String id = publicToken(p), name = p.optString("name");
                 boolean alive = p.optBoolean("alive", true);
                 aliveFlags[idx] = alive;
-                boolean isHostSeat = p.optBoolean("isHost") || id.equals(hostId);
+                badgeFlags[idx] = p.optBoolean("isBadge");
+                boolean isHostSeat = p.optBoolean("isHost") || sameUserToken(id, hostId);
                 boolean isReady = p.optBoolean("ready");
                 // 头像保持全局一致；真人用服务端头像，AI 用稳定彩色角色头像
                 String av = p.optString("avatar", "");
+                if (isMyUserToken(id)) {
+                    if (!TextUtils.isEmpty(Net.get().myAvatar)) av = Net.get().myAvatar;
+                    if (!TextUtils.isEmpty(myName)) name = myName;
+                }
                 applySeatAvatar(idx, id, name, av);
                 avatars[idx].setTag(id);
                 names[idx].setText(name);
@@ -1525,7 +2383,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     String st;
                     int color;
                     if (!alive) { st = "已出局"; color = 0xFFFF7A9C; }
-                    else if (id.equals(myId)) { st = "你 · " + seat + "号"; color = 0xFF38BDF8; }
+                    else if (isMyUserToken(id)) { st = "你 · " + seat + "号"; color = 0xFF38BDF8; }
                     else if (isHostSeat) { st = "房主"; color = 0xFFFFC978; }
                     else if (isReady) { st = "已准备"; color = 0xFF2DE2A8; }
                     else { st = "玩家"; color = 0xFF8A92B2; }
@@ -1535,7 +2393,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             }
         }
         // 座位角标：你 / 狼队友 / 出局 / 终局身份，按参考图贴在头像左下角
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < seatLimit; i++) {
             Object tag = avatars[i].getTag();
             if (!(tag instanceof String)) continue;
             String id = (String) tag;
@@ -1544,7 +2402,12 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             int bg = R.drawable.ww_badge_you;
             // 出局：设计稿骷髅 + 灰度；我：设计稿蓝色星标
             if (!alive) { badge = "💀"; bg = R.drawable.ww_badge_out; }
-            else if (id.equals(myId)) { badge = "★"; bg = R.drawable.ww_badge_you; }
+            else if (badgeFlags[i]) { badge = "警"; bg = R.drawable.ww_badge_god; }
+            else if ("badge".equals(phase) && badgeSignupKnown) {
+                // 警上报名阶段：每个座位明确标出「上/下」，玩家一眼看清谁在警上
+                if (badgeOnSeat[i]) { badge = "上"; bg = R.drawable.ww_badge_god; }
+                else if (badgeOffSeat[i]) { badge = "下"; bg = R.drawable.ww_badge_out; }
+            } else if (isMyUserToken(id)) { badge = "★"; bg = R.drawable.ww_badge_you; }
             else if ("werewolf".equals(myRole) && wolfMateIds.contains(id)) {
                 badge = "狼"; bg = R.drawable.ww_badge_wolf;
             } else if ("gameover".equals(phase) && lastReveal != null) {
@@ -1554,7 +2417,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                     String role = r.optString("role");
                     badge = "werewolf".equals(role) ? "狼"
                             : "seer".equals(role) ? "预" : "witch".equals(role) ? "巫"
-                            : "hunter".equals(role) ? "猎" : "民";
+                            : "hunter".equals(role) ? "猎" : "guard".equals(role) ? "卫" : "民";
                     bg = "werewolf".equals(role) ? R.drawable.ww_badge_wolf
                             : R.drawable.ww_badge_god;
                     break;
@@ -1566,7 +2429,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
                 roleBadges[i].setVisibility(View.VISIBLE);
             }
         }
-        for (int i = 0; i < 9; i++) SpeakRing.set(rings[i], speaking[i]);
+        for (int i = 0; i < seatLimit; i++) {
+            SpeakRing.set(rings[i], speaking[i]);
+            bindSeatEmotion(i);
+        }
         updateControls();
         // 座位变化后同步圆盘存活数与顶栏存活标签
         if (!TextUtils.isEmpty(phase)) {
@@ -1582,23 +2448,119 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     private int voteCount = 0;
 
     private void refreshVoteCount() {
-        TextView b = findViewById(R.id.btnVoteBar);
-        if (b == null) return;
-        b.setText("vote".equals(phase) ? "🗳 投票 " + voteCount + "/" + countAlive() : "🗳 投票");
+        // 投票进度写回中心圆桌的“秩序/投票公布区”
+        refreshTableAndAlive(lastPhaseDay);
+    }
+
+    /** 表情面板：点选后发一条纯表情发言到公屏，无需开麦 */
+    /**
+     * 座位上发表情：占满头像显示 1.5s 后恢复原头像。
+     * 保存原文字/字号/背景 Drawable，避免破坏头像与说话光圈状态。
+     */
+    private void showEmojiOnAvatar(final TextView av, String emoji) {
+        if (av.getTag(R.id.btnEmoji) instanceof Runnable) {
+            handler.removeCallbacks((Runnable) av.getTag(R.id.btnEmoji));
+        }
+        final CharSequence oldText = av.getText();
+        final float oldSize = av.getTextSize();
+        final android.graphics.drawable.Drawable oldBg = av.getBackground();
+        av.setText(emoji);
+        av.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 34);
+        av.setBackgroundColor(0x00000000);
+        av.invalidate();
+        Runnable restore = new Runnable() {
+            @Override public void run() {
+                av.setText(oldText);
+                av.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, oldSize);
+                av.setBackground(oldBg);
+                av.invalidate();
+                av.setTag(R.id.btnEmoji, null);
+            }
+        };
+        av.setTag(R.id.btnEmoji, restore);
+        handler.postDelayed(restore, 1500);
+    }
+
+    private void showEmojiPicker() {
+        final String[] emojis = SeatEmotion.EMOJIS;
+        GridView grid = new GridView(this);
+        grid.setNumColumns(4);
+        grid.setAdapter(new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, emojis) {
+            @Override public android.view.View getView(int pos, android.view.View cv, android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setText(SeatEmotion.EMOJIS[pos] + "\n" + SeatEmotion.LABELS[pos]);
+                t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(2, 8, 2, 8);
+                return t;
+            }
+        });
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("座位情绪").setMessage("表情会贴在你的头像上，约 3 秒后自动收起")
+                .setView(grid).setNegativeButton("取消", null).create();
+        grid.setOnItemClickListener((parent, view, pos, id) -> {
+            if (mySeat <= 0 || mySeat > seatLimit) {
+                toast("请先上座，座位上的表情才会展示");
+                dlg.dismiss();
+                return;
+            }
+            JSONObject o = new JSONObject();
+            try { o.put("t", "seat_emotion"); o.put("id", SeatEmotion.IDS[pos]); }
+            catch (Exception ignored) { }
+            Net.get().send(o);
+            toast("表情已发送到你的头像");
+            dlg.dismiss();
+        });
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
     }
 
     /** 开局/结束按钮：权限与条件不满足时不显示，避免"随时能开、随时能关" */
     private void updateControls() {
         boolean canDecide = isHost || isSeat1;
         boolean playing = !"lobby".equals(phase) && !"gameover".equals(phase);
+        // 顶部主持提示只在准备/结算阶段出现；开局后收起，只留倒计时数字，
+        // 不再让“准备中……”这种过期文案一直挂在屏幕最上方。
+        View phaseCard = findViewById(R.id.phaseCard);
+        if (txtNotice != null) txtNotice.setVisibility(playing ? View.GONE : View.VISIBLE);
+        if (txtPhaseIcon != null) txtPhaseIcon.setVisibility(playing ? View.GONE : View.VISIBLE);
+        if (phaseCard != null) {
+            phaseCard.setBackgroundResource(playing ? 0 : R.drawable.bg_wolf_notice);
+            phaseCard.setPadding(playing ? 0 : dp(12), playing ? 0 : dp(8),
+                    playing ? 0 : dp(12), playing ? 0 : dp(8));
+        }
         btnStart.setVisibility(canDecide ? View.VISIBLE : View.GONE);
         btnEnd.setVisibility(canDecide && playing ? View.VISIBLE : View.GONE);
         if ("gameover".equals(phase)) btnStart.setText("再来一局");
         else if ("lobby".equals(phase)) btnStart.setText("开始");
         if ("lobby".equals(phase)) {
-            txtNotice.setText(seatedCount >= 9 ? "已坐满 · 房主或1号麦位可开局"
-                    : "等待上麦 · " + seatedCount + "/9 人，坐满才能开局");
+            txtNotice.setText(seatedCount >= seatLimit ? "已满足开局人数 · " + seatedCount + "/" + seatLimit
+                    : "等待玩家加入 · " + seatedCount + "/" + seatLimit + " · 房主可开始");
+            // 30s 未准备自动离座：仅在已上座且未准备时计时
+            if (mySeat > 0 && !ready) scheduleAutoLeave(); else cancelAutoLeave();
+            View orderStrip = findViewById(R.id.orderStrip);
+            if (orderStrip != null) orderStrip.setVisibility(View.GONE);
+        } else {
+            cancelAutoLeave();   // 开局/结算阶段不再计时
         }
+
+        // 底部功能键严格按阶段+身份显示：未开局/结算不出现，其余只显示当前可用的
+        View phaseActions = findViewById(R.id.phaseActions);
+        View flowBtn = findViewById(R.id.wwFlowBtn);
+        View explodeBtn = findViewById(R.id.wwExplodeBtn);
+        View hunterBtn = findViewById(R.id.wwHunterBtn);
+        if (phaseActions != null) phaseActions.setVisibility(playing ? View.VISIBLE : View.GONE);
+        boolean notDead = !isDead(myId);
+        boolean canFlow = playing && canDecide
+                && ("speech".equals(phase) || "lobby".equals(phase));
+        boolean canExplode = playing && notDead && "werewolf".equals(myRole)
+                && "speech".equals(phase);
+        boolean canHunter = playing && notDead && "hunter".equals(myRole)
+                && "speech".equals(phase);
+        if (flowBtn != null) flowBtn.setVisibility(canFlow ? View.VISIBLE : View.GONE);
+        if (explodeBtn != null) explodeBtn.setVisibility(canExplode ? View.VISIBLE : View.GONE);
+        if (hunterBtn != null) hunterBtn.setVisibility(canHunter ? View.VISIBLE : View.GONE);
     }
 
     // ---------------------------------------------------------------- 弹窗
@@ -1635,18 +2597,25 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     }
 
     private void showRules() {
+        boolean hasGuard = seatLimit >= 10;
+        boolean hasBadge = seatLimit >= 12;
         String rules =
-                "【游戏人数】9 人\n" +
-                "【角色配置】1 预言家 / 1 女巫 / 1 猎人 / 3 狼人 / 3 村民\n\n" +
+                "【游戏人数】6~12 人，少人需房主手动邀请 AI；本房上限 " + seatLimit + " 人\n" +
+                "【角色配置】6人=2狼/预言家/女巫/2民；9人=3狼/预言家/女巫/猎人/3民；12人=4狼/预言家/女巫/猎人/守卫/4民\n" +
+                "【警长】仅 12 人标准局设警长；6/9 人局均无警长竞选。\n\n" +
                 "【胜利条件】狼人杀死所有神职或所有村民即胜；好人放逐所有狼人即胜。\n\n" +
                 "【角色简介】\n" +
                 "🐺 狼人：夜晚可袭击一名玩家（可自刀）；白天隐藏身份、误导好人。\n" +
                 "👤 村民：夜晚无技能；白天靠发言推理投票。\n" +
                 "🔮 预言家：夜晚查验一人是「好人」还是「狼人」。\n" +
                 "🧪 女巫：解药救活被袭者，毒药毒死任意玩家；各一次，同晚只能用一瓶，可自救。\n" +
-                "🔫 猎人：被狼人杀害或被投票处决时可开枪带走一人；被毒死则不能开枪。\n\n" +
+                "🔫 猎人：被狼人杀害或被投票处决时可开枪带走一人；被毒死则不能开枪。\n" +
+                (hasGuard ? "🛡 守卫：每晚守护一人（可守自己），不能连续两晚守同一人；与女巫同时救同一人=同守同救，该玩家仍出局。\n" : "") +
+                (hasBadge ? "🛡 警长：首日竞选产生，末位发言、投票按 1.5 票计，死后移交警徽或撕毁。\n" : "") + "\n" +
                 "【狼人密语】狼人拥有专属密语面板：队友之间打字互相可见，其他人（含旁观者）看不到；夜晚自动接通狼人私密语音，天亮自动断开。麦克风始终由本人手动开启。\n\n" +
-                "【流程】夜晚狼人→预言家→女巫；天亮公布死者、遗言、发言、投票，昼夜交替直到结束。狼人可在投票前自爆立刻入夜。\n\n" +
+                "【流程】夜晚" + (hasGuard ? "守卫→" : "") + "狼人→预言家→女巫；天亮公布死者、遗言；" +
+                (hasBadge ? "首日多一步警上报名/竞选发言/警徽投票；" : "本局无警长竞选，直接进入发言投票；") +
+                "昼夜交替直到结束。狼人可在投票前自爆立刻入夜。\n\n" +
                 "【常用语】金水=查验为好人的玩家；查杀=查验为狼人；银水=女巫救过的人；对跳=争夺同一神职；自刀=狼人刀自己；扛刀=充当被刀目标。";
         showCard("狼人杀规则", rules);
     }
@@ -1657,6 +2626,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             case "seer": return "预言家";
             case "witch": return "女巫";
             case "hunter": return "猎人";
+            case "guard": return "守卫";
             default: return "平民";
         }
     }
@@ -1699,6 +2669,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // 返回大厅必须退房：否则服务端会话/麦位/旁观状态残留，人数显示虚高
+        try {
+            Net.get().send(new JSONObject("{\"t\":\"room_leave\"}"));
+        } catch (Exception ignored) { }
         Net.get().removeListener(this);
         // 一次性撤掉 tick、二次确认倒计时、特效队列等所有延迟任务；
         // 这些 Runnable 都持有 Activity/View，逐个漏掉任何一个都会泄漏已销毁页面。
@@ -1712,5 +2686,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         dismissPrompt();
         if (tts != null) { tts.stop(); tts.shutdown(); }
         if (WerewolfVoice.get() != null) WerewolfVoice.get().shutdown();
+        ZegoAudio.get(this).setLevelListener(null);
+        ZegoAudio.get(this).stop();
+        VoiceService.stop(this);
     }
 }

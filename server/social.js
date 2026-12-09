@@ -7,6 +7,11 @@
 
 const store = require('./store');
 const events = require('./events');
+const security = require('./security_log');
+const PublicId = require('./public_id');
+const Gift = require('./gift');
+const Platform = require('./platform');
+const ContentPolicy = require('./content_policy');
 
 /* 写操作频控：按连接维护滑动窗口。
  * 点赞/评论/DM 这类高频动作以前每次都触发 store.saveMoments() 全量云写，
@@ -17,7 +22,12 @@ const WRITE_LIMITS = {
   moment_like:    { max: 30, window: 10000 },
   moment_comment: { max: 10, window: 30000 },
   follow:         { max: 20, window: 30000 },
+  block:          { max: 10, window: 30000 },
+  report:         { max: 5,  window: 60000 },
+  user_lookup:    { max: 20, window: 30000 },
+  user_profile:   { max: 30, window: 30000 },
   profile_set:    { max: 8,  window: 30000 },
+  profile_update: { max: 8,  window: 30000 },
   avatar_set:     { max: 5,  window: 30000 },
 };
 /** 离线私聊队列：对方不在线时暂存，上线后补投，避免消息凭空消失 */
@@ -30,7 +40,7 @@ function queueOffline(to, payload) {
 }
 /**
  * 连接上线时把积攒的私聊补投给他。
- * 关键：hello 在 cloudReady(约1秒)之后才执行，这期间客户端可能已断线。
+ * 关键：hello 在服务端快照恢复完成后才执行，这期间客户端可能已断线。
  * 必须先确认 ws OPEN 才动队列；发送成功的才移除，失败的留在队列下次补投，
  * 否则会出现「队列已清空但消息没发出去」的永久丢失。
  */
@@ -80,7 +90,7 @@ recalcMomentSeq();
 /**
  * 空朋友圈补种子。关键：不在模块加载期写云——那时早于 hydrate 门闸，
  * 若「本地空、云端非空」（重装/新实例）会把种子 upsert 进云并覆盖真实动态 id。
- * 由 server 在 cloudReady 之后调用：云端有数据则 hydrate 已填充，这里直接跳过。
+ * 由 server 在 persistenceReady 之后调用：本机快照已填充，这里直接跳过。
  */
 function seedIfEmpty() {
   if (allMoments().length) return;
@@ -110,14 +120,161 @@ function avatarOf(id) {
   return p && p.avatar ? p.avatar : '';
 }
 
+function dayKey() {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function normalizeGender(value) {
+  const v = String(value == null ? '' : value).trim().toLowerCase();
+  if (['male', 'm', '男'].includes(v)) return 'male';
+  if (['female', 'f', '女'].includes(v)) return 'female';
+  if (['secret', 'unknown', 'private', '不公开', '保密'].includes(v)) return 'secret';
+  return '';
+}
+
+// 资料标签不是任意文本：用服务端白名单控制长度和内容，既方便推荐/搜索，
+// 也避免把个人主页变成广告、联系方式或违规文本的逃逸入口。
+const PROFILE_TAGS = new Set([
+  '狼人杀', '语音陪伴', '听歌', '观影', '方块', '街机', '闲聊', '唱歌',
+  '夜猫子', '早睡早起', '社恐友好', '新手友好', '喜欢交朋友', '安静陪伴',
+  '搞笑', '陪练', '情绪稳定', '慢热', '话痨', '佛系', '上分中', '宝藏歌单',
+]);
+const PROFILE_STYLES = new Set(['aurora', 'midnight', 'sunset', 'ocean', 'rose']);
+
+function normalizeBio(value) {
+  return String(value == null ? '' : value).trim().replace(/[\u0000-\u001f]/g, '').slice(0, 60);
+}
+
+function normalizeProfileTags(value) {
+  let list = Array.isArray(value) ? value : String(value == null ? '' : value).split(',');
+  return [...new Set(list.map(x => String(x || '').trim()).filter(x => PROFILE_TAGS.has(x)))].slice(0, 5);
+}
+
+function normalizeProfileStyle(value) {
+  const style = String(value == null ? '' : value).trim().toLowerCase();
+  return PROFILE_STYLES.has(style) ? style : 'aurora';
+}
+
+function birthInfo(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (dt > today || y < 1900) return null;
+  let age = now.getUTCFullYear() - y;
+  if (now.getUTCMonth() + 1 < m || (now.getUTCMonth() + 1 === m && now.getUTCDate() < d)) age--;
+  return { birthDate: raw, age: Math.max(0, age) };
+}
+
+function profileState(id) {
+  const p = store.getProfile(id) || {};
+  const b = birthInfo(p.birthDate);
+  return {
+    name: String(p.name || '玩家'),
+    avatar: String(p.avatar || ''),
+    bio: normalizeBio(p.bio),
+    tags: normalizeProfileTags(p.tags),
+    profileStyle: normalizeProfileStyle(p.profileStyle),
+    gender: String(p.gender || ''),
+    birthDate: b ? b.birthDate : '',
+    age: b ? b.age : null,
+    isAdult: !!b && b.age >= 18,
+    youthMode: !!b && b.age < 18,
+    profileComplete: !!(p.gender && b),
+    nameChangedDay: String(p.nameChangedDay || ''),
+    avatarChangedDay: String(p.avatarChangedDay || ''),
+    genderChangeCount: Number(p.genderChangeCount) || 0,
+  };
+}
+
+function validateAvatar(value) {
+  const data = String(value || '');
+  return /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(data) && data.length <= 60000;
+}
+
+/**
+ * 资料修改的唯一服务端入口。客户端只提交意图，昵称/头像冷却、性别扣款、
+ * 生日与青少年模式均在这里计算，生日不会广播给其他用户。
+ */
+function applyProfileUpdate(s, message) {
+  const p = store.getProfile(s.id) || store.touchUser(s.id, s.name) || {};
+  const today = dayKey();
+  const current = profileState(s.id);
+  const hasName = Object.prototype.hasOwnProperty.call(message, 'name');
+  const hasAvatar = Object.prototype.hasOwnProperty.call(message, 'avatar');
+  const hasBio = Object.prototype.hasOwnProperty.call(message, 'bio');
+  const hasTags = Object.prototype.hasOwnProperty.call(message, 'tags');
+  const hasProfileStyle = Object.prototype.hasOwnProperty.call(message, 'profileStyle');
+  const hasGender = Object.prototype.hasOwnProperty.call(message, 'gender');
+  const hasBirth = Object.prototype.hasOwnProperty.call(message, 'birthDate');
+  const setup = message.setup === true;
+  const name = hasName ? String(message.name || '').trim().slice(0, 16) : current.name;
+  const avatar = hasAvatar ? String(message.avatar || '') : current.avatar;
+  const bio = hasBio ? normalizeBio(message.bio) : normalizeBio(p.bio);
+  const tags = hasTags ? normalizeProfileTags(message.tags) : normalizeProfileTags(p.tags);
+  const profileStyle = hasProfileStyle ? normalizeProfileStyle(message.profileStyle) : normalizeProfileStyle(p.profileStyle);
+  const gender = hasGender ? normalizeGender(message.gender) : current.gender;
+  const birth = hasBirth ? birthInfo(message.birthDate) : birthInfo(current.birthDate);
+
+  if (setup && (!name || !gender || !birth)) return { ok: false, err: '首次资料需要昵称、性别和出生日期' };
+  if (hasName && (!name || name.length > 16)) return { ok: false, err: '昵称需为 1～16 个字符' };
+  if (hasAvatar && avatar && !validateAvatar(avatar)) return { ok: false, err: '头像格式或大小不合法' };
+  if (hasBio && String(message.bio || '').length > 60) return { ok: false, err: '个人签名最多 60 个字' };
+  if (hasGender && message.gender && !gender) return { ok: false, err: '性别选项无效' };
+  if (hasBirth && !birth) return { ok: false, err: '出生日期无效，请选择真实日期' };
+  if (hasName && name !== current.name && !setup && p.nameChangedDay === today)
+    return { ok: false, err: '昵称每天只能修改一次' };
+  if (hasAvatar && avatar !== current.avatar && !setup && p.avatarChangedDay === today)
+    return { ok: false, err: '头像每天只能修改一次' };
+
+  let genderCost = 0;
+  if (hasGender && gender && gender !== current.gender && current.gender
+      && (Number(p.genderChangeCount) || 0) >= 2) genderCost = 1000;
+  if (genderCost) {
+    const paid = Gift.spendDiamonds(s.id, genderCost);
+    if (!paid.ok) return { ok: false, err: paid.err || '钻石不足，无法修改性别' };
+  }
+
+  if (hasName && name !== current.name) {
+    p.name = name;
+    // 首次资料是创建，不占用当天的一次“修改”额度；完成首登后仍可再改一次。
+    if (!setup) p.nameChangedDay = today;
+    s.name = name;
+    store.touchUser(s.id, name);
+  }
+  if (hasAvatar && avatar !== current.avatar) {
+    p.avatar = avatar;
+    if (!setup) p.avatarChangedDay = today;
+    store.setAvatar(s.id, avatar);
+  }
+  if (hasGender && gender && gender !== current.gender) {
+    p.gender = gender;
+    // 首次选择不占用免费修改次数；之后允许一次免费修改，第三种性别起每次扣 1000 钻。
+    p.genderChangeCount = (Number(p.genderChangeCount) || 0) + 1;
+  }
+  if (hasBirth && birth) p.birthDate = birth.birthDate;
+  if (hasBio) p.bio = bio;
+  if (hasTags) p.tags = tags;
+  if (hasProfileStyle) p.profileStyle = profileStyle;
+  p.updatedAt = Date.now();
+  store.saveSoon();
+  const state = profileState(s.id);
+  return { ok: true, profile: state, genderCost };
+}
+
 function onlineUsers(sessions, bots, viewerId) {
   const seen = new Map();
   for (const s of sessions.values()) {
     if (!seen.has(s.id)) {
+      if (store.isBlocked(viewerId, s.id) || store.isBlocked(s.id, viewerId)) continue;
       seen.set(s.id, {
-        id: s.id, name: s.name, avatar: avatarOf(s.id),
+        publicId: PublicId.publicIdOf(store, s.id), name: s.name, avatar: avatarOf(s.id),
         fans: store.followersOf(s.id).length,
         following: store.isFollowing(viewerId, s.id),
+        friend: store.friendsOf(viewerId).includes(s.id),
       });
     }
   }
@@ -129,29 +286,49 @@ function findSession(sessions, id) {
   return null;
 }
 
+function publicMomentText(value) {
+  const decision = ContentPolicy.evaluate(value);
+  return decision.action === 'allow' ? decision.displayText : '内容已被平台处理';
+}
+
+function momentBlocked(viewerId, ownerId) {
+  return !!viewerId && !!ownerId && viewerId !== ownerId
+    && (store.isBlocked(viewerId, ownerId) || store.isBlocked(ownerId, viewerId));
+}
+
+function momentHidden(m) {
+  return !!(m && m.moderation && m.moderation.status === 'hidden');
+}
+
 function momentView(m, viewerId) {
   return {
-    id: m.id, from: m.from, name: m.name, avatar: avatarOf(m.from),
-    text: m.text, time: m.time,
+    id: m.id, fromPublicId: publicActorId(m.from),
+    name: m.name, avatar: avatarOf(m.from),
+    text: publicMomentText(m.text), time: m.time,
     likes: m.likes.size, liked: m.likes.has(viewerId),
-    comments: m.comments.map(c => ({
-      from: c.from, name: c.name || c.from, text: c.text,
+    comments: (m.comments || []).filter(c => !momentBlocked(viewerId, c.from)).map(c => ({
+      fromPublicId: publicActorId(c.from),
+      name: c.name || c.from, text: publicMomentText(c.text),
       avatar: avatarOf(c.from),
     })),
   };
 }
 
 function momentListFor(viewerId) {
-  return [...allMoments()].reverse().map(m => momentView(m, viewerId));
+  return [...allMoments()].reverse()
+    .filter(m => !momentHidden(m) && !momentBlocked(viewerId, m.from))
+    .map(m => momentView(m, viewerId));
 }
 
 function findMoment(id) { return allMoments().find(x => x.id === String(id)); }
 
 /** 新增动态（真人或机器人都走这里） */
 function addMoment(from, name, text) {
+  const checked = ContentPolicy.evaluate(text);
+  if (checked.action !== 'allow') return null;
   const m = {
     id: 'm' + (momentSeq++), from, name,
-    text: String(text || '').trim().slice(0, 500),
+    text: checked.displayText.slice(0, 500),
     time: Date.now(), likes: new Set(), comments: [],
   };
   allMoments().push(m);
@@ -174,9 +351,28 @@ function setLike(id, userId, on) {
 function addComment(id, from, name, text) {
   const m = findMoment(id);
   if (!m) return false;
-  m.comments.push({ from, name: name || from, text: String(text || '').trim().slice(0, 200), time: Date.now() });
+  const checked = ContentPolicy.evaluate(text);
+  if (checked.action !== 'allow') return false;
+  m.comments.push({ from, name: name || from, text: checked.displayText.slice(0, 200), time: Date.now() });
   store.saveMoments(allMoments(), m.id); // 增量：只同步被评论的这一条
   return true;
+}
+
+/** 后台内容审核动作：只改变服务端可见状态，客户端不能自报隐藏/恢复。 */
+function moderateMoment(id, action, actor, note) {
+  const m = findMoment(id);
+  if (!m) return { ok: false, code: 'moment_not_found', msg: '动态不存在' };
+  const next = action === 'remove_content' ? 'hidden'
+    : action === 'restore_content' ? 'visible' : '';
+  if (!next) return { ok: false, code: 'invalid_content_action', msg: '动态处置动作无效' };
+  m.moderation = {
+    status: next,
+    at: Date.now(),
+    by: String(actor && actor.adminId || 'moderator').slice(0, 128),
+    note: String(note || '').slice(0, 500),
+  };
+  store.saveMoments(allMoments(), m.id);
+  return { ok: true, momentId: m.id, status: next };
 }
 
 /** 每条连接看到的 liked 状态不同，按 viewer 分别推送 */
@@ -196,7 +392,8 @@ function pushUserLists(sessions, bots) {
       ss.ws.send(JSON.stringify({
         t: 'user_list',
         users: [...(bots ? bots.list() : []).map(b => ({ ...b,
-          avatar: avatarOf(b.id), following: store.isFollowing(ss.id, b.id) })),
+          avatar: avatarOf(b.id), following: store.isFollowing(ss.id, b.id),
+          friend: store.friendsOf(ss.id).includes(b.id) })),
           ...onlineUsers(sessions, bots, ss.id)],
         stats: store.statsFor(ss.id),
       }));
@@ -204,11 +401,200 @@ function pushUserLists(sessions, bots) {
   }
 }
 
+function targetId(message) {
+  const byPublicId = String(message && message.toPublicId || '').trim();
+  // 陪玩机器人使用 bot_* 作为明确的公开身份，不经过真人开麦号映射。
+  // 它们没有真实用户的内部 UID，因此只允许走机器人白名单和后续关系校验。
+  if (byPublicId && byPublicId.startsWith('bot_')) return byPublicId;
+  if (byPublicId) return PublicId.lookup(store, byPublicId);
+  return String(message && message.to || '').trim();
+}
+
+// 客户端只拿公开开麦号；测试机器人没有真人隐私，因此保留 bot_ 伪名作为公开身份。
+// 钱包、关系、举报和审计仍使用内部 uid，绝不把这个投影反向用于鉴权。
+function publicActorId(id) {
+  const raw = String(id || '');
+  if (!raw) return '';
+  return raw.startsWith('bot_') ? raw : PublicId.publicIdOf(store, raw);
+}
+
+/** 通知历史可能来自旧版本，读取时再做一次公开投影，避免旧快照把内部 UID 带回客户端。 */
+function publicNotification(item) {
+  const out = { ...(item || {}) };
+  const project = (rawKey, publicKey) => {
+    if (out[rawKey] == null) return;
+    if (out[publicKey] == null) out[publicKey] = publicActorId(out[rawKey]);
+    delete out[rawKey];
+  };
+  project('from', 'fromPublicId');
+  project('to', 'toPublicId');
+  project('target', 'targetPublicId');
+  project('peerId', 'peerPublicId');
+  project('uid', 'userPublicId');
+  return out;
+}
+
+function publicUser(id, viewerId, sessions, bots) {
+  const bot = bots && bots.isBot(id) ? bots.profile(id) : null;
+  const session = findSession(sessions, id);
+  const profile = store.getProfile(id) || {};
+  return {
+    publicId: publicActorId(id),
+    name: String((bot && bot.name) || (session && session.name) || profile.name || '玩家'),
+    avatar: avatarOf(id), online: !!(session && session.ws && session.ws.readyState === 1),
+    following: store.isFollowing(viewerId, id),
+    fans: store.followersOf(id).length,
+  };
+}
+
+// 关系中心只需要展示和打开公开资料，不应把内部 UID 扩散到客户端。
+function relationUser(id, viewerId, sessions, bots) {
+  return publicUser(id, viewerId, sessions, bots);
+}
+
+/** 资料页统一关系状态。所有可操作性由服务端计算，客户端只负责渲染。 */
+function relationState(viewerId, targetId) {
+  const following = store.isFollowing(viewerId, targetId);
+  const follower = store.isFollowing(targetId, viewerId);
+  const blocked = store.isBlocked(viewerId, targetId);
+  const blockedBy = store.isBlocked(targetId, viewerId);
+  let state = 'stranger';
+  if (blocked) state = 'blocked';
+  else if (blockedBy) state = 'blocked_by';
+  else if (following && follower) state = 'friend';
+  else if (following) state = 'following';
+  else if (follower) state = 'follower';
+  return {
+    state, following, follower, friend: following && follower, blocked, blockedBy,
+    canFollow: !blocked && !blockedBy && !following,
+    canUnfollow: !blocked && !blockedBy && following,
+    canMessage: !blocked && !blockedBy,
+    canBlock: !blocked && !blockedBy,
+    canUnblock: blocked,
+    intimacy: viewerId === targetId ? null : Platform.relationView(viewerId, targetId),
+    relationship: viewerId === targetId ? null : Platform.relationshipView(viewerId, targetId),
+  };
+}
+
+function richUserProfile(id, viewerId, sessions, bots) {
+  const base = publicUser(id, viewerId, sessions, bots);
+  const p = store.getProfile(id) || {};
+  const ps = profileState(id);
+  const relation = relationState(viewerId, id);
+  const stats = store.statsFor(id);
+  return {
+    user: {
+      ...base,
+      gender: String(ps.gender || ''),
+      ageLabel: ps.youthMode ? '青少年模式' : (ps.isAdult ? '已成年' : ''),
+      bio: normalizeBio(p.bio),
+      tags: normalizeProfileTags(p.tags),
+      profileStyle: normalizeProfileStyle(p.profileStyle),
+      following: relation.following,
+      follower: relation.follower,
+      friend: relation.friend,
+      followingCount: stats.following,
+      followers: stats.followers,
+      friends: stats.friends,
+    },
+    relation,
+    // 公开资料不包含生日、钱包余额、设备信息、后台风控字段。
+    platform: Platform.publicProfile(id),
+    privacy: { birthDateHidden: true, walletHidden: true },
+  };
+}
+
+/**
+ * 关系中心统一读模型：资料页、动态页、聊天页和房间头像菜单都应从同一份关系投影取状态。
+ * 只返回当前用户可见的公开摘要；拉黑双方不会互相出现在列表里，服务端不下发钱包/设备/生日。
+ */
+function relationshipHub(viewerId, sessions, bots) {
+  const me = String(viewerId || '');
+  const visible = ids => ids.map(String).filter(id => id && id !== me
+    && !store.isBlocked(me, id) && !store.isBlocked(id, me))
+    .slice(0, 100);
+  const following = store.followingOf(me);
+  const followers = store.followersOf(me);
+  const friends = store.friendsOf(me);
+  return {
+    counts: { following: following.length, followers: followers.length, friends: friends.length,
+      blocked: (store.state.blocks[me] || []).length },
+    following: visible(following).map(id => relationUser(id, me, sessions, bots)),
+    followers: visible(followers).map(id => relationUser(id, me, sessions, bots)),
+    friends: visible(friends).map(id => relationUser(id, me, sessions, bots)),
+    // 黑名单是本人可见的关系管理列表；公开资料仍不下发内部 UID。
+    blocked: (store.state.blocks[me] || []).map(String).filter(Boolean).slice(0, 100)
+      .map(id => relationUser(id, me, sessions, bots)),
+    summary: Platform.relationshipSummary(me),
+    playedTogether: store.playedTogether(me, 20),
+    notificationsUnread: store.notificationsUnread(me),
+  };
+}
+
 /** 注册协议处理器。返回 true 表示已处理 */
 function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
-  const notifyProfile = (id) => { if (typeof onProfileChange === 'function') onProfileChange(id); };
+  const notifyProfile = (id, name, avatar) => {
+    if (typeof onProfileChange === 'function') onProfileChange(id, name, avatar);
+  };
+  const broadcastProfile = (id, name, avatar) => {
+    const profile = JSON.stringify({ t: 'profile', id, publicId: PublicId.publicIdOf(store, id),
+      name: name || '玩家', avatar: avatar || '' });
+    for (const ss of sessions.values()) {
+      if (ss.ws.readyState === 1) ss.ws.send(profile);
+    }
+    notifyProfile(id, name, avatar);
+  };
+  const moderateSocialText = (ws, s, source, channel, target) => {
+    const decision = ContentPolicy.evaluate(source);
+    if (decision.action === 'allow') return decision;
+    const blocked = decision.action === 'block';
+    const recorded = security.record(blocked ? 'content_policy_blocked' : 'content_policy_review',
+      blocked ? 'critical' : 'warn', ws, {
+        uid: s.id, target: target || '', roomId: s.roomId || '',
+        channel: String(channel || 'social').slice(0, 32), category: decision.category,
+        length: decision.length, digest: decision.digest,
+      });
+    if (recorded) {
+      store.addReport(s.id, target || (s.roomId ? `room:${s.roomId}` : 'platform'),
+        `内容安全：${decision.reason}`, `${channel || 'social'} 内容审核`, {
+          roomId: s.roomId || '', orgId: process.env.KM_ORG_ID || 'kaimaila',
+          category: decision.category, source: 'content_policy', risk: blocked ? 'high' : 'review',
+        });
+    }
+    try { ws.send(JSON.stringify({ t: 'err', code: blocked ? 'content_blocked' : 'content_review', msg: decision.userMessage })); } catch (_) {}
+    return null;
+  };
   return function handleSocial(ws, s, m) {
     switch (m.t) {
+      case 'user_lookup': {
+        if (!rateAllowed(ws, 'user_lookup')) { rateDenied(ws); return true; }
+        const publicId = PublicId.normalize(m.publicId);
+        const id = PublicId.lookup(store, publicId);
+        if (!publicId || !id || id === s.id
+            || store.isBlocked(s.id, id) || store.isBlocked(id, s.id)) {
+          ws.send(JSON.stringify({ t: 'user_lookup_error', code: 'not_found', msg: '没有找到这个开麦号' }));
+          return true;
+        }
+        ws.send(JSON.stringify({ t: 'user_lookup_ok', user: publicUser(id, s.id, sessions, bots) }));
+        return true;
+      }
+      case 'user_profile': {
+        if (!rateAllowed(ws, 'user_profile')) { rateDenied(ws); return true; }
+        const requestedPublicId = String(m.publicId || '').trim();
+        const publicId = requestedPublicId.startsWith('bot_')
+          ? requestedPublicId : PublicId.normalize(requestedPublicId);
+        const id = publicId && publicId.startsWith('bot_')
+          ? publicId : (publicId ? PublicId.lookup(store, publicId) : String(m.uid || '').trim());
+        const bot = bots && bots.isBot(id);
+        const known = !!id && (id === s.id || !!store.getProfile(id) || !!findSession(sessions, id) || bot);
+        if (!known) {
+          ws.send(JSON.stringify({ t: 'user_profile_error', code: 'not_found', msg: '没有找到这个用户' }));
+          return true;
+        }
+        ws.send(JSON.stringify({ t: 'user_profile_ok', publicId: publicActorId(id),
+          ...richUserProfile(id, s.id, sessions, bots) }));
+        return true;
+      }
       case 'user_list': {
         ws.send(JSON.stringify({
           t: 'user_list',
@@ -219,57 +605,112 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         }));
         return true;
       }
-      case 'avatar_set': {
-        if (!rateAllowed(ws, 'avatar_set')) { rateDenied(ws); return true; }
-        const data = String(m.avatar || '');
-        if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(data) || data.length > 60000) {
-          ws.send(JSON.stringify({ t: 'err', msg: '头像格式或大小不合法' }));
+      case 'relationship_hub': {
+        ws.send(JSON.stringify({ t: 'relationship_hub', ...relationshipHub(s.id, sessions, bots) }));
+        return true;
+      }
+      case 'played_together': {
+        // 只返回服务端根据真实房间生命周期记录的关系，不暴露房间成员的额外隐私字段。
+        ws.send(JSON.stringify({ t: 'played_together', items: store.playedTogether(s.id, 12) }));
+        return true;
+      }
+      case 'notifications': {
+        ws.send(JSON.stringify({ t: 'notifications', items: store.notificationsFor(s.id, 50).map(publicNotification),
+          unread: store.notificationsUnread(s.id) }));
+        return true;
+      }
+      case 'notifications_read': {
+        store.notificationsRead(s.id, m.id || '');
+        ws.send(JSON.stringify({ t: 'notifications_ok', unread: store.notificationsUnread(s.id) }));
+        return true;
+      }
+      case 'profile_get': {
+        ws.send(JSON.stringify({ t: 'profile_ok', profile: profileState(s.id) }));
+        return true;
+      }
+      case 'profile_update': {
+        if (!rateAllowed(ws, 'profile_update')) { rateDenied(ws); return true; }
+        let profileMessage = m;
+        if (Object.prototype.hasOwnProperty.call(m, 'name') && String(m.name || '').trim()) {
+          const checkedName = moderateSocialText(ws, s, m.name, 'profile_name', s.id);
+          if (!checkedName) return true;
+          profileMessage = { ...profileMessage, name: checkedName.displayText };
+        }
+        if (Object.prototype.hasOwnProperty.call(m, 'bio') && String(m.bio || '').trim()) {
+          const checkedBio = moderateSocialText(ws, s, m.bio, 'profile_bio', s.id);
+          if (!checkedBio) return true;
+          profileMessage = { ...m, bio: checkedBio.displayText };
+        }
+        const result = applyProfileUpdate(s, profileMessage);
+        if (!result.ok) {
+          ws.send(JSON.stringify({ t: 'profile_error', msg: result.err || '资料更新失败' }));
           return true;
         }
-        store.setAvatar(s.id, data);
-        ws.send(JSON.stringify({ t: 'avatar_ok', id: s.id, avatar: data }));
-        const profile = JSON.stringify({ t: 'profile', id: s.id, name: s.name, avatar: data });
-        for (const ss of sessions.values()) {
-          if (ss.ws.readyState === 1) ss.ws.send(profile);
+        const p = result.profile;
+        broadcastProfile(s.id, p.name, p.avatar);
+        ws.send(JSON.stringify({ t: 'profile_ok', profile: p, genderCost: result.genderCost || 0,
+          wallet: result.genderCost ? Gift.view(s.id) : undefined }));
+        return true;
+      }
+      case 'avatar_set': {
+        if (!rateAllowed(ws, 'avatar_set')) { rateDenied(ws); return true; }
+        const result = applyProfileUpdate(s, { avatar: m.avatar });
+        if (!result.ok) {
+          ws.send(JSON.stringify({ t: 'err', msg: result.err || '头像更新失败' }));
+          return true;
         }
-        notifyProfile(s.id); // 立即刷新房间/座位/列表里的同一张头像
+        const p = result.profile;
+        broadcastProfile(s.id, p.name, p.avatar);
+        ws.send(JSON.stringify({ t: 'avatar_ok', id: s.id, avatar: p.avatar,
+          profile: p }));
         return true;
       }
       case 'profile_set': {
         if (!rateAllowed(ws, 'profile_set')) { rateDenied(ws); return true; }
-        const name = String(m.name || '').trim().slice(0, 16);
-        if (name) {
-          s.name = name;
-          store.touchUser(s.id, name);
-          const profile = JSON.stringify({ t: 'profile', id: s.id, name, avatar: avatarOf(s.id) });
-          for (const ss of sessions.values()) {
-            if (ss.ws.readyState === 1) ss.ws.send(profile);
-          }
-        }
+        const checkedName = moderateSocialText(ws, s, m.name, 'profile_name', s.id);
+        if (!checkedName) return true;
+        const result = applyProfileUpdate(s, { name: checkedName.displayText });
+        if (!result.ok) { ws.send(JSON.stringify({ t: 'err', msg: result.err || '昵称更新失败' })); return true; }
+        const p = result.profile;
+        broadcastProfile(s.id, p.name, p.avatar);
+        ws.send(JSON.stringify({ t: 'profile_ok', profile: p }));
         return true;
       }
       case 'dm_send': {
         if (!rateAllowed(ws, 'dm_send')) { rateDenied(ws); return true; }
-        const to = String(m.to || '');
+        const to = targetId(m);
         const text = String(m.text || '').trim().slice(0, 300);
+        if (m.toPublicId && !to) {
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          return true;
+        }
         if (!to || !text || to === s.id) return true;
+        const checked = moderateSocialText(ws, s, text, 'private_message', to);
+        if (!checked) return true;
+        const safeText = checked.displayText;
+        if (store.isBlocked(s.id, to) || store.isBlocked(to, s.id)) {
+          ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '你们之间暂时无法发送消息' }));
+          return true;
+        }
         const at = Date.now();
         // 每日任务 chat3：私聊事件带真实接收方，客户端无法自报完成
-        events.emit('chat', { from: s.id, to, text, private: true });
-        const payload = { t: 'dm', from: s.id, fromName: s.name,
-          fromAvatar: avatarOf(s.id), text, time: at };
+        events.emit('chat', { from: s.id, to, text: safeText, private: true });
+        const payload = { t: 'dm', fromPublicId: publicActorId(s.id), fromName: s.name,
+           fromAvatar: avatarOf(s.id), text: safeText, time: at };
         // 发送方回执走独立 dm_sent：会话 id 取 to（对方），不再是 from（我自己）。
         // 旧实现把 payload 原样回给发送方，MainActivity 用 from 建会话，
         // 结果「我发给别人」被记成「我和自己聊天」。
         const ack = (peerName, peerAvatar) => ({
-          t: 'dm_sent', from: s.id, fromName: s.name, fromAvatar: avatarOf(s.id),
-          to, peerId: to, peerName: String(peerName || '玩家'), peerAvatar: peerAvatar || '',
-          text, time: at,
+          t: 'dm_sent', fromPublicId: publicActorId(s.id),
+          fromName: s.name, fromAvatar: avatarOf(s.id),
+          toPublicId: publicActorId(to), peerPublicId: publicActorId(to),
+          peerName: String(peerName || '玩家'), peerAvatar: peerAvatar || '',
+           text: safeText, time: at,
         });
         const bot = bots && bots.isBot(to) ? bots.profile(to) : null;
         if (bot) {
           if (ws.readyState === 1) ws.send(JSON.stringify(ack(bot.name, avatarOf(to))));
-          bots.receiveDM(s, to, text);
+           bots.receiveDM(s, to, safeText);
           return true;
         }
         const tgt = findSession(sessions, to);
@@ -289,8 +730,16 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
       case 'follow':
       case 'unfollow': {
         if (!rateAllowed(ws, 'follow')) { rateDenied(ws); return true; }
-        const to = String(m.to || '');
+        const to = targetId(m);
+        if (m.toPublicId && !to) {
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          return true;
+        }
         if (!to || to === s.id) return true;
+        if (store.isBlocked(s.id, to) || store.isBlocked(to, s.id)) {
+          ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '该用户暂时不可操作' }));
+          return true;
+        }
         const bot = bots && bots.isBot(to) ? bots.profile(to) : null;
         const tgt = findSession(sessions, to);
         const isFollow = m.t === 'follow';
@@ -299,15 +748,56 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
           return true;
         }
         if (isFollow) store.follow(s.id, to); else store.unfollow(s.id, to);
-        ws.send(JSON.stringify({ t: 'follow_ok', to, name: bot ? bot.name : (tgt ? tgt.name : '玩家'),
+        if (isFollow) store.notify(to, 'follow', { fromPublicId: publicActorId(s.id), fromName: s.name,
+          fromAvatar: avatarOf(s.id) });
+        ws.send(JSON.stringify({ t: 'follow_ok', toPublicId: publicActorId(to), name: bot ? bot.name : (tgt ? tgt.name : '玩家'),
           follow: isFollow, stats: store.statsFor(s.id) }));
         if (tgt && tgt.ws.readyState === 1) {
           tgt.ws.send(JSON.stringify({ t: isFollow ? 'follow' : 'unfollow',
-            from: s.id, fromName: s.name, fromAvatar: avatarOf(s.id),
-            target: to, at: Date.now() }));
+            fromPublicId: publicActorId(s.id), fromName: s.name, fromAvatar: avatarOf(s.id),
+            targetPublicId: publicActorId(to), at: Date.now() }));
         }
         if (isFollow && bot && bots) bots.onFollow(s, to);
         pushUserLists(sessions, bots);
+        return true;
+      }
+      case 'block':
+      case 'unblock': {
+        if (!rateAllowed(ws, 'block')) { rateDenied(ws); return true; }
+        const to = targetId(m);
+        if (m.toPublicId && !to) {
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          return true;
+        }
+        if (!to || to === s.id) return true;
+        const on = m.t === 'block';
+        if (on) store.block(s.id, to); else store.unblock(s.id, to);
+        ws.send(JSON.stringify({ t: 'block_ok', toPublicId: publicActorId(to), blocked: on }));
+        security.record(on ? 'user_block' : 'user_unblock', 'info', ws, { uid: s.id, target: to });
+        if (on) {
+          // 屏蔽后立即撤销单向关注，防止被屏蔽者继续出现在关系推荐里。
+          store.unfollow(s.id, to);
+          store.unfollow(to, s.id);
+        }
+        pushUserLists(sessions, bots);
+        return true;
+      }
+      case 'report': {
+        if (!rateAllowed(ws, 'report')) { rateDenied(ws); return true; }
+        const to = targetId(m);
+        if (m.toPublicId && !to) {
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          return true;
+        }
+        const reason = String(m.reason || '其他').slice(0, 80);
+        const context = String(m.context || '').slice(0, 120);
+        if (!to || to === s.id) return true;
+        store.addReport(s.id, to, reason, context, {
+          roomId: s.roomId || '',
+          orgId: process.env.KM_ORG_ID || 'kaimaila',
+        });
+        security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
+        ws.send(JSON.stringify({ t: 'report_ok', toPublicId: publicActorId(to), msg: '举报已提交，平台会进行核查' }));
         return true;
       }
       case 'moment_list': {
@@ -316,27 +806,75 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
       }
       case 'moment_post': {
         if (!rateAllowed(ws, 'moment_post')) { rateDenied(ws); return true; }
-        const text = String(m.text || '').trim().slice(0, 500);
+         const text = String(m.text || '').trim().slice(0, 500);
         if (!text) return true;
-        const mo = addMoment(s.id, s.name, text);
+         const checked = moderateSocialText(ws, s, text, 'moment_post', 'moment');
+         if (!checked) return true;
+         const mo = addMoment(s.id, s.name, checked.displayText);
         broadcastMoments(sessions);
         if (bots) bots.onMomentPost(mo, s);
         return true;
       }
       case 'moment_like': {
         if (!rateAllowed(ws, 'moment_like')) { rateDenied(ws); return true; }
+        const targetMoment = findMoment(m.id);
+        if (!targetMoment) return true;
+        if (momentBlocked(s.id, targetMoment.from)) {
+          ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '该动态不可操作' }));
+          return true;
+        }
         if (setLike(m.id, s.id) === false) return true;
         // 每日任务 like3：真实点赞事件驱动，不再只有测试伪造
         const mo = store.state.moments.find(x => x.id === m.id);
         events.emit('like', { from: s.id, to: mo ? mo.from : '', momentId: m.id });
+        if (mo && mo.from !== s.id) store.notify(mo.from, 'moment_like', {
+          fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
         broadcastMoments(sessions);
         return true;
       }
       case 'moment_comment': {
         if (!rateAllowed(ws, 'moment_comment')) { rateDenied(ws); return true; }
-        const text = String(m.text || '').trim().slice(0, 200);
-        if (!text || !addComment(m.id, s.id, s.name, text)) return true;
+         const targetMoment = findMoment(m.id);
+         if (!targetMoment) return true;
+         if (momentBlocked(s.id, targetMoment.from)) {
+           ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '该动态不可操作' }));
+           return true;
+         }
+         const text = String(m.text || '').trim().slice(0, 200);
+         if (!text) return true;
+         const checked = moderateSocialText(ws, s, text, 'moment_comment', `moment:${m.id}`);
+         if (!checked || !addComment(m.id, s.id, s.name, checked.displayText)) return true;
+        const mo = store.state.moments.find(x => x.id === m.id);
+        if (mo && mo.from !== s.id) store.notify(mo.from, 'moment_comment', {
+          fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
         broadcastMoments(sessions);
+        return true;
+      }
+      case 'moment_report': {
+        if (!rateAllowed(ws, 'report')) { rateDenied(ws); return true; }
+        const mo = findMoment(m.id);
+        if (!mo) {
+          ws.send(JSON.stringify({ t: 'err', code: 'moment_not_found', msg: '这条动态已不存在' }));
+          return true;
+        }
+        if (mo.from === s.id) {
+          ws.send(JSON.stringify({ t: 'err', code: 'cannot_report_own_moment', msg: '不能举报自己的动态' }));
+          return true;
+        }
+        const reason = String(m.reason || '其他').trim().slice(0, 40) || '其他';
+        const allowed = new Set(['色情低俗', '政治敏感', '骚扰辱骂', '诈骗引流', '未成年人风险', '其他']);
+        const safeReason = allowed.has(reason) ? reason : '其他';
+        const rec = store.addReport(s.id, `moment:${mo.id}`, `动态举报：${safeReason}`, '广场动态', {
+          roomId: s.roomId || '',
+          orgId: process.env.KM_ORG_ID || 'kaimaila',
+          category: 'moment', source: 'user_report', risk: 'review',
+        });
+        security.record('moment_report', 'warn', ws, {
+          uid: s.id, target: `moment:${mo.id}`, reportId: rec.reportId,
+          category: safeReason,
+        });
+        ws.send(JSON.stringify({ t: 'report_ok', momentId: mo.id,
+          reportId: rec.reportId, msg: '举报已提交，平台会进行核查' }));
         return true;
       }
       default: return false;
@@ -346,6 +884,7 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
 
 module.exports = {
   makeHandler, onlineUsers, momentListFor, pushUserLists, avatarOf,
-  addMoment, setLike, addComment, broadcastMoments, recalcMomentSeq, seedIfEmpty,
+  profileState,
+  addMoment, setLike, addComment, moderateMoment, broadcastMoments, recalcMomentSeq, seedIfEmpty,
   flushOffline,
 };

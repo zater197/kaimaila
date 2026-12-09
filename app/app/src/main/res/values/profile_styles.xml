@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ProfilePreset" parent="android:style/Widget.TextView">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">@dimen/kai_touch_min</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginEnd">@dimen/kai_chip_gap</item>
+        <item name="android:background">@drawable/bg_cat_off</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/txt2</item>
+        <item name="android:textSize">@dimen/kai_meta_size</item>
+    </style>
+    <style name="ProfileRadio" parent="android:style/Widget.CompoundButton.RadioButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">@dimen/kai_touch_min</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textColor">@color/txt2</item>
+        <item name="android:textSize">@dimen/kai_body_size</item>
+    </style>
+</resources>

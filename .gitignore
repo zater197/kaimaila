@@ -7,12 +7,15 @@ app/.gradle/
 app/build/
 app/app/build/
 app/local.properties
+**/local.properties
 app/.idea/
 *.iml
 .gradle/
+**/.gradle-codex*/
 
 # 依赖包（可 npm install 恢复）
 node_modules/
+server/.env
 
 # 编译与运行日志
 *.log

@@ -12,7 +12,7 @@
         android:background="#4F46E5"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="12dp">
+         android:padding="@dimen/kai_card_padding">
 
         <TextView
             android:id="@+id/txtTitle"
@@ -20,7 +20,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:textColor="#FFFFFF"
-            android:textSize="17sp"
+             android:textSize="@dimen/kai_section_title_size"
             android:textStyle="bold" />
 
         <TextView
@@ -43,7 +43,7 @@
         android:id="@+id/txtMembers"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="8dp"
+        android:padding="@dimen/kai_block_gap"
         android:textColor="#374151"
         android:textSize="13sp" />
 

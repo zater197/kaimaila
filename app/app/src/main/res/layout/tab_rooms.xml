@@ -1,51 +1,249 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/bg_page">
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_aurora_home"
+    android:fillViewport="true"
+    android:scrollbars="none">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/kai_page_edge"
+        android:paddingEnd="@dimen/kai_page_edge"
+        android:paddingTop="@dimen/kai_screen_top"
+        android:paddingBottom="@dimen/kai_content_bottom">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:padding="14dp">
-        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:text="房间" android:textColor="@color/txt" android:textSize="22sp" android:textStyle="bold" />
-        <TextView android:id="@+id/btnReserve" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="组局预约" android:textColor="@color/green" android:textSize="12sp"
-            android:background="@drawable/dm_green_outline" android:paddingStart="10dp" android:paddingEnd="10dp"
-            android:paddingTop="4dp" android:paddingBottom="4dp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🏆"
-            android:textSize="20sp" android:layout_marginStart="12dp" />
-    </LinearLayout>
-
-    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:scrollbars="none" android:paddingStart="14dp" android:paddingEnd="14dp">
-        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
-            <TextView android:id="@+id/catHot" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="热门" android:textColor="@color/green" android:textSize="15sp"
-                android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" />
-            <TextView android:id="@+id/catFriend" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="交友" android:textColor="@color/txt2" android:textSize="15sp"
-                android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" />
-            <TextView android:id="@+id/catGame" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="桌游" android:textColor="@color/txt2" android:textSize="15sp"
-                android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" />
-            <TextView android:id="@+id/catMusic" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="音乐" android:textColor="@color/txt2" android:textSize="15sp"
-                android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/kai_top_bar"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="房间"
+                    android:textColor="@color/txt"
+                    android:textSize="@dimen/kai_title_size"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/kai_item_gap"
+                    android:text="实时房间"
+                    android:textColor="@color/faint"
+                    android:textSize="@dimen/kai_meta_size" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/btnReserve"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/kai_touch_min"
+                android:background="@drawable/dm_green_outline"
+                android:gravity="center"
+                android:paddingStart="@dimen/kai_card_padding"
+                android:paddingEnd="@dimen/kai_card_padding"
+                android:text="创建房间"
+                android:textColor="@color/green"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
-    </HorizontalScrollView>
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical"
-        android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingBottom="8dp">
-        <EditText android:id="@+id/roomSearch" android:layout_width="0dp" android:layout_height="40dp"
-            android:layout_weight="1" android:hint="房间号 / 昵称" android:background="@drawable/dm_pill"
-            android:paddingStart="12dp" android:textColor="@color/txt" android:textColorHint="@color/faint"
-            android:textSize="13sp" android:singleLine="true" />
-        <Button android:id="@+id/btnDoSearch" android:layout_width="wrap_content" android:layout_height="40dp"
-            android:layout_marginStart="8dp" android:background="@drawable/dm_green_btn"
-            android:text="搜索" android:textColor="#FF111114" android:textSize="13sp" />
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:scrollbars="none">
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <TextView android:id="@+id/catHot" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="@dimen/kai_touch_min" android:gravity="center" android:background="@drawable/bg_cat_on" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="全部" android:textColor="#04231A" android:textSize="@dimen/kai_meta_size" android:textStyle="bold" />
+                <TextView android:id="@+id/catFriend" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="@dimen/kai_touch_min" android:gravity="center" android:layout_marginStart="@dimen/kai_chip_gap" android:background="@drawable/bg_cat_off" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="聊天房" android:textColor="@color/txt2" android:textSize="@dimen/kai_meta_size" />
+                <TextView android:id="@+id/catCompanion" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="@dimen/kai_touch_min" android:gravity="center" android:layout_marginStart="@dimen/kai_chip_gap" android:background="@drawable/bg_cat_off" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="陪伴房" android:textColor="@color/txt2" android:textSize="@dimen/kai_meta_size" />
+                <TextView android:id="@+id/catGame" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="@dimen/kai_touch_min" android:gravity="center" android:layout_marginStart="@dimen/kai_chip_gap" android:background="@drawable/bg_cat_off" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="狼人杀" android:textColor="@color/txt2" android:textSize="@dimen/kai_meta_size" />
+                <TextView android:id="@+id/catMusic" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="@dimen/kai_touch_min" android:gravity="center" android:layout_marginStart="@dimen/kai_chip_gap" android:background="@drawable/bg_cat_off" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="派对房" android:textColor="@color/txt2" android:textSize="@dimen/kai_meta_size" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="正在发生"
+                android:textColor="@color/txt"
+                android:textSize="@dimen/kai_section_title_size"
+                android:textStyle="bold" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="真实在线"
+                android:textColor="@color/faint"
+                android:textSize="12sp" />
+        </LinearLayout>
+        <EditText
+            android:id="@+id/roomSearch"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/kai_search_height"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:background="@drawable/dm_pill"
+            android:hint="输入房号或房主昵称"
+            android:paddingStart="@dimen/kai_card_padding"
+            android:paddingEnd="@dimen/kai_card_padding"
+            android:singleLine="true"
+            android:textColor="@color/txt"
+            android:textColorHint="@color/faint"
+            android:textSize="14sp" />
+        <TextView
+            android:id="@+id/btnDoSearch"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
+        <ListView
+            android:id="@+id/roomList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:nestedScrollingEnabled="false"
+            android:scrollbars="none" />
+
+        <LinearLayout
+            android:id="@+id/roomEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:background="@drawable/bg_glass_card"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/kai_page_edge"
+            android:paddingEnd="@dimen/kai_page_edge"
+            android:paddingTop="@dimen/kai_block_gap"
+            android:paddingBottom="@dimen/kai_block_gap">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="暂时没有正在开局的房间" android:textColor="@color/txt" android:textSize="16sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/kai_text_gap" android:text="创建一个真实房间，好友和新玩家都能从这里加入"
+                android:textColor="@color/faint" android:textSize="12sp" />
+            <TextView android:id="@+id/btnEmptyCreate" android:layout_width="132dp" android:layout_height="38dp"
+                android:layout_marginTop="@dimen/kai_block_gap" android:background="@drawable/dm_green_btn" android:gravity="center"
+                android:text="创建房间" android:textColor="#04231A" android:textSize="14sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/roomPlaybookTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:text="可玩的房间玩法"
+            android:textColor="@color/txt"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <!-- 这些入口只映射到当前已有的真实服务端协议；未完成玩法不放进用户路径。 -->
+        <TextView
+            android:id="@+id/gItemWolf"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/kai_card_padding"
+            android:paddingEnd="@dimen/kai_card_padding"
+            android:text="🐺  狼人杀&#10;      6～12 人 · 身份推理 · 系统主持                                      ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/gItemTetris"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="@dimen/kai_block_gap"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/kai_card_padding"
+            android:paddingEnd="@dimen/kai_card_padding"
+            android:text="🧩  俄罗斯方块&#10;      实时对战 · 服务端裁判 · 权威榜单                         ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/gItemWatch"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="🎬  一起看电影&#10;      房主放映 · 同步时间轴 · 房间内语音                         ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/gItemScreen"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="📱  屏幕共享围观&#10;      房间内实时分享 · 可选静音 · 主播可控                       ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/gItemDraw"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="🕹  手机街机厅&#10;      贪吃蛇 / 方块 / 你画我猜 · 房间内同玩 · 服务端记录             ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/gItemKtv"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="🎤  音乐语音房&#10;      点歌 / 聊天 / 送礼 · 适合多人长聊                         ›"
+            android:textColor="@color/txt"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <!-- 旧逻辑保留 ID，避免历史代码崩溃，但不重复展示。 -->
+        <View android:id="@+id/gItemArcade" android:layout_width="0dp" android:layout_height="0dp" android:visibility="gone" />
     </LinearLayout>
-
-    <ListView android:id="@+id/roomList" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp"
-        android:paddingStart="14dp" android:paddingEnd="14dp" android:clipToPadding="false" />
-</LinearLayout>
+</ScrollView>

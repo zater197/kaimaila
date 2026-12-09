@@ -70,7 +70,7 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
     private VoiceManager voice;
     private AudioManager am;
     private VoiceManager.SpeakingListener speakingCb;
-    private String myId, roomId, roomName;
+    private String myId, myPublicId, roomId, roomName;
     private boolean isHost = false, micOn = false, ducking = false;
 
     // 服务端权威时间轴
@@ -83,6 +83,7 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_watch);
+        EdgeToEdgeHelper.apply(this);
 
         video = findViewById(R.id.wVideo);
         loading = findViewById(R.id.wLoading);
@@ -106,6 +107,8 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
         audiencePanel = findViewById(R.id.wAudiencePanel);
 
         myId = Net.get().myId;
+        myPublicId = Net.get().myPublicId;
+        if (myPublicId == null || myPublicId.isEmpty()) myPublicId = myId;
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         voice = VoiceManager.get(this);
         micOn = voice.isMicEnabled();
@@ -120,8 +123,8 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
         if (room != null) {
             roomName = room.optString("name", "一起看");
             roomId = room.optString("id", "");
-            String host = room.optString("hostId", room.optString("host"));
-            isHost = myId != null && myId.equals(host);
+            String host = room.optString("hostPublicId", room.optString("hostId", room.optString("host")));
+            isHost = myPublicId != null && myPublicId.equals(host);
         }
         txtTitle.setText(roomName == null ? "一起看电影" : roomName);
         txtMembers.setText("房间 " + (roomId == null ? "--" : roomId));
@@ -236,7 +239,7 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
 
     @SuppressLint("MissingPermission")
     private void startVoice() {
-        voice.start(myId == null ? "me" : myId);
+        voice.start(myPublicId == null || myPublicId.isEmpty() ? "me" : myPublicId);
         voice.setSpeakerOn(true);
         updateMicIcon();
         // 拉取房间成员快照：对已在房内的人由我方发起握手（initiator）
@@ -328,8 +331,9 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
         version = m.optLong("ver", version);
 
         txtTitle.setText(movieTitle.isEmpty() ? "一起看电影" : movieTitle);
+        // 状态文本必须用本次 newPlaying，不能用上一帧的 playing（否则永远滞后一拍）
         txtStatus.setText(movieUrl.isEmpty() ? "还没有放映，房主粘贴电影地址即可开始"
-                : (playing ? "▶ 放映中 · 房主 " + byName : "⏸ 已暂停"));
+                : (newPlaying ? "▶ 放映中 · 房主 " + byName : "⏸ 已暂停"));
 
         if (movieUrl.isEmpty()) { video.stopPlayback(); return; }
         if (urlChanged || fromSync) {
@@ -365,13 +369,13 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
             if (peers != null && voice.isStarted()) {
                 for (int i = 0; i < peers.length(); i++) {
                     String pid = peers.optString(i);
-                    if (pid != null && !pid.equals(myId)) voice.peerJoined(pid, true, "room");
+                    if (pid != null && !pid.equals(myPublicId)) voice.peerJoined(pid, true, "room");
                 }
             }
         } else if ("room_member_joined".equals(t)) {
-            if (voice.isStarted()) voice.peerJoined(m.optString("id"), true, "room");
+            if (voice.isStarted()) voice.peerJoined(m.optString("publicId", m.optString("id")), true, "room");
         } else if ("room_member_left".equals(t)) {
-            voice.peerLeft(m.optString("id"), "room");
+            voice.peerLeft(m.optString("publicId", m.optString("id")), "room");
         } else if ("signal".equals(t)) {
             voice.onSignal(m.optString("from"), m.optJSONObject("data"),
                     m.optString("channel", "room"));

@@ -4,7 +4,8 @@
 'use strict';
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
-const URL = 'ws://127.0.0.1:3000';
+const PORT = 3315;
+const URL = 'ws://127.0.0.1:' + PORT;
 let pass = 0, fail = 0;
 const ok = (c, n) => { if (c) { pass++; console.log('  ✓ ' + n); } else { fail++; console.log('  ✗ ' + n); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -35,7 +36,8 @@ const wait = (c, pred, ms = 3000) => new Promise(resolve => {
   console.log('=== AI 凑人数 · 狼人杀满员开局验证 ===');
   // 1. 启动服务端
   const srv = spawn(process.execPath, ['server.js'], {
-    cwd: __dirname, env: { ...process.env, PORT: '3000' }, stdio: 'ignore',
+    cwd: __dirname, env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0', KM_ENABLE_TEST_BOTS: '1',
+      KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-ai-fill-' + PORT + '.json') }, stdio: 'ignore',
   });
   await sleep(1200);
 

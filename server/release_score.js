@@ -23,22 +23,66 @@ const SUITES = [
   ['隐私终局', 'test_privacy_end.js'],
   ['狼人密语', 'test_wolf_chat.js'],
   ['礼物系统', 'test_gift.js'],
-  ['云服务接入', 'test_cloud.js'],
-  ['AI大模型陪玩', 'test_ai_bots.js'],
+  ['麦位情绪互动', 'test_seat_emotion.js'],
+  ['本机权威持久化', 'test_persistence.js'],
+  ['权威快照单实例锁', 'test_process_lock.js'],
+  ['账户登录与会话', 'test_account.js'],
+  ['账户安全核心', 'test_account_core.js'],
+  ['账户隐私注销', 'test_privacy_requests.js'],
+  ['第三方身份登录核心', 'test_identity_login.js'],
+  ['手机号验证码登录', 'test_phone_otp.js'],
+  ['服务端脚本陪玩', 'test_ai_bots.js'],
   ['说话光圈', 'test_voice_state.js'],
   ['安全加固', 'test_hardening.js'],
+  ['安全告警持久化', 'test_security_alerts.js'],
   ['平台变现系统', 'test_platform.js'],
   ['一起看电影', 'test_watch.js'],
   ['手机街机厅', 'test_arcade.js'],
   ['屏幕共享', 'test_screen.js'],
   ['狼人积分反作弊', 'test_wolf_score.js'],
+  ['全局排行榜', 'test_leaderboard.js'],
   ['限时钻石双桶', 'test_expirable.js'],
   ['每日任务中心', 'test_mission.js'],
+  ['运营活动用户闭环', 'test_activity_engine.js'],
+  ['首页推广位服务端闭环', 'test_promotion_engine.js'],
   ['红点统一下发', 'test_reddot.js'],
   ['身份凭证与防抢注', 'test_identity.js'],
   ['P0关键行为验收', 'test_p0_behavior.js'],
   ['狼人杀法官语音', 'test_wolf_voice.js'],
   ['AI凑人数满员开局', 'test_ai_fill_wolf.js'],
+  ['充值状态机', 'test_recharge.js'],
+  ['媒体白名单', 'test_media_policy.js'],
+  ['TURN短时凭证', 'test_rtc_credentials.js'],
+  ['内容安全闸门', 'test_content_policy.js'],
+  ['内容安全协议', 'test_content_moderation.js'],
+  ['青少年模式保护', 'test_age_policy.js'],
+  ['生态闭环', 'test_ecosystem_loops.js'],
+  ['联盟群聊协议', 'test_family_chat.js'],
+  ['关系与婚礼系统', 'test_relationship_system.js'],
+  ['关系拍卖冻结与同意', 'test_relation_auction.js'],
+  ['资料规则', 'test_profile_rules.js'],
+  ['资料同步', 'test_profile_sync.js'],
+  ['客服工单', 'test_ops_support.js'],
+  ['管理员审核', 'test_admin_moderation.js'],
+  ['动态内容审核', 'test_moment_moderation.js'],
+  ['运营 HTTP 权限边界', 'test_ops_http.js'],
+  ['运营中心', 'test_ops_center.js'],
+  ['商品目录', 'test_admin_catalog.js'],
+  ['装扮资产与服务端穿戴', 'test_asset_wardrobe.js'],
+  ['后台商品进入装扮目录', 'test_asset_catalog_bridge.js'],
+  ['后台礼物进入房间目录', 'test_gift_catalog_bridge.js'],
+  ['后台戒指进入关系商城', 'test_ring_catalog_bridge.js'],
+  // 关系/房间专项测试使用独立端口与临时快照，纳入发布门禁，避免
+  // “代码存在但专项协议没有进入最终评分”的覆盖盲区。
+  ['一起玩过关系', 'test_played_together.js'],
+  ['房间治理协议', 'test_room_governance.js'],
+  ['房型与麦位约束', 'test_room_types.js'],
+  ['安全关系协议', 'test_safety_relations.js'],
+  ['房间动态时间线', 'test_room_activity.js'],
+  ['房间经营闭环', 'test_room_economy.js'],
+  ['俄罗斯方块准备页协议', 'test_tetris_lobby.js'],
+  ['安全告警外部投递', 'test_security_alert_webhook.js'],
+  ['婚礼仪式房协议', 'test_wedding_room.js'],
 ];
 // 记录每个套件的真实运行结果，P0 里可以断言"行为验收确实通过"，
 // 而不是只 grep 源码里的字符串。
@@ -53,6 +97,10 @@ function parseResult(out) {
   if (m) return { pass: +m[1], fail: +m[2] - +m[1], valid: true };
   m = out.match(/结果:\s*(\d+)\s*\/\s*(\d+)/);
   if (m) return { pass: +m[1], fail: +m[2] - +m[1], valid: true };
+  m = out.match(/tests?\s*:\s*(\d+)\s*\/\s*(\d+)/i);
+  if (m) return { pass: +m[1], fail: +m[2] - +m[1], valid: true };
+  m = out.match(/tests?\s*:\s*ok\b/i);
+  if (m) return { pass: 1, fail: 0, valid: true };
   m = out.match(/通过\s*(\d+)\s*\/\s*(\d+)[，,]?\s*失败\s*(\d+)/);
   if (m) return { pass: +m[1], fail: +m[3], valid: true };
   const ok = (out.match(/✓|✅/g) || []).length;
@@ -101,16 +149,13 @@ function p0Checks() {
       && read('server/server.js').includes("case 'rtc_config'")],
     ['麦位语音房改造', fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/res/layout/activity_voice_room.xml'))
       && read('app/app/src/main/java/com/kaimaila/app/RoomActivity.java').includes('SeatAdapter')],
-    ['云服务持久化接入', fs.existsSync(path.join(__dirname, 'cloud_store.js'))
-      && fs.existsSync(path.join(__dirname, 'cloud_config.js'))
-      && read('server/cloud_store.js').includes('createWorkBuddyCloud')
-      && read('server/cloud_store.js').includes('hydrate')
-      && read('server/store.js').includes('cloud.upsertUser')
-      && read('server/gift.js').includes('cloud.insertOrder')
-      && read('server/server.js').includes('cloudStore.hydrate')],
-    ['AI大模型陪玩', read('server/social_bots.js').includes('cloud.aiReply')
-      && read('server/cloud_store.js').includes('chat.completions.create')
-      && read('server/cloud_store.js').includes("{ role: 'system'")],
+    ['本机服务端权威持久化', fs.existsSync(path.join(__dirname, 'persistence.js'))
+      && read('server/persistence.js').includes('local_authoritative')
+      && read('server/store.js').includes('persistence.upsertUser')
+      && read('server/gift.js').includes('persistence.insertOrder')
+      && read('server/server.js').includes('persistence.hydrate')],
+    ['服务端脚本陪玩（不出网）', read('server/social_bots.js').includes('const AI_ENABLED = false')
+      && read('server/social_bots.js').includes('REPLIES')],
     ['说话光圈（音量检测→广播→渲染）',
       fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/SpeakRing.java'))
       && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('startLevelMonitor')
@@ -124,11 +169,15 @@ function p0Checks() {
       && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('wolfTrack')
       && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('"silent"')
       && read('server/server.js').includes('狼人夜间不能连接公麦')],
+    // 礼物目录现在是静态 Map + 已审核发布 SKU 的服务端读模型；
+    // giftById 仍在同一安全边界内解析，不再要求旧的 BY_ID.get 字面量。
     ['礼物原型链防绕过', read('server/gift.js').includes('new Map(CATALOG')
-      && read('server/gift.js').includes('BY_ID.get')
+      && read('server/gift.js').includes('function giftById')
+      && read('server/gift.js').includes('giftCatalog()')
       && read('app/app/src/main/java/com/kaimaila/app/GiftManager.java').includes('pendingOrderId')],
-    ['云恢复分页', read('server/cloud_store.js').includes('selectAll')
-      && read('server/cloud_store.js').includes('.range(')],
+    ['本机快照恢复', read('server/persistence.js').includes('walletBuckets')
+      && read('server/persistence.js').includes('loadOrderKeys')
+      && read('server/store.js').includes('await fs.promises.writeFile')],
     ['安全加固测试', fs.existsSync(path.join(__dirname, 'test_hardening.js'))
       && SUITES.some(x => x[1] === 'test_hardening.js')],
     ['平台变现飞轮（等级/称号/亲密/粉丝团/守护/师徒/家族）',
@@ -161,8 +210,11 @@ function p0Checks() {
       && read('server/server.js').includes('handleArcade')
       && read('server/arcade.js').includes('BUILTIN_GAMES')
       && read('app/app/src/main/java/com/kaimaila/app/ArcadeActivity.java').includes('onScore')
+      && read('app/app/src/main/java/com/kaimaila/app/ArcadeActivity.java').includes('onDrawStroke')
+      && read('server/arcade.js').includes('drawguess_start')
       && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/assets/games/snake.html'))
       && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/assets/games/tetris.html'))
+      && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/assets/games/drawguess.html'))
       && read('app/app/src/main/res/layout/activity_voice_room.xml').includes('vrArcade')
       && read('app/app/src/main/AndroidManifest.xml').includes('.ArcadeActivity')],
     ['屏幕共享（跨地区二进制帧中继）',
@@ -194,7 +246,8 @@ function p0Checks() {
     ['身份防抢注（token + 安装凭证 + 随机 uid）',
       read('server/server.js').includes('KM_STRICT_UID')
       && read('server/server.js').includes('randomUid')
-      && read('server/server.js').includes('rec.deviceToken')
+      && (read('server/server.js').includes('rec.deviceToken')
+        || read('server/server.js').includes('deviceTokenHash'))
       && read('app/app/src/main/java/com/kaimaila/app/MainActivity.java').includes('putString("deviceToken"')
       && read('app/app/src/main/java/com/kaimaila/app/Net.java').includes('myDeviceToken')],
     ['师徒奖励防刷（本人同意 + 全局一次毕业）',
@@ -202,8 +255,8 @@ function p0Checks() {
       && read('server/platform.js').includes("case 'mentor_accept'")
       && read('server/platform.js').includes('mentorGraduates()[aid]')
       && read('app/app/src/main/res/layout/activity_growth.xml').includes('btnMentorAccept')],
-    ['云恢复逐表降级 + 异步落盘',
-      read('server/cloud_store.js').includes('partial hydrate failed')
+    ['本机持久化 + 优雅退出',
+      read('server/persistence.js').includes('local_authoritative')
       && read('server/store.js').includes('await fs.promises.writeFile')
       && read('server/server.js').includes('Promise.resolve(store.save())')],
     ['狼人杀法官语音提示（内置音频 + TTS 兜底）',
@@ -216,11 +269,18 @@ function p0Checks() {
     ['屏幕共享观看断线重订阅',
       read('app/app/src/main/java/com/kaimaila/app/ScreenViewActivity.java').includes('watchSent')
       && read('app/app/src/main/java/com/kaimaila/app/ScreenViewActivity.java').includes('Net.get().isOpen()')],
-    ['云快照双桶/凭证持久化',
-      read('server/cloud_store.js').includes('walletBuckets')
-      && read('server/cloud_store.js').includes("'identities'")
-      && read('server/cloud_store.js').includes('upsertPlatform')
-      && SUITES.some(x => x[1] === 'test_cloud.js')],
+    ['本机快照双桶/凭证持久化',
+      read('server/persistence.js').includes('walletBuckets')
+      && read('server/server.js').includes('deviceTokenHash')
+      && read('server/store.js').includes('walletBuckets')
+      && SUITES.some(x => x[1] === 'test_persistence.js')],
+    ['账号登录与服务端会话',
+      fs.existsSync(path.join(__dirname, 'account.js'))
+      && fs.existsSync(path.join(__dirname, 'account_core.js'))
+      && read('server/server.js').includes('Account.sessionForToken')
+      && read('server/account.js').includes('passwordVerifier')
+      && read('app/app/src/main/java/com/kaimaila/app/LoginActivity.java').includes('account_register')
+      && read('app/app/src/main/java/com/kaimaila/app/Net.java').includes('myAccountToken')],
   ];
 }
 

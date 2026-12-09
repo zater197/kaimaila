@@ -32,7 +32,7 @@ ok(typeof c1.cycle === 'number' && c1.daysToNext > 0, '30天宝箱进度', JSON.
 
 // 4. 每日任务初始
 let ms = P.missionsView('mUser');
-ok(ms.length === 4 && ms.every(m => m.progress === 0), '4个每日任务初始进度0');
+ok(ms.length >= 8 && ms.every(m => m.progress === 0), '固定任务+动态任务初始进度0');
 
 // 5. 事件驱动：点赞3次完成任务
 events.emit('like', { from: 'mUser', to: 'someone' });
@@ -63,6 +63,14 @@ ok(ms.find(m => m.id === 'gift3').progress === 1, '送礼事件推进礼物任�
 events.emit('chat', { from: 'mUser', to: 'other', text: 'hi' });
 ms = P.missionsView('mUser');
 ok(ms.find(m => m.id === 'chat3').progress === 1, '私聊事件推进聊天任务');
+
+// 9c. 签到与完成游戏也进入每日任务，且服务端封顶防止异常事件刷进度
+P.signDo('missionSign');
+ok(P.missionsView('missionSign').find(m => m.id === 'sign1').progress === 1,
+  '签到事件推进 sign1');
+events.emit('game_end', { uid: 'missionGame', game: 'wolf', win: false });
+ok(P.missionsView('missionGame').find(m => m.id === 'game1').progress === 1,
+  '对局结束推进 game1');
 
 // 9b. 补签同步累计天数，宝箱进度不再"补签成功但没变化"
 const totalBefore = P.profile('mUser').sign.total || 0;

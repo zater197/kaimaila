@@ -1,0 +1,34 @@
+开麦啦本地小游戏来源声明 / KaiMaila local mini-game source notice
+================================================================
+
+范围
+----
+以下文件随开麦啦 Android APK 本地打包，仅由 WebView 加载，不从运行时外链、CDN、ROM
+或第三方资源服务器读取代码、图片、音频或字体：
+
+2048.html       brick.html       drawguess.html
+flappy.html     memory.html      snake.html      tetris.html
+
+当前工程审计结论
+----------------
+这些文件是本项目内的轻量自研/重写实现，使用系统字体和 Unicode 字符作为界面素材；
+未发现第三方代码、图片、音频或运行时下载依赖。该声明记录本仓库当前状态，不是对
+任何历史来源或未来替换版本的法律意见。
+
+文件指纹（SHA-256）
+-------------------
+2048.html    B7BFBFC28800D9AE3A28E6B9E8DF46E697F8DE8C851FDB721733429958A9910B
+brick.html   F766FC9AEDF0E8C826D0F305DD1A27392FA89D80120650BD9ED06F09CCADA073
+drawguess.html F7F25A91A326C267F6FE785A8F754D22901189F67C10B1026B2032D01D71E1F0
+flappy.html  0B1A04ABB4055AEA490928BFF7927138564254806EA67EE8F325D8B3C47B79CB
+memory.html  3796FFABC9445228054283D70E3762BB11F843D216D802B5CA6BE35091ACBA6E
+snake.html   A0942AAE9C60E807A734C6276788725D924E92F2E9D37A16900494B93D6AE754
+tetris.html  CC038EA139B31875A93384B9C4BA1391957BB252D3E59DF649E047FDFEDD0015
+
+交付边界
+--------
+1. 若未来用第三方实现替换任一文件，必须在 app/licenses/ 新增仓库、版本、许可证、
+   修改记录和 NOTICE，并重新生成哈希。
+2. 发布前仍需人工复核商标、字体、表情和素材来源；本声明不能替代法务审查。
+3. 任何 GPL/AGPL 或来源不明的实现不得直接并入当前闭源核心；必要时隔离为独立服务
+   或替换为开麦啦自研实现。

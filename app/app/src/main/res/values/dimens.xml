@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        内容流触屏版式基线：16/16/8/8。
+        这组 token 是“开麦啦”的触屏版式合同：页面边距 16，区块 16，
+        内容块 8，同组元素 8；同一层级不再各自发明间距。视觉高度可以紧凑，
+        但可点击区域仍保留 48dp，避免只为省空间牺牲可用性。
+    -->
+    <dimen name="kai_page_edge">16dp</dimen>
+    <!-- 短视频社区密度档：边缘稳定、区块有节奏，所有可见间距回到 4dp 网格。 -->
+    <!-- 紧凑内容社区档：顶栏和搜索只保留识别与操作所需的最小视觉高度。 -->
+    <dimen name="kai_screen_top">12dp</dimen>
+    <dimen name="kai_top_bar">44dp</dimen>
+    <dimen name="kai_compact_bar">40dp</dimen>
+    <!-- 内容流统一采用成熟社区产品的节奏：区块 16、内容块 8、同组元素 8。 -->
+    <dimen name="kai_section_gap">16dp</dimen>
+    <dimen name="kai_block_gap">8dp</dimen>
+    <dimen name="kai_item_gap">8dp</dimen>
+    <dimen name="kai_card_padding">12dp</dimen>
+    <!-- 卡片外沿略收于页面外沿，保持内容流的连续性。 -->
+    <dimen name="kai_card_edge">12dp</dimen>
+    <dimen name="kai_card_radius">16dp</dimen>
+    <dimen name="kai_touch_min">48dp</dimen>
+    <dimen name="kai_icon_button">40dp</dimen>
+    <!-- 顶栏图标的视觉尺寸；触屏点击区域仍由父容器保留 48dp。 -->
+    <!-- 视觉按钮 40dp，外层热区仍按 48dp 处理；避免顶部图标太小。 -->
+    <dimen name="kai_header_icon">32dp</dimen>
+    <dimen name="kai_avatar_top">36dp</dimen>
+    <dimen name="kai_search_height">42dp</dimen>
+    <dimen name="kai_channel_height">40dp</dimen>
+    <dimen name="kai_bottom_nav">56dp</dimen>
+    <dimen name="kai_content_bottom">76dp</dimen>
+    <dimen name="kai_list_gap">4dp</dimen>
+    <dimen name="kai_game_icon">44dp</dimen>
+    <dimen name="kai_home_hero_height">108dp</dimen>
+    <dimen name="kai_home_mini_height">72dp</dimen>
+    <dimen name="kai_profile_cover_height">124dp</dimen>
+    <dimen name="kai_profile_avatar">64dp</dimen>
+    <dimen name="kai_profile_overlap">-28dp</dimen>
+    <dimen name="kai_title_size">17sp</dimen>
+    <dimen name="kai_section_title_size">15sp</dimen>
+    <dimen name="kai_body_size">14sp</dimen>
+    <dimen name="kai_meta_size">12sp</dimen>
+    <dimen name="kai_caption_size">12sp</dimen>
+    <dimen name="kai_micro_size">11sp</dimen>
+    <dimen name="kai_badge_size">10sp</dimen>
+    <dimen name="kai_cell_height">60dp</dimen>
+    <dimen name="kai_chip_gap">8dp</dimen>
+    <dimen name="kai_text_gap">4dp</dimen>
+    <dimen name="kai_nav_icon">24dp</dimen>
+    <dimen name="kai_feed_gap">8dp</dimen>
+    <dimen name="kai_nav_label_size">11sp</dimen>
+    <!-- 统一“内容社区”页面的二级令牌，禁止各布局继续发明相近的数字。 -->
+    <dimen name="kai_segment_height">36dp</dimen>
+    <dimen name="kai_list_row">60dp</dimen>
+    <dimen name="kai_action_height">48dp</dimen>
+    <dimen name="kai_avatar_small">40dp</dimen>
+</resources>

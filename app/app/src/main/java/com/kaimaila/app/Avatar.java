@@ -39,16 +39,16 @@ public final class Avatar {
             case "hello_ok":
             case "avatar_ok":
             case "profile":
-                remember(m.optString("id"), m.optString("avatar"));
+                remember(m.optString("publicId", m.optString("id")), m.optString("avatar"));
                 break;
             case "dm":
             case "follow":
             case "chat":
-                remember(m.optString("from"), m.optString("fromAvatar"));
+                remember(m.optString("fromPublicId", m.optString("from")), m.optString("fromAvatar"));
                 break;
             case "dm_sent":
                 // 回执里的 from 是我自己；对方的头像在 peerId/peerAvatar
-                remember(m.optString("peerId"), m.optString("peerAvatar"));
+                remember(m.optString("peerPublicId", m.optString("peerId")), m.optString("peerAvatar"));
                 break;
             case "user_list":
             case "room_members":
@@ -72,8 +72,10 @@ public final class Avatar {
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
-            String uid = o.optString("id");
-            if (uid.isEmpty()) uid = o.optString("from");
+            // 朋友圈动态的 id 是动态本身，作者 id 在 from：优先用 from 登记头像，
+            // 否则头像会被存到动态 id 下，作者头像缓存永远为空。
+            String uid = o.optString("fromPublicId", o.optString("from"));
+            if (uid.isEmpty()) uid = o.optString("id");
             remember(uid, o.optString("avatar"));
         }
     }
@@ -82,7 +84,10 @@ public final class Avatar {
         if (view == null) return;
         String name = o == null ? "玩家" : o.optString("name", o.optString("fromName", "玩家"));
         String data = o == null ? "" : o.optString("avatar", o.optString("fromAvatar", ""));
-        if (data.isEmpty() && o != null) data = of(o.optString("id"));
+        if (data.isEmpty() && o != null) {
+            String owner = o.optString("publicId", o.optString("fromPublicId", o.optString("id")));
+            data = of(owner);
+        }
         apply(view, name, data);
     }
 
@@ -108,12 +113,16 @@ public final class Avatar {
     private static final int[] AI_AVATARS = {
             R.drawable.ai_avatar_0, R.drawable.ai_avatar_1, R.drawable.ai_avatar_2,
             R.drawable.ai_avatar_3, R.drawable.ai_avatar_4, R.drawable.ai_avatar_5,
-            R.drawable.ai_avatar_6, R.drawable.ai_avatar_7, R.drawable.ai_avatar_8
+            R.drawable.ai_avatar_6, R.drawable.ai_avatar_7, R.drawable.ai_avatar_8,
+            R.drawable.ai_avatar_9, R.drawable.ai_avatar_10, R.drawable.ai_avatar_11
     };
-    private static final String[] AI_EMOJI = {"🐺", "🐰", "👻", "🍑", "🐼", "🐯", "🦉", "🦊", "🐨"};
+    private static final String[] AI_EMOJI = {"🐺", "🐰", "👻", "🍑", "🐼", "🐯",
+            "🦉", "🦊", "🐨", "🦄", "🐳", "🦁"};
 
     public static boolean isAi(String id, String name) {
-        return (id != null && id.startsWith("bot_")) || (name != null && name.startsWith("AI"));
+        // 只认服务端生成的 bot_ 前缀 id：真人把昵称改成「AI小可爱」也必须显示自己的头像，
+        // 不能再被固定 emoji 覆盖（否则用户改了头像在座位上根本看不到）。
+        return id != null && id.startsWith("bot_");
     }
 
     public static void applySeat(TextView v, String id, String name, String avatar, int seatIdx) {

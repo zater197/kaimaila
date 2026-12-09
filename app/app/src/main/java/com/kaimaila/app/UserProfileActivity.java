@@ -1,0 +1,505 @@
+package com.kaimaila.app;
+
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 公开资料页：身份、关系、成长、展示资产和礼物图鉴统一从服务端快照渲染。
+ * 钱包/生日/设备等私密信息不在协议里，页面也不从本地推算等级。
+ */
+public class UserProfileActivity extends AppCompatActivity implements Net.Listener {
+    private String uid = "";
+    private String publicId = "";
+    private String name = "玩家";
+    private String avatar = "";
+    private JSONObject latest;
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_user_profile);
+        EdgeToEdgeHelper.apply(this);
+        uid = getIntent().getStringExtra("id");
+        publicId = getIntent().getStringExtra("publicId");
+        name = getIntent().getStringExtra("name");
+        avatar = getIntent().getStringExtra("avatar");
+        if (uid == null) uid = "";
+        if (publicId == null) publicId = "";
+        if (name == null || name.isEmpty()) name = "玩家";
+        if (avatar == null) avatar = "";
+
+        ((TextView) findViewById(R.id.profileBack)).setOnClickListener(v -> finish());
+        findViewById(R.id.profileMore).setOnClickListener(v -> showMore());
+        findViewById(R.id.profileMessage).setOnClickListener(v -> openChat());
+        findViewById(R.id.profileFollow).setOnClickListener(v -> toggleFollow());
+        findViewById(R.id.profileBlock).setOnClickListener(v -> toggleBlock());
+        findViewById(R.id.profileCpAction).setOnClickListener(v -> relationshipAction("cp"));
+        findViewById(R.id.profileBrotherAction).setOnClickListener(v -> relationshipAction("brother"));
+        findViewById(R.id.profileRingAction).setOnClickListener(v -> requestRingInventory());
+        findViewById(R.id.profileWeddingAction).setOnClickListener(v -> openWeddingCenter());
+        findViewById(R.id.profileHero).setOnClickListener(v -> requestProfile());
+        renderPreview();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Net.get().addListener(this);
+        requestProfile();
+    }
+
+    @Override protected void onDestroy() {
+        Net.get().removeListener(this);
+        super.onDestroy();
+    }
+
+    private void renderPreview() {
+        ((TextView) findViewById(R.id.profileName)).setText(name);
+        ((TextView) findViewById(R.id.profileId)).setText("开麦号 · " + (publicId.isEmpty() ? "加载中" : publicId));
+        ((TextView) findViewById(R.id.profileOnline)).setText("资料加载中 · 服务端校验关系");
+        Avatar.apply((TextView) findViewById(R.id.profileAvatar), name, avatar);
+    }
+
+    private void requestProfile() {
+        if (!Net.get().isOpen()) {
+            toast("服务器未连接");
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", "user_profile");
+            if (!publicId.isEmpty()) o.put("publicId", publicId);
+            else if (!uid.isEmpty()) o.put("uid", uid); // 兼容旧版服务端/房间快照
+            Net.get().send(o);
+        } catch (Exception ignored) { }
+    }
+
+    private void render(JSONObject data) {
+        latest = data;
+        JSONObject u = data.optJSONObject("user");
+        JSONObject rel = data.optJSONObject("relation");
+        JSONObject p = data.optJSONObject("platform");
+        if (u == null) return;
+        String serverUid = u.optString("id", "");
+        if (!serverUid.isEmpty()) uid = serverUid; // 新版公开资料不再下发此字段
+        publicId = u.optString("publicId", publicId);
+        name = u.optString("name", name);
+        avatar = u.optString("avatar", avatar);
+        ((TextView) findViewById(R.id.profileName)).setText(name);
+        ((TextView) findViewById(R.id.profileId)).setText("开麦号 · " + publicId);
+        ((TextView) findViewById(R.id.profileOnline)).setText(u.optBoolean("online") ? "● 在线" : "○ 最近不在线");
+        ((TextView) findViewById(R.id.profileOnline)).setTextColor(Color.parseColor(u.optBoolean("online") ? "#2DE6C1" : "#8190AB"));
+        Avatar.apply((TextView) findViewById(R.id.profileAvatar), name, avatar);
+        renderIdentity(u);
+
+        boolean self = isSelfProfile();
+        String state = rel == null ? "stranger" : rel.optString("state", "stranger");
+        TextView follow = findViewById(R.id.profileFollow);
+        TextView message = findViewById(R.id.profileMessage);
+        TextView block = findViewById(R.id.profileBlock);
+        if (self) {
+            follow.setText("这是我的资料"); follow.setEnabled(false);
+            message.setText("编辑资料");
+            message.setOnClickListener(v -> finish());
+            block.setVisibility(View.GONE);
+        } else {
+            follow.setEnabled(!"blocked_by".equals(state));
+            follow.setText(followLabel(state));
+            message.setEnabled(rel == null || rel.optBoolean("canMessage", true));
+            message.setText(message.isEnabled() ? "私聊" : "暂不可私聊");
+            block.setVisibility(View.VISIBLE);
+            block.setText("blocked".equals(state) ? "解除拉黑" : "拉黑 / 举报");
+        }
+        ((TextView) findViewById(R.id.profileRelationBadge)).setText(self ? "本人" : relationLabel(state));
+        renderRelation(rel);
+        renderPlatform(p);
+    }
+
+    /** 把“我是谁”压缩成一眼能读懂的签名、标签和风格，不让资料页变成表格。 */
+    private void renderIdentity(JSONObject u) {
+        TextView bioView = findViewById(R.id.profileBio);
+        String bio = u.optString("bio", "").trim();
+        bioView.setText(bio.isEmpty() ? "这个人还没有写介绍" : "“" + bio + "”");
+        bioView.setTextColor(Color.parseColor(bio.isEmpty() ? "#8190AB" : "#DCE6F7"));
+
+        LinearLayout tags = findViewById(R.id.profileTags);
+        tags.removeAllViews();
+        JSONArray values = u.optJSONArray("tags");
+        if (values != null) for (int i = 0; i < values.length(); i++) {
+            String value = values.optString(i, "");
+            if (value.isEmpty()) continue;
+            TextView chip = new TextView(this);
+            chip.setText("#" + value);
+            chip.setTextSize(12);
+            chip.setTextColor(Color.parseColor("#BDEFE2"));
+            chip.setGravity(android.view.Gravity.CENTER);
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            chip.setBackgroundResource(R.drawable.bg_pill_purple);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(30));
+            lp.setMargins(0, 0, dp(7), 0);
+            tags.addView(chip, lp);
+        }
+
+        String style = u.optString("profileStyle", "aurora");
+        int[] colors;
+        if ("midnight".equals(style)) colors = new int[]{0xFF171A37, 0xFF252A55};
+        else if ("sunset".equals(style)) colors = new int[]{0xFF3A203E, 0xFF7C3E57};
+        else if ("ocean".equals(style)) colors = new int[]{0xFF102D46, 0xFF1B596C};
+        else if ("rose".equals(style)) colors = new int[]{0xFF3D203C, 0xFF75415E};
+        else colors = new int[]{0xFF172A41, 0xFF233C57};
+        GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        hero.setCornerRadius(dp(18));
+        findViewById(R.id.profileHero).setBackground(hero);
+    }
+
+    private String followLabel(String state) {
+        if ("friend".equals(state)) return "已互关";
+        if ("following".equals(state)) return "已关注";
+        if ("follower".equals(state)) return "回关";
+        if ("blocked".equals(state)) return "已拉黑";
+        if ("blocked_by".equals(state)) return "不可操作";
+        return "＋ 关注";
+    }
+
+    private String relationLabel(String state) {
+        if ("friend".equals(state)) return "好友";
+        if ("following".equals(state)) return "已关注";
+        if ("follower".equals(state)) return "关注了你";
+        if ("blocked".equals(state)) return "已拉黑";
+        if ("blocked_by".equals(state)) return "暂不可见";
+        return "陌生人";
+    }
+
+    private void renderRelation(JSONObject rel) {
+        TextView text = findViewById(R.id.profileRelation);
+        TextView next = findViewById(R.id.profileRelationNext);
+        TextView relationship = findViewById(R.id.profileRelationship);
+        TextView cp = findViewById(R.id.profileCpAction);
+        TextView brother = findViewById(R.id.profileBrotherAction);
+        TextView ring = findViewById(R.id.profileRingAction);
+        TextView wedding = findViewById(R.id.profileWeddingAction);
+        boolean self = isSelfProfile();
+        cp.setVisibility(self ? View.GONE : View.VISIBLE);
+        brother.setVisibility(self ? View.GONE : View.VISIBLE);
+        ring.setVisibility(self ? View.GONE : View.VISIBLE);
+        wedding.setVisibility(View.GONE);
+        if (rel == null) { text.setText("还没有互动，从关注开始认识"); next.setText(""); return; }
+        JSONObject intimacy = rel.optJSONObject("intimacy");
+        if (intimacy == null) { text.setText("这是你自己的公开资料"); next.setText(""); return; }
+        String degree = intimacy.optString("degreeName", "陌生");
+        int score = intimacy.optInt("score", 0);
+        text.setText(degree + " · 亲密值 " + score + " · 相处 " + intimacy.optInt("days", 0) + " 天");
+        int target = intimacy.optInt("next", 0);
+        next.setText(target > 0 ? "距离下一阶段还差 " + Math.max(0, target - score) + " 点，聊天、同玩和送礼会留下真实关系" : "已达到当前最高阶段");
+
+        JSONObject rv = rel.optJSONObject("relationship");
+        JSONObject bond = rv == null ? null : rv.optJSONObject("bond");
+        JSONObject pending = rv == null ? null : rv.optJSONObject("pending");
+        boolean blocked = rel.optBoolean("blocked") || rel.optBoolean("blockedBy");
+        if (blocked) {
+            relationship.setText("关系资产暂不可操作");
+            cp.setEnabled(false); brother.setEnabled(false); ring.setEnabled(false);
+            return;
+        }
+        if (bond != null) {
+            JSONObject br = bond.optJSONObject("ring");
+            String line = "已建立 " + bond.optString("typeName", "关系");
+            if (br != null) line += " · " + br.optString("name", "戒指") + " " + br.optString("grade", "C");
+            else line += " · 还没有绑定戒指";
+            relationship.setText(line);
+            cp.setText("cp".equals(bond.optString("type")) ? "CP 已建立" : "申请 CP");
+            brother.setText("brother".equals(bond.optString("type")) ? "兄弟已建立" : "兄弟关系");
+            cp.setEnabled(false); brother.setEnabled(false); ring.setEnabled(true);
+            ring.setText(br == null ? "绑定戒指" : "查看戒指");
+            if (!self && "cp".equals(bond.optString("type"))) {
+                wedding.setVisibility(View.VISIBLE);
+                wedding.setText("婚礼计划 · 与 " + name);
+            }
+            return;
+        }
+        if (pending != null) {
+            boolean forMe = pending.optBoolean("forMe");
+            relationship.setText(forMe ? "收到一份 " + pending.optString("typeName", "关系") + " 邀请" : "关系邀请已发出，等待对方确认");
+            cp.setText(forMe && "cp".equals(pending.optString("type")) ? "同意 CP" : "申请 CP");
+            brother.setText(forMe && "brother".equals(pending.optString("type")) ? "同意兄弟" : "兄弟关系");
+            cp.setEnabled(forMe && "cp".equals(pending.optString("type")));
+            brother.setEnabled(forMe && "brother".equals(pending.optString("type")));
+            ring.setEnabled(false);
+            return;
+        }
+        boolean canCp = rv != null && rv.optBoolean("canApplyCp");
+        boolean canBrother = rv != null && rv.optBoolean("canApplyBrother");
+        relationship.setText(canCp ? "互关且亲密值已达 CP 门槛" : "关系申请需要互关，并按真实互动积累亲密值");
+        cp.setEnabled(canCp);
+        brother.setEnabled(canBrother);
+        ring.setEnabled(false);
+    }
+
+    private void openWeddingCenter() {
+        if (!hasTarget()) { toast("关系对象还未同步"); return; }
+        Intent it = new Intent(this, WeddingActivity.class);
+        it.putExtra("partnerUid", uid);
+        it.putExtra("partnerPublicId", publicId);
+        it.putExtra("partnerName", name);
+        startActivity(it);
+    }
+
+    private void relationshipAction(String type) {
+        if (latest == null || !hasTarget()) return;
+        JSONObject relation = latest.optJSONObject("relation");
+        JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
+        JSONObject pending = rv == null ? null : rv.optJSONObject("pending");
+        try {
+            JSONObject o = new JSONObject();
+            if (pending != null && pending.optBoolean("forMe") && type.equals(pending.optString("type"))) {
+                o.put("t", "relationship_accept");
+                String fromPublicId = pending.optString("fromPublicId", "");
+                if (!fromPublicId.isEmpty()) o.put("publicId", fromPublicId);
+                else o.put("uid", pending.optString("from", uid)); // 兼容旧版服务端
+            } else {
+                boolean can = rv != null && rv.optBoolean("canApply" + ("cp".equals(type) ? "Cp" : "Brother"));
+                if (!can) { toast("先互相关注并继续互动，关系条件还未满足"); return; }
+                o.put("t", "relationship_apply");
+                if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);
+                o.put("type", type);
+            }
+            Net.get().send(o);
+        } catch (Exception ignored) { }
+    }
+
+    private void requestRingInventory() {
+        JSONObject relation = latest == null ? null : latest.optJSONObject("relation");
+        JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
+        if (rv == null || rv.optJSONObject("bond") == null) { toast("先建立 CP 或兄弟关系"); return; }
+        try { JSONObject o = new JSONObject(); o.put("t", "ring_inventory"); Net.get().send(o); }
+        catch (Exception ignored) { }
+    }
+
+    private void showRingPicker(JSONObject inv) {
+        JSONObject relation = latest == null ? null : latest.optJSONObject("relation");
+        JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
+        JSONObject bond = rv == null ? null : rv.optJSONObject("bond");
+        if (bond == null) return;
+        JSONArray items = inv.optJSONArray("items");
+        List<String> labels = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        if (items != null) for (int i = 0; i < items.length(); i++) {
+            JSONObject r = items.optJSONObject(i); if (r == null) continue;
+            labels.add(r.optString("name", "戒指") + " · " + r.optString("grade", "C")
+                    + (r.optBoolean("active", true) ? "" : " · 已过期"));
+            ids.add(r.optString("id"));
+        }
+        JSONObject catalog = inv.optJSONObject("catalog");
+        JSONArray shop = catalog == null ? null : catalog.optJSONArray("shop");
+        if (labels.isEmpty() && shop != null) {
+            for (int i = 0; i < shop.length(); i++) {
+                JSONObject r = shop.optJSONObject(i); if (r == null) continue;
+                labels.add("购买 " + r.optString("name", "戒指") + " · " + r.optInt("price") + "钻");
+                ids.add("buy:" + r.optString("skuId"));
+            }
+        }
+        if (labels.isEmpty()) { toast("暂时没有可用戒指"); return; }
+        new AlertDialog.Builder(this).setTitle("关系戒指").setItems(labels.toArray(new String[0]), (d, which) -> {
+            try {
+                String id = ids.get(which);
+                JSONObject o = new JSONObject();
+                if (id.startsWith("buy:")) { o.put("t", "ring_buy"); o.put("skuId", id.substring(4)); }
+                else {
+                    o.put("t", "ring_bind"); o.put("ringId", id);
+                    if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);
+                }
+                Net.get().send(o);
+            } catch (Exception ignored) { }
+        }).setNegativeButton("取消", null).show();
+    }
+
+    private void renderPlatform(JSONObject p) {
+        if (p == null) return;
+        JSONObject vip = p.optJSONObject("vip");
+        JSONObject pop = p.optJSONObject("popularity");
+        JSONObject glory = p.optJSONObject("glory");
+        JSONObject noble = p.optJSONObject("noble");
+        ((TextView) findViewById(R.id.profileVip)).setText("消费 VIP\nLv." + (vip == null ? 0 : vip.optInt("level")));
+        ((TextView) findViewById(R.id.profilePop)).setText("魅力 人气\nLv." + (pop == null ? 0 : pop.optInt("level")));
+        ((TextView) findViewById(R.id.profileGlory)).setText("活跃 荣耀\nLv." + (glory == null ? 0 : glory.optInt("level")));
+        int nobleLevel = noble == null ? 0 : noble.optInt("level");
+        String nobleName = noble == null ? "无爵位" : noble.optString("name", "无爵位");
+        int stars = noble == null ? 0 : noble.optInt("stars", 0);
+        String starText = stars > 0 ? "  " + stars(stars) : "";
+        ((TextView) findViewById(R.id.profileNoble)).setText("爵位\n" + nobleName + starText);
+        ((TextView) findViewById(R.id.profileVipBadge)).setText("VIP " + (vip == null ? 0 : vip.optInt("level")));
+        ((TextView) findViewById(R.id.profileNobleBadge)).setText(nobleName + (nobleLevel > 0 ? " · " + stars + "星" : ""));
+
+        LinearLayout assets = findViewById(R.id.profileAssets);
+        assets.removeAllViews();
+        JSONObject a = p.optJSONObject("assets");
+        addAsset(assets, "头像框", a == null ? "" : a.optString("frame"), "基础星环");
+        addAsset(assets, "入场横幅", a == null ? "" : a.optString("banner"), "暂未装备");
+        addAsset(assets, "座驾", a == null ? "" : a.optString("mount"), "暂未装备");
+        addAsset(assets, "戒指", a == null ? "" : a.optString("ring"), "暂无关系戒指");
+        addAsset(assets, "光环", a == null ? "" : a.optString("aura"), "暂未装备");
+
+        JSONArray album = p.optJSONArray("giftAlbum");
+        LinearLayout gifts = findViewById(R.id.profileGiftAlbum);
+        gifts.removeAllViews();
+        int lit = 0, total = album == null ? 0 : album.length();
+        if (album != null) for (int i = 0; i < album.length(); i++) {
+            JSONObject g = album.optJSONObject(i);
+            if (g == null) continue;
+            boolean on = g.optBoolean("lit");
+            if (on) lit++;
+            if (i % 4 == 0) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                gifts.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout giftRow = (LinearLayout) gifts.getChildAt(gifts.getChildCount() - 1);
+            TextView tile = new TextView(this);
+            tile.setText((on ? "● " : "○ ") + g.optString("emoji", "🎁") + "\n"
+                    + g.optString("name", "礼物") + "\n"
+                    + g.optString("countLabel", on ? "已点亮" : "未点亮"));
+            tile.setGravity(android.view.Gravity.CENTER);
+            tile.setMaxLines(3);
+            tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tile.setTextColor(Color.parseColor(on ? "#F6F7FB" : "#8190AB"));
+            tile.setTextSize(12);
+            tile.setLineSpacing(0, 1.05f);
+            tile.setPadding(dp(4), dp(7), dp(4), dp(7));
+            tile.setMinHeight(dp(62));
+            tile.setBackgroundResource(on ? R.drawable.bg_badge_gold : R.drawable.bg_pill_purple);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMargins(0, 0, i % 4 == 3 ? 0 : dp(6), dp(6));
+            giftRow.addView(tile, lp);
+        }
+        ((TextView) findViewById(R.id.profileGiftCount)).setText(lit + " / " + total + " 已点亮");
+    }
+
+    private void addAsset(LinearLayout parent, String slot, String value, String empty) {
+        TextView row = new TextView(this);
+        row.setText(slot + "    " + (value == null || value.isEmpty() ? empty : value));
+        row.setTextColor(Color.parseColor(value == null || value.isEmpty() ? "#8190AB" : "#F6F7FB"));
+        row.setTextSize(12);
+        row.setPadding(2, 6, 2, 6);
+        parent.addView(row);
+    }
+
+    private String stars(int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(5, Math.max(0, n)); i++) b.append('★');
+        return b.toString();
+    }
+
+    private void toggleFollow() {
+        if (latest == null || !hasTarget()) return;
+        JSONObject rel = latest.optJSONObject("relation");
+        if (rel != null && rel.optBoolean("blocked")) { toast("请先解除拉黑"); return; }
+        boolean on = rel == null || !rel.optBoolean("following");
+        try {
+            JSONObject o = new JSONObject(); o.put("t", on ? "follow" : "unfollow");
+            if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
+            Net.get().send(o);
+        } catch (Exception ignored) { }
+    }
+
+    private void openChat() {
+        if (latest != null) {
+            JSONObject rel = latest.optJSONObject("relation");
+            if (rel != null && !rel.optBoolean("canMessage", true)) { toast("对方暂时不可联系"); return; }
+        }
+        Intent it = new Intent(this, ChatActivity.class);
+        it.putExtra("id", uid); it.putExtra("publicId", publicId);
+        it.putExtra("name", name); it.putExtra("avatar", avatar);
+        startActivity(it);
+    }
+
+    private void toggleBlock() {
+        if (!hasTarget() || isSelfProfile()) return;
+        JSONObject rel = latest == null ? null : latest.optJSONObject("relation");
+        boolean on = rel == null || !rel.optBoolean("blocked");
+        new AlertDialog.Builder(this).setTitle(on ? "拉黑这个用户？" : "解除拉黑？")
+                .setMessage(on ? "拉黑后将互相无法私聊、关注，且不会出现在推荐中。" : "解除后是否能私聊仍以双方关系和风控规则为准。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton(on ? "拉黑" : "解除", (d, w) -> {
+                    try {
+                        JSONObject o = new JSONObject(); o.put("t", on ? "block" : "unblock");
+                        if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
+                        Net.get().send(o);
+                    }
+                    catch (Exception ignored) { }
+                }).show();
+    }
+
+    private void showMore() {
+        if (!hasTarget() || isSelfProfile()) return;
+        String[] items = {"举报该用户", "拉黑 / 解除拉黑", "取消"};
+        new AlertDialog.Builder(this).setTitle("关系与安全").setItems(items, (d, which) -> {
+            if (which == 0) report(); else if (which == 1) toggleBlock();
+        }).show();
+    }
+
+    private void report() {
+        try {
+            JSONObject o = new JSONObject(); o.put("t", "report");
+            if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
+            o.put("reason", "资料或互动内容违规"); o.put("context", "公开资料页"); Net.get().send(o);
+        } catch (Exception ignored) { }
+    }
+
+    @Override public void onMessage(JSONObject m) {
+        String t = m.optString("t");
+        if ("user_profile_ok".equals(t)
+                && (publicId.isEmpty() || publicId.equals(m.optString("publicId"))
+                || (!uid.isEmpty() && uid.equals(m.optString("uid"))))) {
+            render(m); return;
+        }
+        if ("user_profile_error".equals(t)) { toast(m.optString("msg", "资料加载失败")); return; }
+        if ("follow_ok".equals(t) && targetMatches(m)) { requestProfile(); return; }
+        if ("block_ok".equals(t) && targetMatches(m)) { toast(m.optBoolean("blocked") ? "已拉黑" : "已解除拉黑"); requestProfile(); return; }
+        if ("relationship_apply_ok".equals(t) || "relationship_accept_ok".equals(t)
+                || "relationship_reject_ok".equals(t)) { toast("关系状态已更新"); requestProfile(); return; }
+        if ("ring_inventory".equals(t)) { showRingPicker(m); return; }
+        if ("ring_buy_ok".equals(t)) { toast("戒指已加入库存"); requestRingInventory(); return; }
+        if ("ring_bind_ok".equals(t)) { toast("戒指已绑定，进入相邻麦位即可展示"); requestProfile(); return; }
+        if ("ring_drop".equals(t)) { toast("获得特殊戒指/碎片奖励"); requestRingInventory(); return; }
+        if ("report_ok".equals(t)) { toast(m.optString("msg", "举报已提交")); return; }
+        if ("err".equals(t) && ("blocked".equals(m.optString("code")) || m.has("msg"))) {
+            String msg = m.optString("msg", "操作失败");
+            if (msg.contains("关注") || msg.contains("拉黑") || msg.contains("联系")) toast(msg);
+        }
+    }
+
+    @Override public void onOpen() { requestProfile(); }
+    @Override public void onClosed(String reason) { }
+    @Override public void onError(String reason) { }
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private boolean hasTarget() { return !publicId.isEmpty() || !uid.isEmpty(); }
+
+    private boolean isSelfProfile() {
+        return (!publicId.isEmpty() && publicId.equals(Net.get().myPublicId))
+                || (!uid.isEmpty() && uid.equals(Net.get().myId));
+    }
+
+    private boolean targetMatches(JSONObject m) {
+        return (!publicId.isEmpty() && publicId.equals(m.optString("toPublicId")))
+                || (!uid.isEmpty() && uid.equals(m.optString("to")));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

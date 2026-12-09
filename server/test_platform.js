@@ -10,6 +10,7 @@ const Platform = require('./platform');
 const events = require('./events');
 const store = require('./store');
 const Gift = require('./gift');
+const PublicId = require('./public_id');
 
 let pass = 0, fail = 0;
 function ok(cond, name) {
@@ -60,6 +61,20 @@ ok(Platform.relationView('sA', 'rB').canPropose === true, '亲密199可求婚');
 ok(Platform.addIntimacy('x', 'x', 10, 'gift') === null, '自加亲密被拒绝');
 ok(Platform.relationView('sA', 'rB').degreeName === '亲密', '亲密档位名正确');
 
+// --- 关系公开投影：内部 UID 只留在服务端账本 ---
+const relationKey = Platform.key2('sA', 'rB');
+store.state.platform.bonds[relationKey] = {
+  key: relationKey, requester: 'sA', target: 'rB', type: 'cp', status: 'active',
+  createdAt: Date.now(), expiresAt: Date.now() + 86400000,
+};
+const relationPublic = Platform.relationshipView('sA', 'rB');
+ok(!Object.prototype.hasOwnProperty.call(relationPublic, 'key'), '关系详情不下发内部组合键');
+const profilePublic = Platform.publicProfile('sA');
+const bondPublic = (profilePublic.relationships || [])[0] || {};
+ok(!Object.prototype.hasOwnProperty.call(bondPublic, 'target') && !!bondPublic.targetPublicId,
+  '公开资料关系只下发目标开麦号');
+delete store.state.platform.bonds[relationKey];
+
 // --- 房间等级权益 ---
 ok(Platform.roomLevelView('R520').level === 2, '房间等级2');
 ok(Platform.roomLevelView('R520').benefits.setAdmin === true, 'Lv2 解锁设管理员');
@@ -78,7 +93,8 @@ ok(Platform.profile('sA').sign.cards === 1, '补签卡消耗');
 ok(Platform.fansJoin('R520', 'fanX', '小红').ok, '入粉丝团');
 ok(Platform.fansSign('R520', 'fanX').ok, '粉丝签到');
 ok(Platform.fansSign('R520', 'fanX').err === '今天已签到', '粉丝重复签到拒绝');
-ok(Platform.fansRank('R520')[0].points === 10, '粉丝榜积分正确');
+ok(Platform.fansRank('R520')[0].points === 10 && Platform.fansRank('R520')[0].publicId
+  && !Object.prototype.hasOwnProperty.call(Platform.fansRank('R520')[0], 'uid'), '粉丝榜积分与公开身份正确');
 
 // --- 师徒 ---
 Gift.walletOf('master').diamonds = 10000;
@@ -116,7 +132,8 @@ Gift.walletOf('guardA').diamonds = 10000;
 const gs = Platform.guardSet('guardA', 'guardB', 7);
 ok(gs.ok && gs.cost === 700, '守护7天消费700钻');
 ok(Gift.walletOf('guardA').diamonds === 9300, '守护扣款正确');
-ok(Platform.guardView('guardB').some(g => g.from === 'guardA'), '守护关系可查');
+ok(Platform.guardView('guardB').some(g => g.fromPublicId && g.toPublicId
+  && !Object.prototype.hasOwnProperty.call(g, 'from')), '守护关系只返回公开身份');
 ok(Platform.guardSet('guardA', 'guardB', 2).err === '请选择1/7/30天', '非法天数拒绝');
 
 // --- 称号 ---
@@ -144,6 +161,14 @@ const ph = sent.find(x => x.t === 'platform_home');
 ok(ph && ph.profile && ph.profile.wearing && ph.profile.wearing.home !== undefined,
   '分区称号 wearing 字段真实下发（非 undefined）');
 ok(handler(fakeWs, fakeS, { t: 'unknown_xyz' }) === false, '未知协议未命中');
+
+const publicTarget = PublicId.ensure(store, 'rB');
+const publicSent = [];
+const publicWs = { send: (x) => publicSent.push(JSON.parse(x)) };
+ok(handler(publicWs, { id: 'sA', name: '发送者', roomId: '' },
+  { t: 'intimacy_get', publicId: publicTarget }) === true
+  && publicSent[0] && publicSent[0].publicId === publicTarget,
+  '亲密关系协议接受公开开麦号');
 
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

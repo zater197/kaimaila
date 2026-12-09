@@ -1,0 +1,796 @@
+/*
+ * 开麦啦运营中心门面。
+ *
+ * 商品、活动和销售归因都只在服务端运行；Android 端只能拿到受控读模型。
+ * 这里负责把领域模块接到持久化快照和 RBAC，HTTP 接入层不直接碰内部 Map。
+ */
+'use strict';
+
+const RBAC = require('./admin_rbac');
+const Audit = require('./admin_audit');
+const Security = require('./security_log');
+const { Catalog } = require('./catalog');
+const { makeActivityEngine } = require('./activity_engine');
+const { makePromotionEngine } = require('./promotion_engine');
+const { makeCommission } = require('./commission');
+const { SupportTickets } = require('./support_tickets');
+const Privacy = require('./account_privacy');
+const Account = require('./account');
+const RelationAuction = require('./relation_auction');
+const PublicId = require('./public_id');
+const Approval = require('./approval_engine');
+
+function clone(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function text(value, max = 256) {
+  return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function object(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function actorOrg(actor) {
+  const value = actor && (actor.orgId || (Array.isArray(actor.orgIds) && actor.orgIds[0]));
+  return text(value || '', 128);
+}
+
+function reportRisk(row) {
+  const source = `${row && row.reason || ''} ${row && row.context || ''}`;
+  if (/(未成年|儿童|色情|涉黄|裸|政治|诈骗|自杀|暴力|勒索)/i.test(source)) return 'high';
+  if (/(骚扰|辱骂|广告|刷屏|作弊|诱导)/i.test(source)) return 'medium';
+  return 'normal';
+}
+
+function ensureState(store) {
+  const platform = store.state.platform || (store.state.platform = {});
+  if (!platform.ops || typeof platform.ops !== 'object') platform.ops = {};
+  const ops = platform.ops;
+  if (!ops.catalog || typeof ops.catalog !== 'object') ops.catalog = {};
+  if (!Array.isArray(ops.catalog.skus)) ops.catalog.skus = [];
+  if (!Array.isArray(ops.catalog.releases)) ops.catalog.releases = [];
+  if (!ops.activities || typeof ops.activities !== 'object') ops.activities = {};
+  if (!ops.promotions || typeof ops.promotions !== 'object') ops.promotions = {};
+  if (!ops.approvals || typeof ops.approvals !== 'object') ops.approvals = {};
+  if (!ops.approvals.requests || typeof ops.approvals.requests !== 'object') ops.approvals.requests = {};
+  if (!ops.commissions || typeof ops.commissions !== 'object') ops.commissions = {};
+  if (!Array.isArray(ops.supportTickets)) ops.supportTickets = [];
+  if (!Array.isArray(ops.accountDeletionRequests)) ops.accountDeletionRequests = [];
+  if (!Array.isArray(ops.auditEvents)) ops.auditEvents = [];
+  return ops;
+}
+
+class OpsCenter {
+  constructor(store, options = {}) {
+    this.store = store;
+    this.roomAction = typeof options.roomAction === 'function' ? options.roomAction : null;
+    this.contentAction = typeof options.contentAction === 'function' ? options.contentAction : null;
+    this.state = ensureState(store);
+    this.audit = Audit.create({ maxEntries: 5000 });
+    for (const event of this.state.auditEvents.slice(-5000)) {
+      if (event && typeof event === 'object') this.audit.events.push(clone(event));
+    }
+    this.catalog = new Catalog({ audit: this.audit });
+    for (const sku of this.state.catalog.skus) {
+      if (sku && sku.skuId) this.catalog.skus.set(String(sku.skuId), clone(sku));
+    }
+    for (const release of this.state.catalog.releases) {
+      if (release && release.releaseId) this.catalog.releases.set(String(release.releaseId), clone(release));
+    }
+    this.activity = makeActivityEngine(this.state.activities, { grantReward: options.activityGrant });
+    this.promotions = makePromotionEngine(this.state.promotions);
+    this.approvals = Approval.makeApprovalEngine(this.state.approvals);
+    this.commission = makeCommission(this.state.commissions);
+    this.tickets = new SupportTickets({ state: store.state, audit: this.audit });
+  }
+
+  persist() {
+    this.state.catalog.skus = [...this.catalog.skus.values()].map(clone);
+    this.state.catalog.releases = [...this.catalog.releases.values()].map(clone);
+    this.state.auditEvents = this.audit.all().slice(-5000);
+    this.state.approvals = this.approvals.state;
+    this.store.saveSoon();
+  }
+
+  _must(actor, permission, resource) {
+    return RBAC.assertPermission(actor, permission, resource);
+  }
+
+  _approvalRequired() {
+    return process.env.KM_REQUIRE_DUAL_APPROVAL === '1';
+  }
+
+  _approvalGate(actor, actionType, target, summary) {
+    if (!this._approvalRequired()) return null;
+    this._must(actor, RBAC.PERMISSIONS.APPROVAL_REQUEST, { orgId: actorOrg(actor), type: 'approval', id: target });
+    this.approvals.expire();
+    const rows = Object.values(this.approvals.state.requests || {}).filter(item => item
+      && (actor.global || !item.orgId || item.orgId === actorOrg(actor))
+      && item.actionType === actionType && item.target === target
+      && item.requestedBy && item.requestedBy.adminId === actor.adminId);
+    const approved = rows.find(item => item.status === Approval.STATUS.APPROVED && !item.consumedAt);
+    if (approved) {
+      approved.consumedAt = Date.now();
+      this.audit.append({ action: 'approval.consumed', actor,
+        target: { type: 'approval', id: approved.approvalId },
+        metadata: { actionType, resource: target } });
+      this.persist();
+      return null;
+    }
+    const row = rows.find(item => item.status === Approval.STATUS.PENDING);
+    if (row) return { ok: false, pendingApproval: true, msg: '已提交，等待第二名管理员审批', approval: row };
+    const approval = this.approvals.create({ actor, actionType, target, summary, orgId: actorOrg(actor) });
+    this.audit.append({ action: 'approval.requested', actor, target: { type: 'approval', id: approval.approvalId }, metadata: { actionType, resource: target } });
+    this.persist();
+    return { ok: false, pendingApproval: true, msg: '高风险操作需要第二名管理员审批', approval };
+  }
+
+  requestApproval(actor, actionType, target, summary) {
+    this._must(actor, RBAC.PERMISSIONS.APPROVAL_REQUEST, { orgId: actorOrg(actor), type: 'approval', id: target });
+    const approval = this.approvals.create({ actor, actionType, target, summary, orgId: actorOrg(actor) });
+    this.audit.append({ action: 'approval.requested', actor, target: { type: 'approval', id: approval.approvalId }, metadata: { actionType, resource: target } });
+    this.persist();
+    return approval;
+  }
+
+  listApprovals(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.APPROVAL_READ, { orgId: actorOrg(actor), type: 'approval_queue' });
+    return this.approvals.list({ ...filter, orgId: actorOrg(actor) });
+  }
+
+  approveApproval(actor, approvalId, note) {
+    this._must(actor, RBAC.PERMISSIONS.APPROVAL_APPROVE, { orgId: actorOrg(actor), type: 'approval', id: approvalId });
+    const current = this.approvals.get(approvalId);
+    if (!current) { const error = new Error('审批不存在'); error.code = 'NOT_FOUND'; throw error; }
+    if (!actor.global && current.orgId && current.orgId !== actorOrg(actor)) {
+      const error = new Error('审批不属于当前组织'); error.code = 'FORBIDDEN'; throw error;
+    }
+    const row = this.approvals.approve({ actor, approvalId, note });
+    this.audit.append({ action: 'approval.approved', actor, target: { type: 'approval', id: approvalId }, metadata: { actionType: row.actionType, resource: row.target } });
+    this.persist();
+    return row;
+  }
+
+  rejectApproval(actor, approvalId, note) {
+    this._must(actor, RBAC.PERMISSIONS.APPROVAL_REJECT, { orgId: actorOrg(actor), type: 'approval', id: approvalId });
+    const current = this.approvals.get(approvalId);
+    if (!current) { const error = new Error('审批不存在'); error.code = 'NOT_FOUND'; throw error; }
+    if (!actor.global && current.orgId && current.orgId !== actorOrg(actor)) {
+      const error = new Error('审批不属于当前组织'); error.code = 'FORBIDDEN'; throw error;
+    }
+    const row = this.approvals.reject({ actor, approvalId, note });
+    this.audit.append({ action: 'approval.rejected', actor, target: { type: 'approval', id: approvalId }, metadata: { actionType: row.actionType, resource: row.target } });
+    this.persist();
+    return row;
+  }
+
+  _auctionScope(actor, auctionId) {
+    const row = RelationAuction.adminView(auctionId);
+    if (!row) { const error = new Error('关系拍卖不存在'); error.code = 'NOT_FOUND'; throw error; }
+    return row;
+  }
+
+  overview(actor, rooms = []) {
+    this._must(actor, RBAC.PERMISSIONS.USER_READ_BASIC, {
+      tenantId: actor.tenantId || '', orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'overview',
+    });
+    const reports = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+    const openReports = reports.filter((row) => row && (!row.status || ['open', 'escalated'].includes(row.status)));
+    const ticketScope = { tenantId: actor.tenantId || '', orgId: actorOrg(actor), type: 'ticket_queue' };
+    const ticketRows = RBAC.hasPermission(actor, RBAC.PERMISSIONS.SUPPORT_TICKET_READ, ticketScope)
+      ? this.tickets.list(actor) : [];
+    return {
+      rooms: Array.isArray(rooms) ? rooms.length : 0,
+      activeRooms: Array.isArray(rooms) ? rooms.filter((room) => room && room.playing).length : 0,
+      reports: openReports.length,
+      highRiskReports: openReports.filter((row) => reportRisk(row) === 'high').length,
+      supportOpen: ticketRows.filter((row) => !['RESOLVED', 'CLOSED'].includes(row.status)).length,
+      supportUrgent: ticketRows.filter((row) => row.priority === 'URGENT' && !['RESOLVED', 'CLOSED'].includes(row.status)).length,
+      catalogDrafts: this.catalog.listSkus({ status: 'DRAFT' }).length,
+      catalogReview: this.catalog.listSkus({ status: 'IN_REVIEW' }).length,
+      catalogPublished: this.catalog.listSkus({ status: 'PUBLISHED' }).length,
+      activeActivities: Object.values(this.activity.state.activities || {}).filter((item) => item && item.status === 'published').length,
+      activePromotions: Object.values(this.promotions.state.promotions || {}).filter((item) => item && item.status === 'published' && this.promotions.isLive(item)).length,
+      activeRelationAuctions: RelationAuction.list({ status: 'ACTIVE' }).length,
+      pendingApprovals: RBAC.hasPermission(actor, RBAC.PERMISSIONS.APPROVAL_READ,
+        { orgId: actorOrg(actor), type: 'approval_queue' })
+        ? this.approvals.list({ status: Approval.STATUS.PENDING, orgId: actorOrg(actor) }).length : 0,
+      privacyOpen: RBAC.hasPermission(actor, RBAC.PERMISSIONS.PRIVACY_REQUEST_READ,
+        { tenantId: actor.tenantId || '', orgId: actorOrg(actor), type: 'privacy_queue' })
+        ? Privacy.list(actor, this.store).filter((item) => ['PENDING', 'APPROVED'].includes(item.status)).length : 0,
+      auditEvents: this.audit.count(),
+    };
+  }
+
+  listTickets(actor, filter) {
+    return this.tickets.list(actor, filter);
+  }
+
+  lookupUser(actor, publicId, ticketId = '') {
+    const requested = PublicId.normalize(publicId);
+    if (!requested) {
+      const error = new Error('开麦号无效');
+      error.code = 'INVALID_PUBLIC_ID';
+      throw error;
+    }
+    const uid = PublicId.lookup(this.store, requested);
+    if (!uid) {
+      const error = new Error('没有找到这个用户');
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+    const orgId = actorOrg(actor) || process.env.KM_ORG_ID || 'kaimaila';
+    let visibleTicket = null;
+    if (actor.roles.includes('customer_service')) {
+      const wantedTicket = text(ticketId, 160);
+      if (!wantedTicket) {
+        const error = new Error('客服查询用户必须提供工单号');
+        error.code = 'USER_CONTEXT_REQUIRED';
+        throw error;
+      }
+      visibleTicket = this.tickets.list(actor).find(row => row.ticketId === wantedTicket && row.userId === uid);
+      if (!visibleTicket) {
+        const error = new Error('工单不属于当前客服可见范围，不能查询该用户');
+        error.code = 'USER_SCOPE_FORBIDDEN';
+        throw error;
+      }
+    }
+    this._must(actor, RBAC.PERMISSIONS.USER_READ_BASIC, {
+      tenantId: actor.tenantId || 'kaimaila',
+      orgId,
+      id: uid,
+      assignedTo: visibleTicket ? (visibleTicket.assignedTo || actor.adminId) : actor.adminId,
+      type: 'user',
+    });
+
+    const state = this.store.state || {};
+    const user = state.users && state.users[uid] || {};
+    const platform = state.platform && state.platform || {};
+    const profile = platform.profiles && platform.profiles[uid] || {};
+    const accounts = platform.accounts && platform.accounts || {};
+    const account = Object.values(accounts).find(row => row && row.uid === uid) || null;
+    const tickets = Array.isArray(this.tickets.rows) ? this.tickets.rows.filter(row => row && row.userId === uid) : [];
+    const reports = Array.isArray(state.reports) ? state.reports.filter(row => row && (
+      row.targetPublicId === requested || row.publicId === requested || row.target === uid || row.from === uid
+    )) : [];
+    const identityBindings = account && account.identityBindings && typeof account.identityBindings === 'object'
+      ? Object.keys(account.identityBindings).filter(name => ['phone', 'wechat', 'qq'].includes(name))
+      : [];
+    const result = {
+      publicId: requested,
+      name: text(user.name || account && account.name || profile.name || '玩家', 16),
+      avatar: text(user.avatar || profile.avatar || '', 512),
+      status: account && account.disabled ? 'disabled' : 'active',
+      profileComplete: !!(profile.gender && profile.birthDate),
+      lastSeen: Number(user.lastSeen) || 0,
+      accountCreatedAt: Number(account && account.createdAt) || 0,
+      identityProviders: identityBindings,
+      supportTicketCount: tickets.length,
+      openSupportTicketCount: tickets.filter(row => !['RESOLVED', 'CLOSED'].includes(row.status)).length,
+    };
+    if (actor.global || actor.roles.some(role => ['content_moderator', 'room_moderator', 'privacy_operator'].includes(role))) {
+      result.openReportCount = reports.filter(row => !row.status || ['open', 'escalated'].includes(row.status)).length;
+    }
+    this.audit.append({
+      action: 'ops.user.lookup',
+      actor,
+      target: { type: 'user', id: requested },
+      metadata: { ticketId: visibleTicket ? visibleTicket.ticketId : '', fields: Object.keys(result).sort() },
+    });
+    this.persist();
+    return result;
+  }
+
+  claimTicket(actor, ticketId) {
+    const result = this.tickets.claim(actor, ticketId);
+    this.persist();
+    return result;
+  }
+
+  updateTicket(actor, ticketId, patch) {
+    const result = this.tickets.update(actor, ticketId, patch);
+    this.persist();
+    return result;
+  }
+
+  listPrivacyRequests(actor, filter) {
+    return Privacy.list(actor, this.store, filter);
+  }
+
+  reviewPrivacyRequest(actor, requestId, decision, note) {
+    const result = Privacy.review(actor, this.store, requestId, decision, note, this.audit);
+    this.persist();
+    return result;
+  }
+
+  executePrivacyRequest(actor, requestId) {
+    const gate = this._approvalGate(actor, 'privacy.request.execute', text(requestId, 160), { requestId: text(requestId, 160) });
+    if (gate) return gate;
+    const result = Privacy.execute(actor, this.store, requestId, {
+      audit: this.audit,
+      anonymize: (row, now) => Account.anonymizeAccount(this.store, row, now),
+    });
+    this.persist();
+    return result;
+  }
+
+  openTicket(input) {
+    const result = this.tickets.create(input);
+    this.persist();
+    return result;
+  }
+
+  listReports(actor) {
+    this._must(actor, RBAC.PERMISSIONS.REPORT_READ, {
+      assignedTo: actor.adminId, orgId: actorOrg(actor), type: 'report',
+    });
+    const source = Array.isArray(this.store.state.reports) ? this.store.state.reports.slice(-2000) : [];
+    const rows = source.map((row, index) => ({ ...row,
+      // 旧快照没有 reportId，提供稳定的只读兼容编号；新举报由 store 生成随机 ID。
+      reportId: row && row.reportId ? row.reportId : 'legacy_' + index,
+      orgId: row && row.orgId || actorOrg(actor) || 'kaimaila',
+      risk: reportRisk(row),
+    })).reverse();
+    // 客服只看本组织的未分派/本人队列；内容审核员看本组织全量。
+    if (!actor.global && actor.roles.includes('customer_service')) {
+      return clone(rows.filter((row) => row && row.orgId === actorOrg(actor)
+        && (!row.assignedTo || row.assignedTo === actor.adminId)));
+    }
+    if (!actor.global && !actor.roles.includes('super_admin')) {
+      return clone(rows.filter((row) => row && row.orgId === actorOrg(actor)));
+    }
+    return clone(rows);
+  }
+
+  reviewReport(actor, reportId, decision, action, note) {
+    const rows = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+    const key = text(reportId, 128);
+    let index = rows.findIndex(row => row && row.reportId === key);
+    if (index < 0 && key.startsWith('legacy_')) {
+      const legacyIndex = Number(key.slice('legacy_'.length));
+      if (Number.isInteger(legacyIndex) && legacyIndex >= 0 && legacyIndex < rows.length) index = legacyIndex;
+    }
+    if (index < 0 || !rows[index]) throw new Error('举报记录不存在');
+    const existing = rows[index];
+    this._must(actor, RBAC.PERMISSIONS.REPORT_WRITE, {
+      id: key, assignedTo: actor.adminId,
+      orgId: existing.orgId || actorOrg(actor) || 'kaimaila', type: 'report',
+    });
+    const allowedDecision = new Set(['confirmed', 'dismissed', 'escalated', 'resolved']);
+    const allowedAction = new Set(['none', 'warn', 'mute', 'block', 'manual_review', 'remove_content', 'restore_content']);
+    const nextDecision = text(decision, 32).toLowerCase();
+    const nextAction = text(action || 'none', 32).toLowerCase();
+    if (!allowedDecision.has(nextDecision)) throw new Error('举报处理结论无效');
+    if (!allowedAction.has(nextAction)) throw new Error('举报处置动作无效');
+    if (nextAction === 'remove_content' || nextAction === 'restore_content') {
+      this._must(actor, RBAC.PERMISSIONS.MODERATION_ACTION, {
+        id: key, orgId: existing.orgId || actorOrg(actor) || 'kaimaila', type: 'content',
+      });
+      const gate = this._approvalGate(actor, `report.${nextAction}`, key, {
+        reportId: key, target: existing.to, action: nextAction,
+      });
+      if (gate) return gate;
+      if (!this.contentAction) throw new Error('内容处置服务未连接');
+      const contentResult = this.contentAction({
+        target: existing.to, action: nextAction, actor, report: existing, note,
+      });
+      if (!contentResult || contentResult.ok === false) {
+        throw new Error(contentResult && contentResult.msg || '内容处置失败');
+      }
+    }
+    const row = rows[index];
+    row.reportId = row.reportId || key;
+    row.status = nextDecision;
+    row.decision = nextDecision;
+    row.action = nextAction;
+    row.note = text(note, 500);
+    row.reviewedAt = Date.now();
+    row.reviewedBy = text(actor.adminId, 128);
+    this.audit.append({ action: 'report.reviewed', actor,
+      target: { type: 'report', id: row.reportId },
+      metadata: { decision: nextDecision, action: nextAction } });
+    this.persist();
+    return clone(row);
+  }
+
+  claimReport(actor, reportId) {
+    const rows = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+    const key = text(reportId, 128);
+    let index = rows.findIndex((item) => item && item.reportId === key);
+    // 老快照没有 reportId，后台列表会给出 legacy_<数组下标> 兼容编号；
+    // 领取也必须支持这个编号，否则客服看到的历史举报无法进入本人队列。
+    if (index < 0 && key.startsWith('legacy_')) {
+      const legacyIndex = Number(key.slice('legacy_'.length));
+      if (Number.isInteger(legacyIndex) && legacyIndex >= 0 && legacyIndex < rows.length) index = legacyIndex;
+    }
+    const row = index >= 0 ? rows[index] : null;
+    if (!row) throw new Error('举报记录不存在');
+    this._must(actor, RBAC.PERMISSIONS.REPORT_CLAIM, {
+      id: key, orgId: row.orgId || actorOrg(actor) || 'kaimaila', type: 'report',
+    });
+    if (row.assignedTo && row.assignedTo !== actor.adminId && !actor.global) {
+      throw new Error('该举报已被其他工作人员领取');
+    }
+    row.assignedTo = text(actor.adminId, 128);
+    row.claimedAt = Date.now();
+    this.audit.append({ action: 'report.claimed', actor,
+      target: { type: 'report', id: key }, metadata: { orgId: row.orgId || 'kaimaila' } });
+    this.persist();
+    return clone(row);
+  }
+
+  listLiveRooms(actor, rooms = []) {
+    this._must(actor, RBAC.PERMISSIONS.ROOM_READ, {
+      id: 'live-rooms', orgId: actorOrg(actor) || 'kaimaila', type: 'room_queue',
+    });
+    const rows = Array.isArray(rooms) ? rooms : [];
+    if (actor.global) return clone(rows);
+    return clone(rows.filter((row) => row && (row.orgId || actorOrg(actor) || 'kaimaila') === actorOrg(actor)));
+  }
+
+  moderateRoom(actor, roomId, action, payload = {}) {
+    const id = text(roomId, 128);
+    const nextAction = text(action, 32).toLowerCase();
+    this._must(actor, RBAC.PERMISSIONS.ROOM_MODERATE, {
+      id, orgId: actorOrg(actor) || 'kaimaila', type: 'room',
+    });
+    if (!this.roomAction) throw new Error('房间处置服务未连接');
+    if (!['mute', 'unmute', 'kick', 'freeze', 'unfreeze'].includes(nextAction)) {
+      throw new Error('房间处置动作无效');
+    }
+    const reason = text(payload.reason, 300);
+    if (reason.length < 4) throw new Error('必须填写至少 4 个字的处置原因');
+    const result = this.roomAction(id, nextAction, {
+      targetId: text(payload.targetId, 128),
+      durationMs: Number(payload.durationMs) || 0,
+      reason,
+      actorId: actor.adminId,
+    });
+    this.audit.append({ action: `room.${nextAction}`, actor,
+      target: { type: 'room', id }, metadata: {
+        targetId: text(payload.targetId, 128), reason,
+        durationMs: Number(payload.durationMs) || 0,
+      } });
+    return clone(result);
+  }
+
+  listCatalog(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CATALOG_READ, { tenantId: filter.tenantId || actor.tenantId || '', orgId: filter.orgId || '', type: 'catalog' });
+    return { skus: this.catalog.listSkus(filter), releases: this.catalog.listReleases(filter) };
+  }
+
+  visibleCatalog(actor, subject = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CATALOG_READ, { tenantId: subject.tenantId || actor.tenantId || '', orgId: subject.orgId || '', type: 'catalog' });
+    return this.catalog.visibleSkus({ subject });
+  }
+
+  createSku(actor, input) {
+    const result = this.catalog.createSku({ ...object(input), actor });
+    this.persist();
+    return result;
+  }
+
+  updateSku(actor, skuId, patch) {
+    const result = this.catalog.updateSku({ actor, skuId, patch });
+    this.persist();
+    return result;
+  }
+
+  submitSku(actor, skuId) {
+    const result = this.catalog.submitReview({ actor, skuId });
+    this.persist();
+    return result;
+  }
+
+  reviewSku(actor, skuId, decision, reason) {
+    const result = this.catalog.reviewSku({ actor, skuId, decision, reason });
+    this.persist();
+    return result;
+  }
+
+  createRelease(actor, input) {
+    const result = this.catalog.createRelease({ ...object(input), actor });
+    this.persist();
+    return result;
+  }
+
+  publishRelease(actor, releaseId) {
+    const gate = this._approvalGate(actor, 'catalog.release.publish', text(releaseId, 160), { releaseId: text(releaseId, 160) });
+    if (gate) return gate;
+    const result = this.catalog.publishRelease({ actor, releaseId });
+    this.persist();
+    return result;
+  }
+
+  offlineSku(actor, skuId, reason) {
+    const gate = this._approvalGate(actor, 'catalog.sku.offline', text(skuId, 160), { skuId: text(skuId, 160), reason: text(reason, 300) });
+    if (gate) return gate;
+    const result = this.catalog.offlineSku({ actor, skuId, reason });
+    this.persist();
+    return result;
+  }
+
+  publishActivity(actor, definition) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_PUBLISH, { orgId: definition && definition.orgId || actorOrg(actor), type: 'activity' });
+    const result = this.activity.publish({
+      ...object(definition),
+      tenantId: definition && definition.tenantId || actor.tenantId || '',
+      orgId: definition && definition.orgId || actorOrg(actor),
+    });
+    if (!result.ok) return result;
+    this.audit.append({ action: 'campaign.published', actor, target: { type: 'activity', id: result.activity.id }, metadata: { version: result.activity.version } });
+    this.persist();
+    return result;
+  }
+
+  listActivities(actor) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_READ, { orgId: actorOrg(actor), type: 'activity' });
+    return this.activity.list({ tenantId: actor.tenantId || '', orgId: actorOrg(actor) });
+  }
+
+  listRelationAuctions(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_READ, {
+      tenantId: filter.tenantId || actor.tenantId || '', orgId: filter.orgId || actorOrg(actor), type: 'relation_auction',
+    });
+    const rows = RelationAuction.adminList(actor, filter);
+    if (actor && (actor.global || (Array.isArray(actor.roles) && actor.roles.includes('super_admin')))) return rows;
+    return rows.filter((row) => (!row.tenantId || row.tenantId === (actor.tenantId || ''))
+      && (!row.orgId || !actorOrg(actor) || row.orgId === actorOrg(actor)));
+  }
+
+  createRelationAuction(actor, input) {
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_WRITE, {
+      tenantId: input && input.tenantId || actor.tenantId || '', orgId: input && input.orgId || actorOrg(actor), type: 'relation_auction',
+    });
+    const result = RelationAuction.createDraft({ ...object(input), tenantId: input && input.tenantId || actor.tenantId || '', orgId: input && input.orgId || actorOrg(actor) }, actor);
+    if (result.ok) this.audit.append({ action: 'relation.auction.created', actor, target: { type: 'relation_auction', id: result.auction.auctionId }, metadata: { relationType: result.auction.relationType } });
+    this.persist();
+    return result;
+  }
+
+  publishRelationAuction(actor, auctionId) {
+    const scope = this._auctionScope(actor, auctionId);
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_PUBLISH, scope);
+    const result = RelationAuction.publish(auctionId, actor);
+    if (result.ok) this.audit.append({ action: 'relation.auction.published', actor, target: { type: 'relation_auction', id: auctionId } });
+    this.persist();
+    return result;
+  }
+
+  cancelRelationAuction(actor, auctionId) {
+    const scope = this._auctionScope(actor, auctionId);
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_WRITE, scope);
+    const result = RelationAuction.cancel(auctionId, actor);
+    if (result.ok) this.audit.append({ action: 'relation.auction.cancelled', actor, target: { type: 'relation_auction', id: auctionId } });
+    this.persist();
+    return result;
+  }
+
+  settleRelationAuction(actor, auctionId) {
+    const scope = this._auctionScope(actor, auctionId);
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_SETTLE, scope);
+    const result = RelationAuction.settle(auctionId);
+    if (result.ok) this.audit.append({ action: 'relation.auction.settled', actor, target: { type: 'relation_auction', id: auctionId } });
+    this.persist();
+    return result;
+  }
+
+  _activityForActor(actor, activityId) {
+    const snapshot = this.activity.snapshot('', activityId);
+    const activity = snapshot && snapshot.activity;
+    if (!activity) return null;
+    if (actor && (actor.global || (Array.isArray(actor.roles) && actor.roles.includes('super_admin')))) return activity;
+    if (activity.tenantId && activity.tenantId !== (actor.tenantId || '')) {
+      const error = new Error('活动不属于当前租户'); error.code = 'FORBIDDEN'; throw error;
+    }
+    if (activity.orgId && activity.orgId !== actorOrg(actor)) {
+      const error = new Error('活动不属于当前组织'); error.code = 'FORBIDDEN'; throw error;
+    }
+    return activity;
+  }
+
+  activitySnapshot(actor, uid, activityId) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_READ, { orgId: actorOrg(actor), type: 'activity' });
+    this._activityForActor(actor, activityId);
+    return this.activity.snapshot(uid, activityId);
+  }
+
+  activityProgress(actor, uid, activityId, taskId, delta) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_WRITE, { orgId: actorOrg(actor), type: 'activity' });
+    this._activityForActor(actor, activityId);
+    const result = this.activity.progress(uid, activityId, taskId, delta);
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  activityClaim(actor, uid, activityId, taskId) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_WRITE, { orgId: actorOrg(actor), type: 'activity' });
+    this._activityForActor(actor, activityId);
+    const result = this.activity.claim(uid, activityId, taskId);
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  activityDraw(actor, uid, activityId) {
+    this._must(actor, RBAC.PERMISSIONS.CAMPAIGN_WRITE, { orgId: actorOrg(actor), type: 'activity' });
+    this._activityForActor(actor, activityId);
+    const result = this.activity.draw(uid, activityId);
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  publishPromotion(actor, definition) {
+    this._must(actor, RBAC.PERMISSIONS.PROMOTION_PUBLISH, {
+      orgId: definition && definition.orgId || actorOrg(actor), type: 'promotion',
+    });
+    const result = this.promotions.publish({
+      ...object(definition),
+      tenantId: definition && definition.tenantId || actor.tenantId || '',
+      orgId: definition && definition.orgId || actorOrg(actor),
+    });
+    if (!result.ok) return result;
+    this.audit.append({ action: 'promotion.published', actor,
+      target: { type: 'promotion', id: result.promotion.id },
+      metadata: { version: result.promotion.version, actionType: result.promotion.actionType } });
+    this.persist();
+    return result;
+  }
+
+  listPromotions(actor) {
+    this._must(actor, RBAC.PERMISSIONS.PROMOTION_READ, { orgId: actorOrg(actor), type: 'promotion' });
+    return this.promotions.list({ tenantId: actor.tenantId || '', orgId: actorOrg(actor) });
+  }
+
+  archivePromotion(actor, promotionId) {
+    const row = this.promotions.get(promotionId);
+    if (!row) { const error = new Error('推广不存在'); error.code = 'NOT_FOUND'; throw error; }
+    this._must(actor, RBAC.PERMISSIONS.PROMOTION_WRITE, {
+      tenantId: row.tenantId || actor.tenantId || '', orgId: row.orgId || actorOrg(actor), type: 'promotion',
+    });
+    const result = this.promotions.archive(promotionId);
+    if (result.ok) this.audit.append({ action: 'promotion.archived', actor,
+      target: { type: 'promotion', id: promotionId } });
+    this.persist();
+    return result;
+  }
+
+  publicPromotions(uid, options = {}) {
+    return this.promotions.home(uid, options);
+  }
+
+  recordPromotionEvent(uid, promotionId, event) {
+    const result = this.promotions.track(uid, promotionId, event);
+    if (result.ok && !result.duplicate) this.persist();
+    return result;
+  }
+
+  setCommissionPlan(actor, agentId, plan) {
+    this._must(actor, RBAC.PERMISSIONS.FINANCE_COMMISSION_APPROVE, { orgId: actorOrg(actor), type: 'commission' });
+    const result = this.commission.setPlan(agentId, plan);
+    this.audit.append({ action: 'sales.commission.plan_set', actor, target: { type: 'sales_agent', id: agentId },
+      metadata: { rateBps: result.rateBps, holdMs: result.holdMs, enabled: result.enabled !== false } });
+    this.persist();
+    return result;
+  }
+
+  resolveCommissionUser(value) {
+    const raw = text(value, 128);
+    if (!raw) return '';
+    const fromPublicId = PublicId.lookup(this.store, raw);
+    if (fromPublicId) return fromPublicId;
+    const state = this.store.state || {};
+    const profiles = state.platform && state.platform.profiles;
+    const accounts = state.platform && state.platform.accounts;
+    const known = (state.users && state.users[raw]) || (profiles && profiles[raw])
+      || (accounts && Object.values(accounts).some((row) => row && String(row.uid || '') === raw));
+    return known ? raw : '';
+  }
+
+  publicCommissionUser(value) {
+    const raw = text(value, 128);
+    if (!raw) return '';
+    if (PublicId.lookup(this.store, raw)) return PublicId.normalize(raw);
+    const state = this.store.state || {};
+    const profiles = state.platform && state.platform.profiles;
+    const accounts = state.platform && state.platform.accounts;
+    const known = (state.users && state.users[raw]) || (profiles && profiles[raw])
+      || (accounts && Object.values(accounts).some((row) => row && String(row.uid || '') === raw));
+    return known ? PublicId.publicIdOf(this.store, raw) : '';
+  }
+
+  bindSales(actor, agentId, userId, code) {
+    this._must(actor, RBAC.PERMISSIONS.SALES_READ, { ownerId: actor.adminId, type: 'commission' });
+    const resolvedUserId = this.resolveCommissionUser(userId);
+    const result = resolvedUserId
+      ? this.commission.bind(agentId, resolvedUserId, code)
+      : { ok: false, err: '用户不存在，请填写有效开麦号' };
+    this.audit.append({ action: 'sales.attribution.bind', actor,
+      target: { type: 'user', id: this.publicCommissionUser(resolvedUserId) || text(userId, 128) },
+      result: result.ok ? 'success' : 'rejected',
+      metadata: { agentId: text(agentId, 128), hasCode: !!text(code, 64), reason: result.ok ? '' : text(result.err, 128) } });
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  recordOrder(actor, orderId, userId, gross) {
+    this._must(actor, RBAC.PERMISSIONS.FINANCE_RECONCILE, { orgId: actorOrg(actor), type: 'order' });
+    const resolvedUserId = this.resolveCommissionUser(userId);
+    const result = resolvedUserId
+      ? this.commission.order(orderId, resolvedUserId, gross)
+      : { ok: false, err: '用户不存在，请填写有效开麦号' };
+    this.audit.append({ action: 'sales.commission.order_record', actor,
+      target: { type: 'order', id: text(orderId, 160) },
+      result: result.ok ? 'success' : 'rejected',
+      metadata: { publicId: this.publicCommissionUser(resolvedUserId) || text(userId, 128), reason: result.ok ? '' : text(result.err, 128) } });
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  voidOrder(actor, orderId, reason) {
+    this._must(actor, RBAC.PERMISSIONS.FINANCE_RECONCILE, { orgId: actorOrg(actor), type: 'order' });
+    const result = this.commission.voidOrder(orderId, reason);
+    this.audit.append({ action: 'sales.commission.order_void', actor,
+      target: { type: 'order', id: text(orderId, 160) },
+      result: result.ok ? 'success' : 'rejected',
+      metadata: { reason: text(reason || (result.entry && result.entry.voidReason), 128) } });
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  releaseCommission(actor, entryId) {
+    const gate = this._approvalGate(actor, 'sales.commission.release', text(entryId, 160), { entryId: text(entryId, 160) });
+    if (gate) return gate;
+    this._must(actor, RBAC.PERMISSIONS.FINANCE_COMMISSION_APPROVE, { orgId: actorOrg(actor), type: 'commission' });
+    const result = this.commission.release(entryId);
+    this.audit.append({ action: 'sales.commission.release', actor,
+      target: { type: 'commission_entry', id: text(entryId, 160) },
+      result: result.ok ? 'success' : 'rejected',
+      metadata: { reason: result.ok ? '' : text(result.err, 128) } });
+    if (result.ok) this.persist();
+    return result;
+  }
+
+  commissionSummary(actor, agentId) {
+    this._must(actor, RBAC.PERMISSIONS.SALES_COMMISSION_READ, { ownerId: agentId, type: 'commission' });
+    return this.commission.summary(agentId);
+  }
+
+  walletLedger(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.FINANCE_READ, { orgId: actorOrg(actor), type: 'wallet_ledger' });
+    const persistence = require('./persistence');
+    const requestedPublicId = text(filter.publicId, 128);
+    const uid = requestedPublicId ? PublicId.lookup(this.store, requestedPublicId) : '';
+    const rows = persistence.listWalletLedger({ uid, limit: filter.limit });
+    return {
+      publicId: requestedPublicId || '',
+      rows: rows.map(row => ({
+        ledgerId: text(row.ledgerId, 128),
+        publicId: PublicId.publicIdOf(this.store, row.uid) || '',
+        counterpartPublicId: row.counterpartUid
+          ? (PublicId.publicIdOf(this.store, row.counterpartUid) || '') : '',
+        bucket: text(row.bucket, 48),
+        delta: Number(row.delta) || 0,
+        kind: text(row.kind, 64),
+        // reference 可能包含内部 uid / 客户端幂等键，后台只返回类型，
+        // 财务如需定位原单走受控订单/审计接口，不把凭证扩散到页面。
+        referenceType: text(row.reference, 192).split(':')[0] || 'unknown',
+        meta: row.meta && typeof row.meta === 'object' ? clone(row.meta) : {},
+        at: Number(row.at) || 0,
+      })),
+    };
+  }
+
+  auditQuery(actor, filter) {
+    this._must(actor, RBAC.PERMISSIONS.AUDIT_READ, { orgId: actorOrg(actor), type: 'audit' });
+    return this.audit.query(filter);
+  }
+
+  securityAlerts(actor, limit) {
+    this._must(actor, RBAC.PERMISSIONS.AUDIT_READ, { orgId: actorOrg(actor), type: 'security_alert' });
+    return { alerts: Security.listAlerts(limit), events: Security.recentEvents(limit) };
+  }
+}
+
+module.exports = { OpsCenter, ensureState };

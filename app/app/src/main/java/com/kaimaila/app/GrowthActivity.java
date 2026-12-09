@@ -28,13 +28,15 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
     private TextView gvSignDetail, gvDiamonds, gvTitles, gvNobleDetail;
     private TextView gvTomorrow, gvChest, btnChestSmall, btnChestBig;
     private android.widget.LinearLayout gvMissionList;
-    private TextView gvIntResult, gvFans, gvFansRank, gvGuardResult, gvMentorResult, gvFamilyResult;
+    private android.widget.LinearLayout gvActivityList;
+    private TextView gvIntResult, gvFans, gvFansRank, gvGuardResult, gvMentorResult, gvFamilyResult, gvFamilyMembers;
     private EditText etDiamonds, etTitle, etIntUid, etGuardUid, etMentorUid, etFamilyName, etFamilyId;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_growth);
+        EdgeToEdgeHelper.apply(this);
         pm = PlatformManager.get();
 
         tvResult = tv(R.id.tvResult);
@@ -44,10 +46,11 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         gvTomorrow = tv(R.id.gvTomorrow); gvChest = tv(R.id.gvChest);
         btnChestSmall = tv(R.id.btnChestSmall); btnChestBig = tv(R.id.btnChestBig);
         gvMissionList = findViewById(R.id.gvMissionList);
+        gvActivityList = findViewById(R.id.gvActivityList);
         gvTitles = tv(R.id.gvTitles); gvNobleDetail = tv(R.id.gvNobleDetail);
         gvIntResult = tv(R.id.gvIntResult); gvFans = tv(R.id.gvFans); gvFansRank = tv(R.id.gvFansRank);
         gvGuardResult = tv(R.id.gvGuardResult); gvMentorResult = tv(R.id.gvMentorResult);
-        gvFamilyResult = tv(R.id.gvFamilyResult);
+        gvFamilyResult = tv(R.id.gvFamilyResult); gvFamilyMembers = tv(R.id.gvFamilyMembers);
         etDiamonds = et(R.id.etDiamonds); etTitle = et(R.id.etTitle); etIntUid = et(R.id.etIntUid);
         etGuardUid = et(R.id.etGuardUid); etMentorUid = et(R.id.etMentorUid);
         etFamilyName = et(R.id.etFamilyName); etFamilyId = et(R.id.etFamilyId);
@@ -56,6 +59,7 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         click(R.id.btnSign, pm::sign);
         click(R.id.btnChestSmall, () -> { result("开启7天宝箱中…"); pm.claimChest("small"); });
         click(R.id.btnChestBig, () -> { result("开启30天宝箱中…"); pm.claimChest("big"); });
+        click(R.id.btnFreeGift, () -> { result("领取今日免费小花中…"); pm.claimFreeGift(); });
         click(R.id.btnReSign, () -> {
             JSONObject sign = pm.profile.optJSONObject("sign");
             int streak = sign == null ? 1 : sign.optInt("streak", 0) + 1;
@@ -84,12 +88,12 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         }
         click(R.id.btnNoble, pm::nobleOpen);
         click(R.id.btnIntGet, () -> {
-            String uid = uid(etIntUid); if (uid == null) return;
-            pm.intimacyGet(uid);
+            String publicId = publicId(etIntUid); if (publicId == null) return;
+            pm.intimacyGet(publicId);
         });
         click(R.id.btnIntSign, () -> {
-            String uid = uid(etIntUid); if (uid == null) return;
-            pm.intimacySignin(uid);
+            String publicId = publicId(etIntUid); if (publicId == null) return;
+            pm.intimacySignin(publicId);
         });
         click(R.id.btnFansJoin, pm::fansJoin);
         click(R.id.btnFansSign, pm::fansSign);
@@ -98,16 +102,16 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         click(R.id.btnGuard7, () -> guard(7));
         click(R.id.btnGuard30, () -> guard(30));
         click(R.id.btnMentorApply, () -> {
-            String uid = uid(etMentorUid); if (uid == null) return;
-            pm.mentorApply(uid);
+            String publicId = publicId(etMentorUid); if (publicId == null) return;
+            pm.mentorApply(publicId);
         });
         click(R.id.btnMentorAccept, () -> {
-            String uid = uid(etMentorUid); if (uid == null) return;
-            result("确认拜师中…"); pm.mentorAccept(uid);
+            String publicId = publicId(etMentorUid); if (publicId == null) return;
+            result("确认拜师中…"); pm.mentorAccept(publicId);
         });
         click(R.id.btnMentorComplete, () -> {
-            String uid = uid(etMentorUid); if (uid == null) return;
-            pm.mentorComplete(uid);
+            String publicId = publicId(etMentorUid); if (publicId == null) return;
+            pm.mentorComplete(publicId);
         });
         click(R.id.btnFamilyCreate, () -> {
             String name = etFamilyName.getText().toString().trim();
@@ -119,6 +123,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             if (id.isEmpty()) { result("请先输入家族 ID"); return; }
             pm.familyJoin(id);
         });
+        click(R.id.btnFamilySign, () -> { result("联盟签到中…"); pm.familySign(); });
+        click(R.id.btnFamilySpin, () -> { result("检查签到比例和联盟币…"); pm.familySpin(); });
+        click(R.id.btnFamilyChat, () -> startActivity(new android.content.Intent(this, FamilyActivity.class)));
 
         selectZone(0);
         render();
@@ -142,15 +149,15 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
     private EditText et(int id) { return findViewById(id); }
     private void click(int id, Runnable r) { findViewById(id).setOnClickListener(v -> r.run()); }
 
-    private String uid(EditText e) {
+    private String publicId(EditText e) {
         String s = e.getText().toString().trim();
-        if (s.isEmpty()) result("请先输入对方 ID");
+        if (s.isEmpty()) result("请先输入对方开麦号");
         return s.isEmpty() ? null : s;
     }
 
     private void guard(int days) {
-        String uid = uid(etGuardUid);
-        if (uid != null) pm.guardSet(uid, days);
+        String publicId = publicId(etGuardUid);
+        if (publicId != null) pm.guardSet(publicId, days);
     }
 
     private void result(String s) {
@@ -188,7 +195,10 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             gvNoble.setText(pm.noble() ? "贵族：已开通 · 专属进场特效" : "贵族：未开通");
             String w = pm.wearing("home");
             if (w.isEmpty()) w = pm.wearing("room");
-            gvTitle.setText("佩戴称号：" + (w.isEmpty() ? "无" : w));
+            JSONObject badge = pm.profile.optJSONObject("badge");
+            gvTitle.setText("身份：" + (badge == null ? "新朋友" : badge.optString("name", "新朋友"))
+                    + " · 佩戴称号：" + (w.isEmpty() ? "无" : w)
+                    + " · 免费礼物券 " + pm.profile.optInt("freeGiftTickets", 0));
             JSONObject sign = pm.profile.optJSONObject("sign");
             if (sign != null) {
                 gvSign.setText("签到：连续 " + sign.optInt("streak") + " 天 · 累计 " + sign.optInt("total") + " 天");
@@ -198,6 +208,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             // 余额分栏展示：永久钻 + 限时钻（带到期），避免"领了奖励余额没变"的错觉
             String walletText = "当前钻石：" + pm.totalDiamonds() + "（永久 " + pm.diamonds()
                     + " + 限时 " + pm.expirable() + ")";
+            if (pm.giftIncomeDiamonds() > 0) {
+                walletText += " · 收礼分成累计 " + pm.giftIncomeDiamonds() + " 钻";
+            }
             if (pm.expirable() > 0 && pm.expireAt() > 0) {
                 java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault());
                 walletText += " · 限时钻 " + sdf.format(new java.util.Date(pm.expireAt())) + " 到期";
@@ -222,6 +235,7 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                 btnChestBig.setBackgroundResource(bigReady ? R.drawable.dm_green_btn : R.drawable.dm_green_outline);
             }
             renderMissions();
+            renderActivities();
             JSONArray titles = pm.profile.optJSONArray("titles");
             if (titles != null && titles.length() > 0) {
                 StringBuilder sb = new StringBuilder("已获得称号：");
@@ -231,6 +245,31 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             gvNobleDetail.setText(pm.noble()
                     ? "贵族生效中 · 可创建家族 · 专属进场特效"
                     : "专属进场特效 · 家族创建权限 · 贵族标识");
+            if (pm.family != null && pm.family.length() > 0) {
+                gvFamilyResult.setText("联盟：" + pm.family.optString("name", "未命名")
+                        + " · 联盟币 " + pm.family.optInt("coins", 0)
+                        + " · 今日签到 " + pm.family.optInt("signedCount", 0)
+                        + "/" + pm.family.optInt("requiredSignins", 0)
+                        + (pm.family.optBoolean("signedToday") ? " · 已签到" : " · 待签到"));
+                JSONArray members = pm.family.optJSONArray("memberList");
+                if (members != null && members.length() > 0) {
+                    StringBuilder ms = new StringBuilder("成员：");
+                    for (int i = 0; i < Math.min(5, members.length()); i++) {
+                        JSONObject member = members.optJSONObject(i);
+                        if (member == null) continue;
+                        if (i > 0) ms.append("  ");
+                        if (member.optBoolean("isHost")) ms.append("👑");
+                        ms.append(member.optString("name", "玩家"))
+                                .append("·").append(member.optString("publicId", ""));
+                    }
+                    if (members.length() > 5) ms.append("  +").append(members.length() - 5);
+                    gvFamilyMembers.setText(ms.toString());
+                } else {
+                    gvFamilyMembers.setText("成员会显示在这里");
+                }
+            } else {
+                gvFamilyMembers.setText("成员会显示在这里");
+            }
             JSONObject room = pm.roomLevel;
             if (room != null && room.length() > 0) {
                 gvRoom.setText("房间等级：Lv" + room.optInt("level") + " · 经验 " + room.optInt("exp")
@@ -275,15 +314,111 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                 btn.setBackgroundResource(R.drawable.dm_green_btn);
                 btn.setOnClickListener(v -> { pm.claimMission(key); result("领取任务奖励中…"); });
             } else {
-                btn.setText(m.optString("action", "goRoom").equals("goGift") ? "去赠送"
-                        : m.optString("action").equals("goChat") ? "去私聊"
-                        : m.optString("action").equals("goMoment") ? "去点赞" : "去进房");
+                String action = m.optString("action", "goRoom");
+                btn.setText(action.equals("goGift") ? "去赠送"
+                        : action.equals("goChat") ? "去私聊"
+                        : action.equals("goMoment") ? "去点赞"
+                        : action.equals("goGrowth") ? "去签到"
+                        : action.equals("goCompanion") ? "去陪伴房"
+                        : action.equals("goFamily") ? "去联盟签到" : "去进房");
                 btn.setTextColor(getResources().getColor(R.color.green));
                 btn.setBackgroundResource(R.drawable.dm_green_outline);
-                btn.setOnClickListener(v -> toastGo(m.optString("action", "goRoom")));
+                if ("goGrowth".equals(action)) {
+                    btn.setOnClickListener(v -> findViewById(R.id.btnSign).performClick());
+                } else if ("goFamily".equals(action)) {
+                    btn.setOnClickListener(v -> { result("联盟签到中…"); pm.familySign(); });
+                } else {
+                    btn.setOnClickListener(v -> toastGo(action));
+                }
             }
             gvMissionList.addView(label);
             gvMissionList.addView(btn);
+        }
+    }
+
+    /** 运营活动：活动任务和奖励来自服务端，客户端不自行推进进度或发奖。 */
+    private void renderActivities() {
+        if (gvActivityList == null) return;
+        gvActivityList.removeAllViews();
+        if (pm.activities == null || pm.activities.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无进行中的活动");
+            empty.setTextColor(getResources().getColor(R.color.faint));
+            empty.setTextSize(12);
+            gvActivityList.addView(empty);
+            return;
+        }
+        for (int i = 0; i < pm.activities.length(); i++) {
+            JSONObject item = pm.activities.optJSONObject(i);
+            if (item == null) continue;
+            final JSONObject activity = item.optJSONObject("activity");
+            if (activity == null) continue;
+            final String activityId = activity.optString("id");
+            TextView title = new TextView(this);
+            title.setText(activity.optString("title", "活动") + "  · 任务 " + activity.optInt("taskCount", 0));
+            title.setTextColor(getResources().getColor(R.color.txt));
+            title.setTextSize(14);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setPadding(0, 12, 0, 4);
+            gvActivityList.addView(title);
+            JSONArray tasks = item.optJSONArray("tasks");
+            if (tasks == null) continue;
+            for (int j = 0; j < tasks.length(); j++) {
+                JSONObject task = tasks.optJSONObject(j);
+                if (task == null) continue;
+                android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(0, 5, 0, 5);
+                TextView label = new TextView(this);
+                label.setLayoutParams(new android.widget.LinearLayout.LayoutParams(0,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                int progress = task.optInt("progress"), target = task.optInt("target", 1);
+                JSONObject reward = task.optJSONObject("reward");
+                String rewardText = reward == null ? "" : (reward.has("diamonds") ? "💎" + reward.optInt("diamonds")
+                        : reward.has("gold") ? "金币" + reward.optInt("gold")
+                        : reward.has("tickets") ? "礼物券" + reward.optInt("tickets") : "奖励");
+                label.setText(task.optString("name", task.optString("id", "任务")) + "  " + progress + "/" + target + (rewardText.isEmpty() ? "" : "  " + rewardText));
+                label.setTextColor(getResources().getColor(R.color.txt2));
+                label.setTextSize(12);
+                TextView button = new TextView(this);
+                button.setTextSize(12);
+                button.setPadding(16, 9, 16, 9);
+                if (task.optBoolean("claimed")) {
+                    button.setText("已领取");
+                    button.setTextColor(getResources().getColor(R.color.faint));
+                } else if (task.optBoolean("done")) {
+                    button.setText("领取");
+                    button.setTextColor(0xFF111114);
+                    button.setBackgroundResource(R.drawable.dm_green_btn);
+                    final String taskId = task.optString("id");
+                    button.setOnClickListener(v -> { result("领取活动奖励中…"); pm.activityClaim(activityId, taskId); });
+                } else {
+                    button.setText("进行中");
+                    button.setTextColor(getResources().getColor(R.color.faint));
+                }
+                row.addView(label);
+                row.addView(button);
+                gvActivityList.addView(row);
+            }
+            if (activity.optBoolean("hasDraw") && activity.optInt("drawsUsed", 0) < activity.optInt("drawLimit", 1)) {
+                TextView draw = new TextView(this);
+                draw.setText("抽一次");
+                draw.setTextSize(12);
+                draw.setGravity(android.view.Gravity.CENTER);
+                draw.setPadding(0, 8, 0, 8);
+                draw.setTextColor(getResources().getColor(R.color.green));
+                draw.setBackgroundResource(R.drawable.dm_green_outline);
+                draw.setOnClickListener(v -> { result("活动抽奖中…"); pm.activityDraw(activityId); });
+                gvActivityList.addView(draw);
+            } else if (activity.optBoolean("hasDraw")) {
+                TextView used = new TextView(this);
+                used.setText("抽奖次数已用完");
+                used.setTextSize(12);
+                used.setTextColor(getResources().getColor(R.color.faint));
+                used.setPadding(0, 8, 0, 4);
+                gvActivityList.addView(used);
+            }
         }
     }
 
@@ -301,6 +436,7 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                 break;
             case "goGift":
             case "goRoom":
+            case "goCompanion":
             default:
                 it = new android.content.Intent(this, MainActivity.class);
                 it.putExtra("tab", "rooms");
@@ -324,6 +460,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                 pm.refresh(); break;
             case "chest_claim_ok":
                 result("宝箱开启 · +" + m.optInt("reward") + " 限时钻（2个月后回收）");
+                pm.refresh(); break;
+            case "free_gift_claim_ok":
+                result("今日免费小花已领取 · 礼物券 " + m.optInt("tickets"));
                 pm.refresh(); break;
             case "sign_resign_ok":
                 result("补签成功 · 连续 " + m.optInt("streak") + " 天"); break;
@@ -349,7 +488,8 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                 StringBuilder sb = new StringBuilder("粉丝榜：");
                 for (int i = 0; i < Math.min(5, rank.length()); i++) {
                     JSONObject r = rank.optJSONObject(i);
-                    sb.append(i + 1).append(". ").append(r.optString("uid", "?")).append(" ")
+                    String label = r.optString("name", r.optString("publicId", "玩家"));
+                    sb.append(i + 1).append(". ").append(label).append(" ")
                             .append(r.optInt("points")).append("  ");
                 }
                 gvFansRank.setText(sb.toString()); break;
@@ -370,6 +510,25 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             case "family_join_ok":
                 gvFamilyResult.setText("已加入 " + m.optString("name") + " · " + m.optInt("members") + " 人");
                 result("加入家族成功"); break;
+            case "family_sign_ok": {
+                JSONObject family = m.optJSONObject("family");
+                if (family != null) gvFamilyResult.setText("联盟：" + family.optString("name") + " · 联盟币 " + family.optInt("coins")
+                        + " · 今日签到 " + family.optInt("signedCount") + "/" + family.optInt("requiredSignins"));
+                result("联盟签到成功"); break;
+            }
+            case "family_spin_ok":
+                JSONObject spinReward = m.optJSONObject("reward");
+                result("联盟扭蛋：" + (spinReward == null ? "已获得奖励" : spinReward.optString("name", "已获得奖励")));
+                pm.refresh(); break;
+            case "activity_claim_ok":
+                result("活动奖励已到账");
+                pm.refresh(); break;
+            case "activity_draw_ok": {
+                JSONObject draw = m.optJSONObject("result");
+                JSONObject reward = draw == null ? null : draw.optJSONObject("reward");
+                result("活动抽中：" + (reward == null ? "奖励已到账" : reward.toString()));
+                pm.refresh(); break;
+            }
             case "room_level":
                 gvRoom.setText("房间等级：Lv" + m.optInt("level") + " · 经验 " + m.optInt("exp"));
                 break;

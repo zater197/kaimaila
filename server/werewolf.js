@@ -2,13 +2,17 @@
  * 狼人杀裁判引擎（服务器权威）
  * ============================
  * 规则来源：产品提供的规则图
- *  - 9 人标准局：1 预言家 / 1 女巫 / 1 猎人 / 3 狼人 / 3 村民
- *  - 夜晚：狼人袭击 → 预言家查验 → 女巫用药（解药/毒药各一次，同晚只能用一瓶，可自救）
- *  - 白天：公布死者 → 遗言 → 发言 → 投票（可弃票，平票无人出局）→ 处决 → 遗言
+ *  - 6~12 人动态局：按人数生成狼人/预言家/女巫/猎人/守卫/村民配置；首日竞选警长
+ *  - 夜晚：守卫守护 → 狼人袭击 → 预言家查验 → 女巫用药（解药/毒药各一次，同晚只能用一瓶）
+ *    守卫与女巫同时保护同一人 = 同守同救，该玩家仍然出局
+ *  - 白天：公布死者 → 遗言 → 警上报名/竞选发言/警徽投票（首日）→ 发言 → 投票
+ *    → 处决 → 遗言 → 警徽移交；警长末位发言，投票按 1.5 票计，死后移交警徽
  *  - 猎人被刀/被投可开枪，被毒不能开枪
  *  - 狼人投票前可自爆，立刻入夜
- *  - 胜负（屠边）：三个狼人全部出局=好人胜；神职（预言家/女巫/猎人）全部出局
+ *  - 胜负（屠边）：狼人全部出局=好人胜；神职（预言家/女巫/猎人/守卫）全部出局
  *    或平民全部出局=狼人胜，不需要杀光所有人
+ *  - 规则引擎设计参考 coderprepares/werewolf (MIT, Copyright (c) 2021 xiong35)
+ *    与 oil-oil/wolfcha (Apache-2.0) 的角色配置/警长流程，代码为本项目重写。
  * 身份只私发本人，狼人互认，全程服务器推进，客户端无法作弊。
  */
 'use strict';
@@ -21,11 +25,16 @@ const events = require('./events');
 const FAST = process.env.WW_FAST === '1';
 const T = FAST ? {
   prompt: 2500, lastword: 1000, speech: 2500, exiled: 400,
+  badgeSignup: 1200, badgeSpeech: 1500, badgeVote: 1200, badgeTransfer: 1200,
 } : {
   prompt: 25000,   // 单次技能/投票操作窗口
   lastword: 12000, // 遗言
-  speech: 30000,   // 发言阶段（房主可提前开票）
+  speech: 90000,   // 发言阶段（房主可提前开票）
   exiled: 3500,    // 处决结果展示
+  badgeSignup: 15000,
+  badgeSpeech: 30000,
+  badgeVote: 25000,
+  badgeTransfer: 15000,
 };
 
 const ROLE_DESC = {
@@ -33,11 +42,33 @@ const ROLE_DESC = {
   seer: '夜晚查验一名玩家的真实身份，结果为「好人」或「狼人」。',
   witch: '有一瓶解药和一瓶毒药，各一次；同一晚只能用一瓶。可救被袭击者（含自己），可毒任意存活玩家。',
   hunter: '被狼人袭击或被投票处决时，可以开枪带走一名玩家；被毒死时技能不触发。',
+  guard: '每晚守护一名玩家（可守自己），不能连续两晚守同一人；与女巫同时救同一人时该玩家仍会出局。',
   villager: '没有技能。白天积极发言、推理、投票放逐狼人。',
 };
 const ROLE_NAME = {
-  werewolf: '狼人', seer: '预言家', witch: '女巫', hunter: '猎人', villager: '村民',
+  werewolf: '狼人', seer: '预言家', witch: '女巫', hunter: '猎人',
+  guard: '守卫', villager: '村民',
 };
+const GOD_ROLES = ['seer', 'witch', 'hunter', 'guard'];
+const MIN_PLAYERS = 6;
+const MAX_PLAYERS = 12;
+
+/** 6~12 人配置：9 人保持经典 3 狼/3 神/3 民；12 人比 9 人增加守卫与一名狼人/村民。 */
+function roleBag(n) {
+  const table = {
+    // 4/5 人局仅供 WW_RELAX_START=1 的快速回归；正式房间仍按 6~12 人配置。
+    4:  ['werewolf', 'werewolf', 'seer', 'witch'],
+    5:  ['werewolf', 'werewolf', 'seer', 'witch', 'villager'],
+    6:  ['werewolf', 'werewolf', 'seer', 'witch', 'villager', 'villager'],
+    7:  ['werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager'],
+    8:  ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager'],
+    9:  ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager', 'villager'],
+    10: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager'],
+    11: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
+    12: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
+  };
+  return table[n] || table[9];
+}
 
 class WerewolfGame {
   constructor(room, host) {
@@ -57,6 +88,8 @@ class WerewolfGame {
     this.huntResolved = false;       // 猎人开枪幂等标记（一次死亡只能开一枪）
     this.timers = new Set();
     this.log = [];                   // 裁判日志（测试可读取）
+    this.badge = null;               // 警长状态：{holder,candidates,signups,votes,revote,done,transferDone}
+    this.guardHistory = {};          // id -> [上一晚守护目标]，禁止连续两晚守同一人
   }
 
   // ------------------------------------------------------------ 基础工具
@@ -84,15 +117,23 @@ class WerewolfGame {
     this.timers.clear();
   }
   nameOf(id) { return this.players.get(id)?.name || '(离开)'; }
+  publicIdOf(id) {
+    return this.room && typeof this.room.memberPublicId === 'function'
+      ? this.room.memberPublicId(id) : id;
+  }
   alivePlayers() { return [...this.players.values()].filter(p => p.alive); }
   aliveIds() { return this.alivePlayers().map(p => p.id); }
   roleName(r) { return ROLE_NAME[r] || r; }
 
   publicPlayers() {
     return [...this.players.values()].map(p => ({
-      id: p.id, name: p.name, seat: p.seat, alive: p.alive, ready: p.ready,
+      publicId: this.publicIdOf(p.id), name: p.name, seat: p.seat, alive: p.alive, ready: p.ready,
       avatar: typeof this.room.memberAvatar === 'function' ? this.room.memberAvatar(p.id) : '',
       dead: !p.alive, isHost: p.id === this.host,
+      isBadge: !!(this.badge && this.badge.holder === p.id),
+      // 警上报名：true=上警 / false=警下 / null=本局不设警长或未报名
+      badgeSignup: this.badge && this.badge.signups
+        ? (this.badge.signups[p.id] === undefined ? null : !!this.badge.signups[p.id]) : null,
       // 身份只在终局统一公布。中途出局也不公开：旁观者同样在收这个快照。
       role: this.phase === 'gameover' ? p.role : null,
     }));
@@ -100,7 +141,7 @@ class WerewolfGame {
   broadcastSeats() {
     this.broadcast({ t: 'ww_seats', players: this.publicPlayers(),
       seats: typeof this.room.seatInfo === 'function' ? this.room.seatInfo() : [],
-      host: this.host, phase: this.phase });
+      hostPublicId: this.publicIdOf(this.host), phase: this.phase });
   }
   /** 广播一条系统/发言消息，进房间聊天区 */
   say(text, kind = 'system', from = '法官') {
@@ -117,7 +158,7 @@ class WerewolfGame {
     }
     p.ready = !!ready;
     this.note(this.nameOf(id), ready ? '准备' : '取消准备');
-    this.broadcast({ t: 'ww_ready', id, ready: p.ready });
+    this.broadcast({ t: 'ww_ready', publicId: this.publicIdOf(id), ready: p.ready });
     this.broadcastSeats();
     return { ok: true };
   }
@@ -129,18 +170,10 @@ class WerewolfGame {
     // 房间里可以有很多观众，但只有坐在麦位上的人才有资格参与本局。
     const ids = typeof this.room.seats === 'object'
       ? this.room.seats.filter(Boolean) : [...this.room.members.keys()];
-    if (ids.length < 4) return { err: '至少4人上麦才能开始狼人杀（最多9人）' };
-    let bag;
-    if (ids.length === 9) {
-      bag = ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter',
-             'villager', 'villager', 'villager'];
-    } else {
-      const n = ids.length;
-      const wolves = Math.max(1, Math.floor(n / 3));
-      const gods = n >= 8 ? ['seer', 'witch', 'hunter'] : (n >= 6 ? ['seer', 'witch'] : ['seer']);
-      bag = [...Array(wolves).fill('werewolf'), ...gods,
-             ...Array(Math.max(0, n - wolves - gods.length)).fill('villager')];
-    }
+    const minPlayers = process.env.WW_RELAX_START === '1' ? 4 : MIN_PLAYERS;
+    if (ids.length < minPlayers || ids.length > MAX_PLAYERS)
+      return { err: `需要 ${minPlayers}~${MAX_PLAYERS} 人上麦才能开始狼人杀（当前 ${ids.length} 人）` };
+    const bag = roleBag(ids.length);
     for (let i = bag.length - 1; i > 0; i--) {
       const j = crypto.randomInt(i + 1);
       [bag[i], bag[j]] = [bag[j], bag[i]];
@@ -152,7 +185,7 @@ class WerewolfGame {
     // 屠边判定基线：只有开局真实存在的阵营才会被判“全灭”
     this.roleCounts = {
       wolf: bag.filter(r => r === 'werewolf').length,
-      god: bag.filter(r => ['seer', 'witch', 'hunter'].includes(r)).length,
+      god: bag.filter(r => GOD_ROLES.includes(r)).length,
       villager: bag.filter(r => r === 'villager').length,
     };
     this.saveUsed = false;
@@ -165,6 +198,14 @@ class WerewolfGame {
     this.nightActions = {};
     this.votes = {};
     this.deathNote = [];
+    this.badge = { holder: null, candidates: [], signups: {}, votes: {},
+      revote: 0, done: false, transferDone: false };
+    // 警长只在 12 人标准局开启；6~11 人均无警上报名/竞选/警徽票阶段。
+    // 9 人局是 3狼/预言家/女巫/猎人/3民，不设警长。
+    this.badgeEnabled = ids.length >= 12;
+    // 历史票型：{day, kind:'badge'|'exiled', detail:[{name,target}], result} 玩家可随时回看
+    this.voteHistory = [];
+    this.guardHistory = {};
     this.dayNo = 0;                 // 重开必须从第 1 天起，不能沿用上一局的天数
     this.log = [];                  // 裁判日志按局隔离，避免跨局累积
     // 积分榜：开局登记（人数决定有效局时长门槛；我们房间暂不设密码=非加密）
@@ -174,18 +215,26 @@ class WerewolfGame {
     this.say(`本局共 ${ids.length} 人上麦，身份已随机分配，请查看自己的身份牌。`, 'system');
 
     // 身份只发本人；狼人互认
-    for (const p of this.players.values()) {
-      this.sendTo(p.id, {
-        t: 'ww_role', role: p.role, roleName: this.roleName(p.role),
-        desc: ROLE_DESC[p.role], seat: p.seat, players: this.publicPlayers(),
-      });
-      if (p.role === 'werewolf') {
-        this.sendTo(p.id, { t: 'ww_mates', mates: this.alivePlayers()
-          .filter(x => x.role === 'werewolf').map(x => ({ id: x.id, name: x.name, seat: x.seat })) });
-      }
-    }
+    for (const p of this.players.values()) this.sendRoleTo(p.id);
+
     this.enterNight();
     return { ok: true };
+  }
+
+  /** 给单个玩家重发身份（断线重连 / Activity 重建后必须能恢复身份牌） */
+  sendRoleTo(id) {
+    const p = this.players.get(id);
+    if (!p || !p.role) return;
+    this.sendTo(id, {
+      t: 'ww_role', role: p.role, roleName: this.roleName(p.role),
+      desc: ROLE_DESC[p.role], seat: p.seat, players: this.publicPlayers(),
+    });
+    if (p.role === 'werewolf') {
+      this.sendTo(id, { t: 'ww_mates', mates: this.alivePlayers()
+        .filter(x => x.role === 'werewolf').map(x => ({
+          publicId: this.publicIdOf(x.id), id: this.publicIdOf(x.id), name: x.name, seat: x.seat
+        })) });
+    }
   }
 
   // ------------------------------------------------------------ 夜晚
@@ -204,7 +253,10 @@ class WerewolfGame {
 
   nightTargets(excludeId) {
     // 夜晚目标：存活玩家（狼人可自刀，所以不排除自己；预言家/女巫不可查/毒自己）
-    return this.alivePlayers().filter(p => p.id !== excludeId).map(p => ({ id: p.id, name: p.name, seat: p.seat }));
+    // 裁判内部必须继续使用 uid；ask() 在发给客户端时再转换为 publicId。
+    return this.alivePlayers().filter(p => p.id !== excludeId).map(p => ({
+      id: p.id, publicId: this.publicIdOf(p.id), name: p.name, seat: p.seat
+    }));
   }
 
   nextNightStep() {
@@ -213,7 +265,17 @@ class WerewolfGame {
     const wolves = alive.filter(p => p.role === 'werewolf');
     const seer = alive.find(p => p.role === 'seer');
     const witch = alive.find(p => p.role === 'witch');
+    const guard = alive.find(p => p.role === 'guard');
 
+    if (guard && !this.nightActions.guardDone) {
+      const history = this.guardHistory[guard.id] || [];
+      const last = history[history.length - 1];
+      this.ask([guard.id], 'guard', '【守卫】选择今晚守护的玩家（可守自己，不能连续两晚守同一人）',
+        this.nightTargets(null).filter(t => t.id !== last || this.dayNo <= 1),
+        () => { this.nightActions.guardDone = true; this.nextNightStep(); },
+        { lastGuard: last || null });
+      return;
+    }
     if (wolves.length && !this.nightActions.wolfDone) {
       this.ask(wolves.map(p => p.id), 'kill',
         '【狼人】与队友统一意见：选择今晚袭击目标（可选自己，自刀）',
@@ -254,10 +316,13 @@ class WerewolfGame {
     // 否则「狼人掉线→提示重发→超时回调失配」会让整局永久卡死。
     const token = {};
     this.prompt = { act, ids: [...ids], targets: targets.map(t => t.id), onTimeout, token };
+    const wireExtra = { ...extra };
+    if (wireExtra.victim) wireExtra.victim = this.publicIdOf(wireExtra.victim);
     for (const id of ids) {
       this.sendTo(id, {
-        t: 'ww_prompt', act, hint, targets,
-        deadline: Date.now() + T.prompt, ...extra,
+        t: 'ww_prompt', act, hint,
+        targets: targets.map(t => ({ ...t, id: this.publicIdOf(t.id), publicId: this.publicIdOf(t.id) })),
+        deadline: Date.now() + T.prompt, ...wireExtra,
       });
     }
     this.later(() => {
@@ -282,6 +347,23 @@ class WerewolfGame {
       return { err: '现在不是你的行动时间' };
     }
     const act = this.prompt.act;
+
+    if (act === 'guard') {
+      if (me.role !== 'guard') return { err: '你不是守卫' };
+      if (this.nightActions.guardDone) return { err: '今晚已经守护过了' };
+      const target = m.target;
+      if (!this.prompt.targets.includes(target)) return { err: '目标无效' };
+      const history = this.guardHistory[me.id] || [];
+      if (history.length && history[history.length - 1] === target)
+        return { err: '不能连续两晚守护同一人' };
+      this.nightActions.guardDone = true;
+      this.nightActions.guard = target;
+      this.note(`第${this.dayNo}夜 守卫守护 ${this.nameOf(target)}`);
+      this.say('守卫已做出决定', 'system');
+      this.prompt = null;
+      this.nextNightStep();
+      return { ok: true };
+    }
 
     if (act === 'kill') {
       if (me.role !== 'werewolf') return { err: '你不是狼人' };
@@ -308,7 +390,7 @@ class WerewolfGame {
       const tgt = this.players.get(target);
       this.nightActions.seerDone = true;
       this.note(`第${this.dayNo}夜 预言家查验 ${tgt.name} = ${tgt.role}`);
-      this.sendTo(me.id, { t: 'ww_check', target: tgt.name, targetId: target,
+      this.sendTo(me.id, { t: 'ww_check', target: tgt.name, targetPublicId: this.publicIdOf(target),
         isWolf: tgt.role === 'werewolf', day: this.dayNo });
       this.prompt = null;
       this.nextNightStep();
@@ -347,9 +429,21 @@ class WerewolfGame {
     this.prompt = null;
     const dead = [];
     const kill = this.nightActions.kill;
-    if (kill && !this.nightActions.save) {
-      const p = this.killPlayer(kill, '被狼人袭击');
+    const guarded = !!kill && this.nightActions.guard === kill;
+    const saved = !!this.nightActions.save;
+    // 守卫与女巫恰好一人生效时目标不死；同时生效（同守同救）或都没生效则死亡。
+    const protectedOnce = (guarded ? 1 : 0) + (saved ? 1 : 0) === 1;
+    if (kill && !protectedOnce) {
+      const how = guarded && saved ? '同守同救' : '被狼人袭击';
+      const p = this.killPlayer(kill, how);
       if (p) dead.push(p);
+    }
+    if (this.nightActions.guard) {
+      const gid = [...this.players.values()].find(p => p.role === 'guard')?.id;
+      if (gid) {
+        if (!this.guardHistory[gid]) this.guardHistory[gid] = [];
+        this.guardHistory[gid].push(this.nightActions.guard);
+      }
     }
     const poison = this.nightActions.poison;
     if (poison) {
@@ -357,11 +451,13 @@ class WerewolfGame {
       if (p) dead.push(p);
     }
     // 天亮公告只带死者和死因，不带身份（身份终局才公布）
+    // 裁判内部保留 uid 供遗言/流程校验；对外广播只发公开编号。
     this.deathNote = dead.map(p => ({ id: p.id, name: p.name, how: p.deadHow }));
     this.note(`第${this.dayNo}天 天亮 死者=${dead.map(p => p.name).join(',') || '无'}`);
     this.broadcastSeats();
     // saved/poisoned 只用于客户端播放用药特效，不带任何身份信息；老客户端忽略即可
-    this.broadcast({ t: 'ww_phase', phase: 'dawn', day: this.dayNo, dead: this.deathNote,
+    this.broadcast({ t: 'ww_phase', phase: 'dawn', day: this.dayNo,
+      dead: this.deathNote.map(d => ({ publicId: this.publicIdOf(d.id), name: d.name, how: d.how })),
       saved: !!this.nightActions.save, poisoned: !!this.nightActions.poison });
     if (dead.length) {
       this.say(`天亮了。${dead.map(p => p.name + p.deadHow).join('；')}。请死者留下遗言。`, 'system');
@@ -399,7 +495,234 @@ class WerewolfGame {
     // 猎人开枪优先于屠边结算：死者是猎人时必须先给一次带走机会
     if (this.pendingHunts.length) { this.processHunt(); return; }
     if (this.checkWin()) return;
+    // 警长死亡后先移交警徽，再进入后续发言/夜晚
+    if (this.badge && this.badge.holder && !this.badge.transferDone &&
+        !this.players.get(this.badge.holder)?.alive) {
+      this.enterBadgeTransfer();
+      return;
+    }
+    // 首日警长竞选：报名 → 竞选发言 → 投票（平票 PK 一轮）
+    if (this.dayNo === 1 && this.badgeEnabled && this.badge && !this.badge.done &&
+        this.alivePlayers().length >= 4) {
+      this.enterBadgeSignup();
+      return;
+    }
     this.toSpeech();
+  }
+
+  // ------------------------------------------------------------ 警长竞选 / 警徽
+  badgeState() {
+    const b = this.badge || {};
+    const publicMap = (source, valuesAreTargets) => Object.fromEntries(
+      Object.entries(source || {}).map(([id, value]) => [
+        this.publicIdOf(id), valuesAreTargets && value !== 'skip' ? this.publicIdOf(value) : value,
+      ])
+    );
+    // 带 signups / votes，让每个玩家都能看到「谁上警、谁警下、谁投了谁」
+    return { holder: b.holder ? this.publicIdOf(b.holder) : null,
+      holderName: b.holder ? this.nameOf(b.holder) : null,
+      candidates: (b.candidates || []).map(id => this.publicIdOf(id)),
+      signups: publicMap(b.signups, false), votes: publicMap(b.votes, true),
+      revote: b.revote || 0 };
+  }
+  /** 票型紧凑文本（座位号）：3→5 4→5 6→弃；tally: 5号2票 */
+  ballotText(votesMap) {
+    const parts = [], cnt = {};
+    for (const [id, t] of Object.entries(votesMap || {})) {
+      const vs = this.players.get(id)?.seat ?? '?';
+      if (t === 'skip') { parts.push(vs + '→弃'); continue; }
+      const tp = this.players.get(t);
+      const ts = tp ? tp.seat : '?';
+      parts.push(vs + '→' + ts);
+      cnt[ts] = (cnt[ts] || 0) + 1;
+    }
+    const tally = Object.entries(cnt).sort((a, b) => b[1] - a[1])
+      .map(([s, n]) => s + '号' + n + '票').join(' ');
+    return { line: parts.join('  '), tally };
+  }
+  broadcastBadge(extra = {}) {
+    this.broadcast({ t: 'ww_badge', ...this.badgeState(), ...extra });
+  }
+  enterBadgeSignup() {
+    this.phase = 'badge';
+    this.badge.signups = {};
+    this.badge.candidates = [];
+    this.broadcastSeats();
+    this.broadcast({ t: 'ww_phase', phase: 'badge', step: 'signup', day: this.dayNo,
+      badge: this.badgeState(), deadline: Date.now() + T.badgeSignup });
+    this.say('🛡 警长竞选开始：想上警的玩家请点「上警」，不想上警点「不上警」。', 'system');
+    const ids = this.aliveIds();
+    const token = {};
+    this.prompt = { act: 'badge_signup', ids, token };
+    this.later(() => {
+      if (!this.prompt || this.prompt.token !== token) return;
+      this.prompt = null;
+      this.resolveBadgeSignup();
+    }, T.badgeSignup);
+  }
+  badgeAction(p, m) {
+    const me = this.players.get(p.id);
+    if (!me || !me.alive) return { err: '你已出局' };
+    const act = this.prompt && this.prompt.act;
+    if (act === 'badge_signup' && this.phase === 'badge' && m.act === 'signup') {
+      if (this.badge.signups[p.id] !== undefined) return { err: '你已经选择过了' };
+      this.badge.signups[p.id] = !!m.signup;
+      this.say(`${me.name} ${m.signup ? '选择上警' : '放弃上警'}`, 'system');
+      // 立刻把「谁上警谁警下」推给所有客户端，中间显示板与座位角标同步刷新
+      this.broadcastBadge({ step: 'signup_progress' });
+      this.broadcastSeats();
+      if (this.aliveIds().every(id => this.badge.signups[id] !== undefined)) {
+        this.prompt = null;
+        this.resolveBadgeSignup();
+      }
+      return { ok: true };
+    }
+    if (act === 'badge_vote' && this.phase === 'badge_vote' && m.act === 'vote') {
+      if (this.badge.candidates.includes(p.id)) return { err: '候选人不能投票' };
+      if (this.badge.votes[p.id] !== undefined) return { err: '你已经投过警徽票了' };
+      if (m.target !== 'skip' && !this.badge.candidates.includes(m.target))
+        return { err: '目标无效' };
+      this.badge.votes[p.id] = m.target;
+      this.say(`${me.name} 已投警徽票`, 'system');
+      // 警徽票投出即广播进度，玩家能看到「已投 X/Y」和实时票型
+      const badgeDetail = Object.entries(this.badge.votes).map(([id, t]) => ({
+        name: this.nameOf(id), target: t === 'skip' ? '弃票' : this.nameOf(t),
+      }));
+      this.broadcastBadge({ step: 'vote_progress', detail: badgeDetail,
+        ballot: this.ballotText(this.badge.votes),
+        count: Object.keys(this.badge.votes).length });
+      const voters = this.aliveIds().filter(id => !this.badge.candidates.includes(id));
+      if (voters.every(id => this.badge.votes[id] !== undefined)) {
+        this.prompt = null;
+        this.resolveBadgeVote();
+      }
+      return { ok: true };
+    }
+    if (act === 'badge_transfer' && this.phase === 'badge_transfer' && m.act === 'transfer') {
+      if (p.id !== this.badge.holder) return { err: '只有现任警长能移交警徽' };
+      const target = m.destroy ? null : m.target;
+      if (target && !this.aliveIds().includes(target)) return { err: '目标无效' };
+      this.badge.holder = target || null;
+      this.badge.transferDone = true;
+      this.prompt = null;
+      this.say(target ? `🛡 警徽移交给 ${this.nameOf(target)}` : '🛡 警长选择撕毁警徽', 'system');
+      this.broadcastBadge({ step: 'done' });
+      this.broadcastSeats();
+      this.afterDeath();
+      return { ok: true };
+    }
+    return { err: '现在不是警长操作时间' };
+  }
+  resolveBadgeSignup() {
+    this.badge.candidates = this.aliveIds().filter(id => this.badge.signups[id]);
+    this.broadcastBadge({ step: 'signup_done' });
+    if (!this.badge.candidates.length) {
+      this.say('无人上警，本局不设警长。', 'system');
+      this.badge.done = true;
+      this.toSpeech();
+      return;
+    }
+    if (this.badge.candidates.length === 1) {
+      this.badge.holder = this.badge.candidates[0];
+      this.badge.done = true;
+      this.say(`只有 ${this.nameOf(this.badge.holder)} 上警，自动当选警长。`, 'system');
+      this.broadcastBadge({ step: 'done' });
+      this.broadcastSeats();
+      this.toSpeech();
+      return;
+    }
+    this.enterBadgeSpeech();
+  }
+  enterBadgeSpeech() {
+    this.phase = 'badge_speech';
+    this.broadcastSeats();
+    this.broadcast({ t: 'ww_phase', phase: 'badge_speech', day: this.dayNo,
+      candidates: this.badge.candidates.map(id => ({ id, name: this.nameOf(id),
+        seat: this.players.get(id)?.seat })), deadline: Date.now() + T.badgeSpeech });
+    this.say('🗣 竞选发言开始：请候选人依次发言，其他人安静听。', 'system');
+    this.later(() => {
+      if (this.phase !== 'badge_speech') return;
+      this.enterBadgeVote();
+    }, T.badgeSpeech);
+  }
+  enterBadgeVote() {
+    this.phase = 'badge_vote';
+    this.badge.votes = {};
+    this.broadcast({ t: 'ww_phase', phase: 'badge_vote', day: this.dayNo,
+      badge: this.badgeState(), deadline: Date.now() + T.badgeVote });
+    this.say('🛡 请非候选人投出警徽票，候选人不能投票。', 'system');
+    const voters = this.aliveIds().filter(id => !this.badge.candidates.includes(id));
+    const token = {};
+    this.prompt = { act: 'badge_vote', ids: voters, token };
+    this.later(() => {
+      if (!this.prompt || this.prompt.token !== token) return;
+      this.prompt = null;
+      this.resolveBadgeVote();
+    }, T.badgeVote);
+  }
+  resolveBadgeVote() {
+    // 警徽票型进历史：玩家之后能在「票型记录」里回看这一轮谁投了谁
+    const badgeDetail = Object.entries(this.badge.votes).map(([id, t]) => ({
+      name: this.nameOf(id), target: t === 'skip' ? '弃票' : this.nameOf(t),
+    }));
+    this.voteHistory.push({ day: this.dayNo, kind: 'badge', detail: badgeDetail,
+      ballot: this.ballotText(this.badge.votes),
+      result: this.badge.revote > 0 ? 'PK 重投' : null });
+    const count = {};
+    for (const [id, t] of Object.entries(this.badge.votes)) {
+      if (t !== 'skip') count[t] = (count[t] || 0) + 1;
+    }
+    let top = null, topN = 0, tied = [];
+    for (const [id, n] of Object.entries(count)) {
+      if (n > topN) { top = id; topN = n; tied = [id]; }
+      else if (n === topN) tied.push(id);
+    }
+    if (topN === 0 || tied.length === 1) {
+      this.badge.holder = top;
+      this.badge.done = true;
+      this.say(top ? `🛡 ${this.nameOf(top)} 当选警长。` : '警徽票全部弃票，本局无警长。', 'system');
+      this.broadcastBadge({ step: 'done', detail: badgeDetail });
+      this.broadcastSeats();
+      this.toSpeech();
+      return;
+    }
+    this.badge.revote++;
+    if (this.badge.revote > 1) {
+      this.badge.holder = null;
+      this.badge.done = true;
+      this.say('警徽投票再次平票，警徽被撕毁，本局无警长。', 'system');
+      this.broadcastBadge({ step: 'done', detail: badgeDetail });
+      this.toSpeech();
+      return;
+    }
+    this.badge.candidates = tied;
+    this.badge.votes = {};
+    this.say(`警徽投票平票，${tied.map(id => this.nameOf(id)).join('、')} 进入 PK 发言后重投。`, 'system');
+    this.enterBadgeSpeech();
+  }
+  enterBadgeTransfer() {
+    this.phase = 'badge_transfer';
+    const holder = this.badge.holder;
+    this.broadcast({ t: 'ww_phase', phase: 'badge_transfer', day: this.dayNo,
+      badge: this.badgeState(), deadline: Date.now() + T.badgeTransfer });
+    if (!holder || !this.players.get(holder)?.alive) {
+      this.badge.transferDone = true;
+      this.say('原警长已无法移交警徽，警徽作废。', 'system');
+      this.broadcastBadge({ step: 'done' });
+      this.afterDeath();
+      return;
+    }
+    this.say(`🛡 ${this.nameOf(holder)} 请移交警徽或选择撕毁。`, 'system');
+    const token = {};
+    this.prompt = { act: 'badge_transfer', ids: [holder], token };
+    this.later(() => {
+      if (!this.prompt || this.prompt.token !== token) return;
+      this.prompt = null;
+      this.badge.transferDone = true;
+      this.say('警长超时未移交，警徽作废。', 'system');
+      this.broadcastBadge({ step: 'done' });
+      this.afterDeath();
+    }, T.badgeTransfer);
   }
 
   // ------------------------------------------------------------ 猎人开枪
@@ -450,8 +773,12 @@ class WerewolfGame {
     for (let k = 0; k < alive.length; k++) {
       const idx = ((startIdx + dir * k) % alive.length + alive.length) % alive.length;
       const p = alive[idx];
-      order.push({ id: p.id, name: p.name, seat: p.seat });
+      order.push({ publicId: this.publicIdOf(p.id), name: p.name, seat: p.seat });
     }
+    // 警长固定末位发言（参考 Wolfcha / MIT 项目规则）
+    const holder = this.badge && this.badge.holder;
+    const hi = order.findIndex(p => p.publicId === this.publicIdOf(holder));
+    if (hi >= 0 && hi < order.length - 1) order.push(order.splice(hi, 1)[0]);
     const first = order[0];
     const speechOrder = first ? {
       startSeat: first.seat, startName: first.name,
@@ -461,7 +788,7 @@ class WerewolfGame {
     const notice = `—— 第 ${this.dayNo} 天 —— ${speechOrder ? speechOrder.text + '。' : ''}狼人可在投票前自爆`;
     this.say(notice, 'system');
     this.broadcast({ t: 'ww_phase', phase: 'speech', day: this.dayNo,
-      order, speechOrder });
+      order, speechOrder, duration: T.speech });
     // 发言阶段超时自动开票；房主可提前开票
     this.later(() => this.beginVote(), T.speech);
   }
@@ -470,7 +797,7 @@ class WerewolfGame {
     // exiled 阶段只允许被放逐者说遗言；其他存活者要等天亮/下一轮发言
     const exiledWord = this.phase === 'exiled' && p.id === this.exiledLastwordId;
     if (this.phase === 'exiled' && !exiledWord) return { err: '现在是放逐遗言时间' };
-    if (!['speech', 'vote', 'lastword', 'dawn', 'exiled'].includes(this.phase))
+    if (!['speech', 'vote', 'lastword', 'dawn', 'exiled', 'badge_speech'].includes(this.phase))
       return { err: '现在是夜晚，不能发言' };
     const me = this.players.get(p.id);
     const nightWord = this.phase === 'lastword' && this.deathNote.some(d => d.id === p.id);
@@ -479,7 +806,8 @@ class WerewolfGame {
     if (this.phase === 'lastword' && !nightWord) return { err: '现在是死者遗言时间' };
     const t = String(text || '').slice(0, 200);
     if (!t) return { err: '内容为空' };
-    const kind = (this.phase === 'lastword' || exiledWord) ? 'lastword' : 'speak';
+    const kind = this.phase === 'badge_speech' ? 'badge'
+      : (this.phase === 'lastword' || exiledWord) ? 'lastword' : 'speak';
     this.broadcast({ t: 'ww_speech', from: me.name, text: t, kind,
       seat: me.seat, day: this.dayNo });
     return { ok: true };
@@ -498,7 +826,7 @@ class WerewolfGame {
     if (!t) return { err: '内容为空' };
     const mates = this.alivePlayers().filter(x => x.role === 'werewolf');
     for (const m of mates) {
-      this.sendTo(m.id, { t: 'ww_wolf_chat', from: me.name, fromId: me.id,
+      this.sendTo(m.id, { t: 'ww_wolf_chat', from: me.name, fromPublicId: this.publicIdOf(me.id),
         seat: me.seat, text: t, phase: this.phase, day: this.dayNo });
     }
     this.note(`狼人密语 ${me.name}: ${t}`);
@@ -513,7 +841,7 @@ class WerewolfGame {
     const tgt = this.players.get(to);
     if (!tgt || tgt.role !== 'werewolf' || !tgt.alive) return { err: '目标不是存活狼队友' };
     const d = data && typeof data === 'object' ? data : {};
-    this.sendTo(to, { t: 'signal', channel: 'wolf', from: p.id, data: d });
+    this.sendTo(to, { t: 'signal', channel: 'wolf', from: this.publicIdOf(p.id), data: d });
     return { ok: true };
   }
 
@@ -522,7 +850,7 @@ class WerewolfGame {
     const me = this.players.get(p.id);
     if (!me || me.role !== 'werewolf' || !me.alive) return { err: '只有存活狼人能广播夜间说话状态' };
     if (this.phase !== 'night') return { err: '狼人语音只在夜晚开放' };
-    const msg = { t: 'voice_state', uid: p.id, name: me.name,
+    const msg = { t: 'voice_state', publicId: this.publicIdOf(p.id), name: me.name,
       on: !!on, level: Math.max(0, Math.min(100, Math.trunc(Number(level) || 0))),
       channel: 'wolf' };
     const payload = JSON.stringify(msg);
@@ -570,6 +898,21 @@ class WerewolfGame {
     return { ok: true };
   }
 
+  /** 广播实时放逐票型：detail=[{name,target}]，count=已投/应投，客户端据此画中间显示板 */
+  broadcastVoteProgress() {
+    const detail = Object.entries(this.votes).map(([id, t]) => ({
+      name: this.nameOf(id), target: t === 'skip' ? '弃票' : this.nameOf(t),
+    }));
+    const tallyMap = {};
+    for (const [id, t] of Object.entries(this.votes)) {
+      const w = (this.badge && this.badge.holder === id) ? 1.5 : 1;
+      tallyMap[t] = (tallyMap[t] || 0) + w;
+    }
+    this.broadcast({ t: 'ww_vote_progress', day: this.dayNo,
+      detail, tally: tallyMap, ballot: this.ballotText(this.votes),
+      count: Object.keys(this.votes).length, total: this.aliveIds().length });
+  }
+
   castVote(p, target) {
     if (this.phase !== 'vote') return { err: '不在投票阶段' };
     const me = this.players.get(p.id);
@@ -582,6 +925,8 @@ class WerewolfGame {
     this.votes[p.id] = target;
     this.note(`投票 ${me.name} -> ${target === 'skip' ? '弃票' : this.nameOf(target)}`);
     this.say(`${me.name} 已投票`, 'system');
+    // 放逐票型公开：投一票就推一次实时票型，中间显示板同步「谁投了谁」
+    this.broadcastVoteProgress();
     const aliveIds = this.aliveIds();
     if (aliveIds.every(id => this.votes[id] !== undefined)) {
       if (this.prompt) this.prompt = null;
@@ -599,7 +944,8 @@ class WerewolfGame {
     // 票一旦合法投出就生效：投完票才断线的玩家，其票依然计入结果。
     // 旧逻辑会把这类票丢掉，等于让掉线玩家自动弃票，可被用来操控放逐。
     for (const [id, t] of Object.entries(this.votes)) {
-      count[t] = (count[t] || 0) + 1;
+      // 警长归票按 1.5 票计（参考 Wolfcha / MIT 项目）
+      count[t] = (count[t] || 0) + (this.badge && this.badge.holder === id ? 1.5 : 1);
     }
     let top = null, topN = 0, tie = false;
     for (const [id, n] of Object.entries(count)) {
@@ -611,12 +957,14 @@ class WerewolfGame {
     const detail = Object.entries(this.votes).map(([id, t]) => ({
       name: this.nameOf(id), target: t === 'skip' ? '弃票' : this.nameOf(t),
     }));
+    this.voteHistory.push({ day: this.dayNo, kind: 'exiled', detail,
+      ballot: this.ballotText(this.votes), result: exiled ? exiled.name : null });
     this.note(`开票 最高票=${topN} 平票=${tie} 出局=${exiled?.name || '无'}`);
     this.broadcastSeats();
     // 放逐结果只公布「谁出局」，身份留到终局统一揭晓（旁观者也在听）
     this.broadcast({ t: 'ww_phase', phase: 'exiled', day: this.dayNo,
-      exiled: exiled ? { id: exiled.id, name: exiled.name } : null,
-      tie, detail });
+      exiled: exiled ? { publicId: this.publicIdOf(exiled.id), name: exiled.name } : null,
+      tie, detail, history: this.voteHistory });
     if (exiled) {
       this.say(`🗳 ${exiled.name} 被放逐。`, 'system');
     } else {
@@ -666,11 +1014,11 @@ class WerewolfGame {
     if (this.phase === 'lobby') return false;
     const alive = this.alivePlayers();
     const wolves = alive.filter(p => p.role === 'werewolf').length;
-    const gods = alive.filter(p => ['seer', 'witch', 'hunter'].includes(p.role)).length;
+    const gods = alive.filter(p => GOD_ROLES.includes(p.role)).length;
     const villagers = alive.filter(p => p.role === 'villager').length;
     const base = this.roleCounts || {
       wolf: [...this.players.values()].filter(p => p.role === 'werewolf').length,
-      god: [...this.players.values()].filter(p => ['seer', 'witch', 'hunter'].includes(p.role)).length,
+      god: [...this.players.values()].filter(p => GOD_ROLES.includes(p.role)).length,
       villager: [...this.players.values()].filter(p => p.role === 'villager').length,
     };
     const godsGone = base.god > 0 && gods === 0;
@@ -735,8 +1083,9 @@ class WerewolfGame {
     const absent = [...this.players.values()].filter(p =>
       !this.room.members.has(p.id) ||
       (Array.isArray(this.room.seats) && !this.room.seats.includes(p.id))).length;
-    if (absent <= 3)
-      return { err: `需要超过 3 名玩家离线或下座才能结束（当前 ${absent} 人）` };
+    const need = Math.max(3, Math.ceil(this.players.size * 0.3));
+    if (absent <= need)
+      return { err: `需要超过 ${need} 名玩家离线或下座才能结束（当前 ${absent} 人）` };
     this.phase = 'gameover';
     this.cancelTimers();
     this.prompt = null;

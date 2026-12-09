@@ -1,14 +1,100 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="KaiButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/dm_green_outline</item>
+        <item name="android:textColor">@color/green</item>
+        <item name="android:minHeight">@dimen/kai_touch_min</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
     <style name="Theme.KaiMaila" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:statusBarColor">#0A0B14</item>
-        <item name="android:navigationBarColor">#0A0B14</item>
+        <item name="android:statusBarColor">@color/bg_page</item>
+        <item name="android:navigationBarColor">@color/bg_page</item>
         <item name="android:windowBackground">@color/bg_page</item>
         <item name="android:textColorPrimary">@color/txt</item>
         <item name="android:textColorSecondary">@color/txt2</item>
+        <!-- 采用系统无衬线字体，保证中文字宽、字距和包体在不同手机上稳定。 -->
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textViewStyle">@style/KaiTextView</item>
         <item name="colorPrimary">@color/green</item>
-        <item name="colorPrimaryDark">#0A0B14</item>
+        <item name="colorPrimaryDark">@color/bg_page</item>
         <item name="colorAccent">@color/green</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:buttonStyle">@style/KaiButton</item>
+        <item name="android:colorControlHighlight">#332FE6A7</item>
+    </style>
+
+    <style name="KaiTextView" parent="@android:style/Widget.TextView">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:includeFontPadding">false</item>
+        <!-- 中文使用系统字宽；用少量字阶、行高和留白建立层级。 -->
+        <!-- 中文使用系统默认字距；不人为拉开字面，避免窄屏正文显得松散。 -->
+        <item name="android:letterSpacing">0</item>
+        <item name="android:lineSpacingExtra">0dp</item>
+        <!-- 内容社区式紧凑行距；段落本身再按场景显式增加间隔。 -->
+        <!-- 汉字不拉伸、不压缩；用字号和块间距建立层级，避免出现“字被挤开/粘住”的感觉。 -->
+        <item name="android:lineSpacingMultiplier">1.0</item>
+        <item name="android:textScaleX">1.0</item>
+        <item name="android:breakStrategy">simple</item>
+        <item name="android:hyphenationFrequency">none</item>
+    </style>
+
+    <!-- 统一字阶：页面不再出现 9/10/11sp 的正文，避免窄屏上看不清或被截断。 -->
+    <style name="KaiPageTitle" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_title_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="KaiSectionTitle" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_section_title_size</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="KaiBody" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_body_size</item>
+    </style>
+
+    <style name="KaiMeta" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_meta_size</item>
+    </style>
+
+    <style name="KaiNavLabel" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_nav_label_size</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">20dp</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="KaiToolbarTitle" parent="@style/KaiPageTitle">
+        <item name="android:textSize">@dimen/kai_section_title_size</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+
+    <style name="KaiToolbarAction" parent="@style/KaiTextView">
+        <item name="android:minWidth">@dimen/kai_touch_min</item>
+        <item name="android:minHeight">@dimen/kai_touch_min</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">@dimen/kai_body_size</item>
+    </style>
+
+    <!-- 触屏页面统一使用的可读正文与二级标签，避免 XML 内出现大量非标准字阶。 -->
+    <style name="KaiCardTitle" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_body_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="KaiCardMeta" parent="@style/KaiTextView">
+        <item name="android:textSize">@dimen/kai_meta_size</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
     </style>
 </resources>

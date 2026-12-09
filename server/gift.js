@@ -18,39 +18,101 @@
 'use strict';
 
 const store = require('./store');
-const cloud = require('./cloud_store');
+const persistence = require('./persistence');
 const events = require('./events');
+const PublicId = require('./public_id');
+const AgePolicy = require('./age_policy');
 
 // 礼物目录：price 单位=钻，1 钻≈0.01 元（仅展示，测试版不产生真实扣费）
 // 覆盖 1~9999 全价格带，三档特效 float/banner/fullscreen，对标对方的引流→连击→炫耀阶梯。
 // effect 还可带 color（飘屏色）、audio（音效名），客户端按此渲染。
 const CATALOG = [
-  { id: 'cookie',   name: '熊熊曲奇',   emoji: '🐻', price: 1,    effect: 'float',      color: '#8B5A2B' },
-  { id: 'tea',      name: '小花杯',     emoji: '🍵', price: 5,    effect: 'float',      color: '#4CAF50' },
-  { id: 'candy',    name: '棒棒糖',     emoji: '🍭', price: 10,   effect: 'float',      color: '#FF80AB' },
-  { id: 'flower',   name: '玫瑰花',     emoji: '🌹', price: 20,   effect: 'float',      color: '#E53935' },
-  { id: 'rainbow',  name: '彩虹云朵',   emoji: '🌈', price: 66,   effect: 'banner',     color: '#7E57C2' },
-  { id: 'burger',   name: '汉堡',       emoji: '🍔', price: 88,   effect: 'banner',     color: '#FF9800' },
-  { id: 'cake',     name: '生日蛋糕',   emoji: '🎂', price: 131,  effect: 'banner',     color: '#F06292' },
-  { id: 'heart',    name: '爱心',       emoji: '💗', price: 199,  effect: 'banner',     color: '#E91E63' },
-  { id: 'moon',     name: '月念星湫安', emoji: '🌙', price: 188,  effect: 'fullscreen', color: '#5C6BC0' },
-  { id: 'star',     name: '星辰大海',   emoji: '⭐', price: 299,  effect: 'fullscreen', color: '#FFD54F' },
-  { id: 'crown',    name: '皇冠',       emoji: '👑', price: 520,  effect: 'fullscreen', color: '#FFC107' },
-  { id: 'rocket',   name: '火箭',       emoji: '🚀', price: 999,  effect: 'fullscreen', color: '#29B6F6' },
-  { id: 'castle',   name: '梦幻城堡',   emoji: '🏰', price: 1314, effect: 'fullscreen', color: '#AB47BC' },
-  { id: 'superman', name: '超级英雄',   emoji: '🦸', price: 1999, effect: 'fullscreen', color: '#EF5350' },
-  { id: 'yacht',    name: '豪华游艇',   emoji: '🛥️', price: 3344, effect: 'fullscreen', color: '#26C6DA' },
-  { id: 'plane',    name: '私人飞机',   emoji: '✈️', price: 6666, effect: 'fullscreen', color: '#42A5F5' },
-  { id: 'galaxy',   name: '银河系',     emoji: '🌌', price: 9999, effect: 'fullscreen', color: '#7E57C2' },
+  { id: 'daily_rose', name: '每日小花', emoji: '🌼', price: 0, free: true, effect: 'float', fxStyle: 'spark', color: '#FFB74D' },
+  { id: 'cookie',   name: '熊熊曲奇',   emoji: '🐻', price: 1,    effect: 'float',      fxStyle: 'spark',   color: '#8B5A2B' },
+  { id: 'tea',      name: '小花杯',     emoji: '🍵', price: 5,    effect: 'float',      fxStyle: 'bubble',  color: '#4CAF50' },
+  { id: 'candy',    name: '棒棒糖',     emoji: '🍭', price: 10,   effect: 'float',      fxStyle: 'bubble',  color: '#FF80AB' },
+  { id: 'flower',   name: '玫瑰花',     emoji: '🌹', price: 20,   effect: 'float',      fxStyle: 'heart',   color: '#E53935' },
+  { id: 'rainbow',  name: '彩虹云朵',   emoji: '🌈', price: 66,   effect: 'banner',     fxStyle: 'rainbow', color: '#7E57C2' },
+  { id: 'burger',   name: '汉堡',       emoji: '🍔', price: 88,   effect: 'banner',     fxStyle: 'confetti',color: '#FF9800' },
+  { id: 'cake',     name: '生日蛋糕',   emoji: '🎂', price: 131,  effect: 'banner',     fxStyle: 'confetti',color: '#F06292' },
+  { id: 'heart',    name: '爱心',       emoji: '💗', price: 199,  effect: 'banner',     fxStyle: 'heart',   color: '#E91E63' },
+  { id: 'moon',     name: '月念星湫安', emoji: '🌙', price: 188,  effect: 'fullscreen', fxStyle: 'star',    color: '#5C6BC0' },
+  { id: 'star',     name: '星辰大海',   emoji: '⭐', price: 299,  effect: 'fullscreen', fxStyle: 'star',    color: '#FFD54F' },
+  { id: 'crown',    name: '皇冠',       emoji: '👑', price: 520,  effect: 'fullscreen', fxStyle: 'star',    color: '#FFC107' },
+  { id: 'rocket',   name: '火箭',       emoji: '🚀', price: 999,  effect: 'fullscreen', fxStyle: 'rocket',  color: '#29B6F6' },
+  { id: 'castle',   name: '梦幻城堡',   emoji: '🏰', price: 1314, effect: 'fullscreen', fxStyle: 'confetti',color: '#AB47BC' },
+  { id: 'superman', name: '超级英雄',   emoji: '🦸', price: 1999, effect: 'fullscreen', fxStyle: 'hero',    color: '#EF5350' },
+  { id: 'yacht',    name: '豪华游艇',   emoji: '🛥️', price: 3344, effect: 'fullscreen', fxStyle: 'rocket',  color: '#26C6DA' },
+  { id: 'plane',    name: '私人飞机',   emoji: '✈️', price: 6666, effect: 'fullscreen', fxStyle: 'rocket',  color: '#42A5F5' },
+  { id: 'galaxy',   name: '银河系',     emoji: '🌌', price: 9999, effect: 'fullscreen', fxStyle: 'galaxy',  color: '#7E57C2' },
 ];
 // Map 而非普通对象：杜绝 giftId="__proto__"/"constructor" 的原型链绕过
 const BY_ID = new Map(CATALOG.map(g => [g.id, g]));
 
-const START_DIAMONDS = 10000;            // 新用户赠送的测试余额
+// 商品中心发布的 gift SKU 会进入同一份服务端礼物读模型。
+// 礼物仍由本模块负责扣款、收礼分成、订单幂等和房间广播；商品中心只提供
+// 经过审核/发布的公开配置，不能改变账本规则或凭空制造免费礼物。
+const OPS_GIFT_TYPES = new Set(['gift']);
+const GIFT_EFFECTS = new Set(['float', 'banner', 'fullscreen']);
+
+function publicText(value, max = 256) {
+  return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function publishedOpsGifts() {
+  const platform = store.state.platform || {};
+  const catalog = platform.ops && platform.ops.catalog;
+  const rows = catalog && Array.isArray(catalog.skus) ? catalog.skus : [];
+  const tenant = publicText(process.env.KM_PUBLIC_CATALOG_TENANT || 'kaimaila', 128);
+  const org = publicText(process.env.KM_PUBLIC_CATALOG_ORG || 'product', 128);
+  return rows.filter(sku => sku && sku.status === 'PUBLISHED' && OPS_GIFT_TYPES.has(sku.type)
+    && (!tenant || publicText(sku.tenantId, 128) === tenant)
+    && (!org || publicText(sku.orgId, 128) === org))
+    .map(sku => {
+      const assets = sku.assets && typeof sku.assets === 'object' ? sku.assets : {};
+      const metadata = sku.metadata && typeof sku.metadata === 'object' ? sku.metadata : {};
+      const get = (key, fallback) => publicText(assets[key] == null ? metadata[key] : assets[key], 128) || fallback;
+      const amount = Number(sku.price && sku.price.amount);
+      const effect = GIFT_EFFECTS.has(get('effect', 'float')) ? get('effect', 'float') : 'float';
+      const fxStyle = /^[A-Za-z0-9_-]{1,24}$/.test(get('fxStyle', 'spark')) ? get('fxStyle', 'spark') : 'spark';
+      const color = /^#[0-9A-Fa-f]{6,8}$/.test(get('color', '#FFC107')) ? get('color', '#FFC107') : '#FFC107';
+      return {
+        id: publicText(sku.skuId, 160), name: publicText(sku.name, 64) || '未命名礼物',
+        emoji: get('emoji', '🎁').slice(0, 8),
+        price: Number.isInteger(amount) && amount > 0 ? amount : 0,
+        effect, fxStyle, color, source: 'catalog', free: false,
+      };
+    })
+    // 商品中心的普通 gift 必须有正价；免费礼物只能通过 freeGiftTickets 发放。
+    .filter(gift => gift.id && gift.price > 0);
+}
+
+function giftCatalog() {
+  const result = [];
+  const seen = new Set();
+  for (const gift of [...CATALOG, ...publishedOpsGifts()]) {
+    if (!gift || seen.has(gift.id)) continue;
+    seen.add(gift.id);
+    result.push(gift);
+  }
+  return result;
+}
+
+function giftById(giftId) {
+  return giftCatalog().find(gift => gift.id === String(giftId || '')) || null;
+}
+
+// 测试余额只能出现在显式测试进程；正式本机/未来云服务器默认 0。
+// KM_DATA_FILE 只是持久化位置，不再代表测试环境。
+// 生产充值必须走支付成功回调/账本入账，不能由客户端或 hello 触发。
+const TEST_ECONOMY = process.env.KM_TEST_ECONOMY === '1'
+  || (process.env.KM_PRODUCTION !== '1'
+      && (process.env.KM_CLOUD === '0' || !!process.env.KM_DATA_FILE));
+const START_DIAMONDS = TEST_ECONOMY ? 10000 : 0;
 const MAX_COUNT = 99;                    // 单次连击上限
 const IDEMPOTENT_TTL_MS = 5 * 60 * 1000; // 幂等键保留 5 分钟
 
-const wallets = new Map();    // id -> { diamonds, sent, received }（内存，随服务重启）
+const wallets = new Map();    // id -> 钱包；礼物收入也进入服务端永久钻桶
 const seenOrders = new Map(); // `${id}|${clientOrderId}` -> timestamp
 const rate = new Map();       // id -> [timestamps]，礼物限流
 
@@ -60,10 +122,11 @@ function walletOf(id) {
   let w = wallets.get(id);
   if (!w) {
     // 双桶：diamonds=永久钻，expirable=任务奖励限时钻（带到期时间）
-    w = { diamonds: START_DIAMONDS, expirable: 0, expireAt: 0, sent: 0, received: 0 };
+    w = { diamonds: START_DIAMONDS, expirable: 0, expireAt: 0, sent: 0, received: 0,
+      giftIncomeDiamonds: 0, creditRefs: {} };
     wallets.set(id, w);
     // 新用户首次创建钱包时落云，确保跨重启余额稳定
-    cloud.upsertWallet(id, w);
+    persistence.upsertWallet(id, w);
   }
   return w;
 }
@@ -77,6 +140,8 @@ function hydrateWallet(id, data) {
     expireAt: Number(data.expireAt) || 0,
     sent: Number(data.sent) || 0,
     received: Number(data.received) || 0,
+    giftIncomeDiamonds: Number(data.giftIncomeDiamonds) || 0,
+    creditRefs: data.creditRefs && typeof data.creditRefs === 'object' ? { ...data.creditRefs } : {},
   });
 }
 
@@ -85,9 +150,12 @@ function sweepExpired(w, uid) {
   if (!w || !w.expirable || !w.expireAt) return 0;
   if (Date.now() < w.expireAt) return 0;
   const gone = w.expirable;
+  const oldExpireAt = w.expireAt;
   w.expirable = 0; w.expireAt = 0;
+  appendLedger({ uid, bucket: 'expirable', delta: -gone,
+    reference: `expire:${uid}:${oldExpireAt}`, kind: 'expirable_expired' });
   // 回收后立刻落云，避免重启后过期钻复活
-  if (uid) cloud.upsertWallet(uid, w);
+  if (uid) persistence.upsertWallet(uid, w);
   return gone;
 }
 
@@ -99,7 +167,9 @@ function grantExpirable(id, amount) {
   w.expirable = (w.expirable || 0) + amount;
   // 多次发放沿用最早到期时间，避免"每次发放重置有效期"漏洞
   if (!w.expireAt) w.expireAt = Date.now() + EXPIRE_MS;
-  cloud.upsertWallet(id, w);
+  appendLedger({ uid: id, bucket: 'expirable', delta: amount,
+    reference: `grant:${id}:${Date.now()}:${amount}`, kind: 'mission_reward' });
+  persistence.upsertWallet(id, w);
   return { ok: true, expirable: w.expirable, expireAt: w.expireAt };
 }
 
@@ -109,12 +179,55 @@ function available(w) {
   return (w.diamonds || 0) + (w.expirable || 0);
 }
 
+/** 服务端内部消费钻石：资料改性别等非礼物业务也必须走同一钱包账本。 */
+function spendDiamonds(id, amount, reference = '') {
+  const n = Math.trunc(Number(amount));
+  if (!id || !Number.isInteger(n) || n <= 0) return { ok: false, err: '扣款数量无效' };
+  const w = walletOf(id);
+  sweepExpired(w, id);
+  if (available(w) < n) return { ok: false, err: '钻石不足，需' + n + '钻石' };
+  const fromExpirable = Math.min(w.expirable || 0, n);
+  w.expirable = (w.expirable || 0) - fromExpirable;
+  w.diamonds = (w.diamonds || 0) - (n - fromExpirable);
+  if (!w.expirable) w.expireAt = 0;
+  persistence.upsertWallet(id, w);
+  appendLedger({ uid: id, bucket: 'wallet', delta: -n,
+    reference: String(reference || `spend:${id}:${nextOrderId()}`), kind: 'wallet_spend' });
+  return { ok: true, cost: n, wallet: view(id) };
+}
+
 function view(id) {
   const w = walletOf(id);
   sweepExpired(w, id);
   return { diamonds: w.diamonds, expirable: w.expirable || 0,
     expireAt: w.expireAt || 0, sent: w.sent, received: w.received,
+    giftIncomeDiamonds: w.giftIncomeDiamonds || 0,
     available: available(w) };
+}
+
+/** 充值回调专用：只接受服务端内部调用，客户端没有对应协议。 */
+function creditDiamonds(id, amount, reference = '') {
+  const n = Math.trunc(Number(amount));
+  if (!id || !Number.isInteger(n) || n <= 0 || n > 100000000) throw new Error('充值数量无效');
+  const w = walletOf(id);
+  const ref = String(reference || '').trim().slice(0, 160);
+  if (ref && w.creditRefs && w.creditRefs[ref]) {
+    return { ...view(id), duplicate: true };
+  }
+  w.diamonds = (w.diamonds || 0) + n;
+  if (ref) {
+    if (!w.creditRefs || typeof w.creditRefs !== 'object') w.creditRefs = {};
+    w.creditRefs[ref] = Date.now();
+    const refs = Object.keys(w.creditRefs);
+    if (refs.length > 200) {
+      refs.sort((a, b) => Number(w.creditRefs[a]) - Number(w.creditRefs[b]));
+      for (const old of refs.slice(0, refs.length - 200)) delete w.creditRefs[old];
+    }
+  }
+  persistence.upsertWallet(id, w);
+  appendLedger({ uid: id, bucket: 'diamonds', delta: n,
+    reference: ref || `credit:${id}:${Date.now()}:${n}`, kind: 'recharge_credit' });
+  return { ...view(id), duplicate: false };
 }
 
 function allowSend(id) {
@@ -158,6 +271,16 @@ function recordOrder(o) {
   if (recentOrders.length > 500) recentOrders.shift();
 }
 
+function appendLedger(entry) {
+  try { return persistence.appendWalletLedger(entry); }
+  catch (error) {
+    // 钱包写入不能因为审计流水暂时失败而回滚到半扣款状态；
+    // 安全日志会让值班人员发现“账本缺流水”的异常。
+    try { require('./security_log').record('wallet_ledger_append_failed', 'critical', null, { reason: error.message }); } catch (_) {}
+    return { ok: false, err: 'wallet ledger append failed' };
+  }
+}
+
 /**
  * 注册礼物协议处理器。返回 true 表示已处理。
  * @param {Map} rooms 房间表，用于取房间成员广播
@@ -168,7 +291,7 @@ function makeHandler(rooms) {
     switch (m.t) {
       case 'gift_list': {
         ws.send(JSON.stringify({
-          t: 'gift_catalog', gifts: CATALOG, wallet: view(s.id),
+          t: 'gift_catalog', gifts: giftCatalog(), wallet: view(s.id),
         }));
         return true;
       }
@@ -182,7 +305,7 @@ function makeHandler(rooms) {
         return true;
       }
       case 'gift_send': {
-        const gift = BY_ID.get(String(m.giftId || ''));
+        const gift = giftById(m.giftId);
         if (!gift) { ws.send(JSON.stringify({ t: 'err', msg: '礼物不存在' })); return true; }
         let count = Math.trunc(Number(m.count || 1));
         if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) {
@@ -202,45 +325,96 @@ function makeHandler(rooms) {
           ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, duplicate: true }));
           return true;
         }
+
+        // 目标校验必须发生在任何扣款/消耗券之前。目标只接受当前房间成员，
+        // 防止 publicId 失效、离房或伪造内部 uid 时出现“扣款成功但无人收礼”。
+        const giftRoom = s.roomId ? rooms.get(s.roomId) : null;
+        const requestedPublicId = String(m.toPublicId || '').trim();
+        const requestedUid = String(m.to || '').trim();
+        const hasTarget = !!(requestedPublicId || requestedUid);
+        let to = '';
+        if (requestedPublicId) {
+          to = PublicId.lookup(store, requestedPublicId);
+          if (!to) {
+            ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' })); return true;
+          }
+        } else if (requestedUid) {
+          to = requestedUid;
+        }
+        if (hasTarget && (!giftRoom || !to || !giftRoom.members.has(to))) {
+          ws.send(JSON.stringify({ t: 'err', code: 'target_not_in_room', msg: '收礼人必须在当前房间' })); return true;
+        }
+        const ageGate = AgePolicy.giftGate(store, s.id, to);
+        if (!ageGate.ok) {
+          try { require('./security_log').record(ageGate.code, 'warn', ws, { uid: s.id, target: to || '' }); } catch (_) {}
+          ws.send(JSON.stringify({ t: 'err', code: ageGate.code, msg: ageGate.err })); return true;
+        }
         if (!allowSend(s.id)) {
           ws.send(JSON.stringify({ t: 'err', msg: '送礼太快了，请稍等一下' })); return true;
         }
 
         const cost = gift.price * count;
         const w = walletOf(s.id);
-        sweepExpired(w, s.id);
-        if ((w.diamonds || 0) + (w.expirable || 0) < cost) {
-          ws.send(JSON.stringify({ t: 'err', msg: '钻石不足，无法送出这份礼物' }));
-          return true;
+        let freeTicketResult = null;
+        if (gift.free) {
+          // 免费礼物也必须走服务端券账本；客户端不能把 price=0 当成无限供应。
+          freeTicketResult = require('./platform').consumeFreeGift(s.id, count);
+          if (!freeTicketResult.ok) {
+            ws.send(JSON.stringify({ t: 'err', msg: freeTicketResult.err }));
+            return true;
+          }
+          appendLedger({ uid: s.id, bucket: 'free_gift_ticket', delta: -count,
+            reference: `gift:${orderKey}:ticket`, kind: 'gift_ticket_spend',
+            counterpartUid: to, meta: { giftId: gift.id, count, roomId: s.roomId || '' } });
+        } else {
+          sweepExpired(w, s.id);
+          if ((w.diamonds || 0) + (w.expirable || 0) < cost) {
+            ws.send(JSON.stringify({ t: 'err', msg: '钻石不足，无法送出这份礼物' }));
+            return true;
+          }
         }
         seenOrders.set(orderKey, now);
         // 原子扣减（Node 单线程，同步执行天然原子）：优先花临期钻，减少过期浪费
         let left = cost;
-        if (w.expirable > 0) {
-          const use = Math.min(w.expirable, left);
-          w.expirable -= use; left -= use;
-          if (w.expirable === 0) w.expireAt = 0;
+        if (!gift.free) {
+          if (w.expirable > 0) {
+            const use = Math.min(w.expirable, left);
+            w.expirable -= use; left -= use;
+            if (w.expirable === 0) w.expireAt = 0;
+          }
+          w.diamonds = Math.max(0, (w.diamonds || 0) - left);
+          appendLedger({ uid: s.id, bucket: 'wallet', delta: -cost,
+            reference: `gift:${orderKey}:debit`, kind: 'gift_debit',
+            counterpartUid: to, meta: { giftId: gift.id, count, roomId: s.roomId || '' } });
         }
-        w.diamonds = Math.max(0, (w.diamonds || 0) - left);
         w.sent += count;
-        cloud.upsertWallet(s.id, w);
+        persistence.upsertWallet(s.id, w);
 
-        // 只给同房间在线成员计数，避免给任意 id 创建钱包刷收礼数
-        let to = String(m.to || '');
-        const giftRoom = s.roomId ? rooms.get(s.roomId) : null;
-        if (to && to !== s.id && (!giftRoom || !giftRoom.members.has(to))) to = '';
+        // 目标已经在扣款前完成校验；无目标时允许房间内的公共礼物玩法。
+        let receiverIncomeDiamonds = 0;
         if (to) {
           const rw = walletOf(to);
           rw.received += count;
-          cloud.upsertWallet(to, rw);
+          // 收礼分成固定为礼物总价值的 50%，向下取整避免 1 钻礼物产生通胀。
+          // 这笔收入是可继续消费的永久钻，同时单独累计，便于未来提现/结算审计。
+          receiverIncomeDiamonds = Math.floor(cost * 0.5);
+          if (receiverIncomeDiamonds > 0) {
+            rw.diamonds += receiverIncomeDiamonds;
+            rw.giftIncomeDiamonds = (rw.giftIncomeDiamonds || 0) + receiverIncomeDiamonds;
+            appendLedger({ uid: to, bucket: 'diamonds', delta: receiverIncomeDiamonds,
+              reference: `gift:${orderKey}:income:${to}`, kind: 'gift_income',
+              counterpartUid: s.id, meta: { giftId: gift.id, count, roomId: s.roomId || '' } });
+          }
+          persistence.upsertWallet(to, rw);
         }
         // 落云/广播用服务端单调号（带 uid 前缀）：客户端订单号只做幂等键，
         // 两个用户构造相同 clientOrderId 也不会在云表 onConflict 时互相覆盖。
         const orderId = s.id + '|' + nextOrderId();
         // 订单落云：order_id 直接用「uid|clientOrderId」幂等键，
         // 这样重启后 loadOrderKeys 能把去重表灌回内存，防止旧单重放二次扣款。
-        cloud.insertOrder(orderKey, s.id, gift.id, cost, count, to);
-        recordOrder({ id: orderId, clientOrderId, from: s.id, to, giftId: gift.id, cost, count, at: Date.now() });
+        persistence.insertOrder(orderKey, s.id, gift.id, cost, count, to, receiverIncomeDiamonds);
+        recordOrder({ id: orderId, clientOrderId, from: s.id, to, giftId: gift.id, cost, count,
+          receiverIncomeDiamonds, at: Date.now() });
 
         // 身份可视化：送礼人等级/贵族/称号随广播下发，让"钱被看见"的同时"身份被看见"
         let fromLevel = 0, fromNoble = false, fromTitle = '';
@@ -250,14 +424,16 @@ function makeHandler(rooms) {
           const w = prof.wearing || {};
           fromTitle = w.room || w.home || '';
         } catch (_) { }
+        const fromPublicId = PublicId.publicIdOf(store, s.id);
+        const toPublicId = to ? PublicId.publicIdOf(store, to) : '';
         const payload = JSON.stringify({
           t: 'gift_broadcast',
           id: orderId,
           giftId: gift.id, name: gift.name, emoji: gift.emoji,
-          effect: gift.effect, color: gift.color || '#FFC107', price: gift.price, count,
-          from: s.id, fromName: s.name,
-          fromLevel, fromNoble, fromTitle,
-          to, toName: to ? (s.roomId ? roomNameOf(rooms, s.roomId, to) : to) : '',
+          effect: gift.effect, fxStyle: gift.fxStyle || 'spark', color: gift.color || '#FFC107', price: gift.price, count, free: !!gift.free,
+          fromPublicId, fromName: s.name,
+          fromLevel, fromNoble, fromTitle, receiverIncomeDiamonds,
+          toPublicId, toName: to ? roomNameOf(rooms, s.roomId, to) : '',
           avatar: store.getProfile(s.id)?.avatar || '',
         });
         // 房间隔离：只发给同房间成员，不进聊天记录、不进狼人密语。
@@ -271,10 +447,12 @@ function makeHandler(rooms) {
         // 由 platform.js 订阅处理；事件异常不影响已完成的扣款与广播。
         events.emit('gift', { from: s.id, fromName: s.name, to, giftId: gift.id,
           giftName: gift.name, emoji: gift.emoji, color: gift.color,
-          price: gift.price, cost, count, roomId: s.roomId });
+          price: gift.price, cost, count, free: !!gift.free, receiverIncomeDiamonds, roomId: s.roomId });
         ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, cost,
           balance: (w.diamonds || 0) + (w.expirable || 0),
-          permanent: w.diamonds || 0, expirable: w.expirable || 0 }));
+          permanent: w.diamonds || 0, expirable: w.expirable || 0,
+          freeGiftTickets: freeTicketResult ? freeTicketResult.tickets : undefined,
+          receiverIncomeDiamonds }));
         return true;
       }
       default: return false;
@@ -284,8 +462,10 @@ function makeHandler(rooms) {
 
 function roomNameOf(rooms, roomId, uid) {
   const room = rooms.get(roomId);
-  return room ? room.memberName(uid) : uid;
+  if (room) return room.memberName(uid);
+  return String((store.getProfile(uid) || {}).name || '玩家');
 }
 
-module.exports = { makeHandler, CATALOG, BY_ID, walletOf, view, hydrateWallet,
-  grantExpirable, sweepExpired, available, restoreSeenOrders, EXPIRE_MS, START_DIAMONDS };
+module.exports = { makeHandler, CATALOG, BY_ID, giftCatalog, giftById, walletOf, view, hydrateWallet,
+  grantExpirable, creditDiamonds, spendDiamonds, sweepExpired, available,
+  restoreSeenOrders, recordLedger: appendLedger, EXPIRE_MS, START_DIAMONDS };
