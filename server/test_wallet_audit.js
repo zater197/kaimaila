@@ -4,11 +4,12 @@
 const assert = require('assert');
 const { audit } = require('./ledger_audit');
 
-function storeOf(walletBuckets, walletLedger, publicId = '1024') {
+function storeOf(walletBuckets, walletLedger, publicId = '1024', orders = {}) {
   return {
     state: { platform: {
       walletBuckets,
       walletLedger,
+      orders,
       publicIds: { next: 1025, byUid: { u1: publicId }, byId: { [publicId]: 'u1' } },
     } },
     saveSoon() {},
@@ -43,4 +44,27 @@ const orphan = storeOf({}, [{ uid: 'u1', bucket: 'diamonds', delta: 20, referenc
 const orphanResult = audit(orphan, { initialDiamonds: 0 });
 ok(!orphanResult.ok && orphanResult.issues.some(x => x.type === 'ledger_without_wallet'), '没有钱包投影的流水会被拦截');
 
-console.log(`\n结果: ${pass}/6`);
+const orderClean = storeOf(
+  { u1: { diamonds: 9990, expirable: 0 }, u2: { diamonds: 10005, expirable: 0 } },
+  [
+    { uid: 'u1', bucket: 'wallet', delta: -10, reference: 'gift:u1|order-2:debit', kind: 'gift_debit' },
+    { uid: 'u2', bucket: 'diamonds', delta: 5, reference: 'gift:u1|order-2:income:u2', kind: 'gift_income' },
+  ], '1024', {
+    g2: { order_id: 'u1|order-2', uid: 'u1', to_uid: 'u2', cost: 10, cnt: 2, receiver_income_diamonds: 5 },
+  },
+);
+const orderGood = audit(orderClean, { initialDiamonds: 10000 });
+ok(orderGood.ok && orderGood.scannedOrders === 1, '礼物订单与扣款/收礼流水可互相解释');
+
+const orderBroken = storeOf(
+  { u1: { diamonds: 9990, expirable: 0 } },
+  [], '1024', {
+    g3: { order_id: 'u1|order-3', uid: 'u1', to_uid: 'u2', cost: 10, cnt: 1, receiver_income_diamonds: 5 },
+  },
+);
+const orderBrokenResult = audit(orderBroken, { initialDiamonds: 10000 });
+ok(!orderBrokenResult.ok && orderBrokenResult.issues.some(x => x.type === 'gift_order_without_debit_ledger')
+  && orderBrokenResult.issues.some(x => x.type === 'gift_order_without_income_ledger'),
+  '礼物订单缺少资产流水会触发明确审计异常');
+
+console.log(`\n结果: ${pass}/8`);

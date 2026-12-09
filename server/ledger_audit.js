@@ -51,6 +51,13 @@ function ledgerRows(store) {
   return platform && Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
 }
 
+function orderRows(store) {
+  const platform = store && store.state && store.state.platform;
+  const orders = platform && platform.orders;
+  return orders && typeof orders === 'object' && !Array.isArray(orders)
+    ? Object.values(orders).filter(row => row && typeof row === 'object') : [];
+}
+
 function publicId(store, uid) {
   try { return PublicId.publicIdOf(store, uid) || ''; } catch (_) { return ''; }
 }
@@ -67,6 +74,8 @@ function audit(store, options = {}) {
     ? Number(options.initialDiamonds) : 0;
   const limit = Math.max(1, Math.min(500, Math.trunc(Number(options.limit) || 200)));
   const rows = ledgerRows(store).filter(row => row && (!requestedUid || String(row.uid || '') === requestedUid));
+  const orders = orderRows(store).filter(row => !requestedUid
+    || String(row.uid || '') === requestedUid || String(row.to_uid || '') === requestedUid);
   const issues = [];
   const seen = new Set();
   const sums = new Map();
@@ -99,6 +108,52 @@ function audit(store, options = {}) {
     sums.set(uid, byBucket);
     if (!buckets[uid] || typeof buckets[uid] !== 'object') {
       push(row, 'ledger_without_wallet');
+    }
+  }
+
+  // 订单是业务事实，walletLedger 是资产投影；两者必须能互相解释。
+  // 这里只做只读核对，不尝试“补钱”或删除订单，避免审计模块反过来改变资产。
+  for (const order of orders) {
+    const orderId = text(order.order_id || order.orderId, 192);
+    const uid = text(order.uid, 128);
+    const toUid = text(order.to_uid || order.toUid, 128);
+    const cost = int(order.cost);
+    const count = int(order.cnt || order.count);
+    const income = int(order.receiver_income_diamonds || order.receiverIncomeDiamonds);
+    if (!orderId || !uid || !Number.isInteger(cost) || cost < 0
+      || !Number.isInteger(count) || count < 1) {
+      push({ uid, bucket: 'wallet', reference: 'gift_order' }, 'invalid_gift_order', {
+        orderIdDigest: digest(orderId),
+      });
+      continue;
+    }
+    const has = (ownerUid, bucket, reference, delta) => ledgerRows(store).some(row => row
+      && String(row.uid || '') === ownerUid
+      && String(row.bucket || '') === bucket
+      && String(row.reference || '') === reference
+      && (delta == null || int(row.delta) === delta));
+    const debitReference = `gift:${orderId}:debit`;
+    if (cost > 0 && !has(uid, 'wallet', debitReference, -cost)) {
+      push({ uid, bucket: 'wallet', reference: debitReference }, 'gift_order_without_debit_ledger', {
+        orderIdDigest: digest(orderId),
+      });
+    }
+    if (cost === 0 && !has(uid, 'free_gift_ticket', `gift:${orderId}:ticket`, -count)) {
+      push({ uid, bucket: 'free_gift_ticket', reference: `gift:${orderId}:ticket` },
+        'gift_order_without_ticket_ledger', { orderIdDigest: digest(orderId) });
+    }
+    if (income > 0) {
+      if (!toUid) {
+        push({ uid, bucket: 'diamonds', reference: 'gift_order' }, 'gift_order_missing_receiver', {
+          orderIdDigest: digest(orderId),
+        });
+      } else {
+        const incomeReference = `gift:${orderId}:income:${toUid}`;
+        if (!has(toUid, 'diamonds', incomeReference, income)) {
+          push({ uid: toUid, bucket: 'diamonds', reference: incomeReference },
+            'gift_order_without_income_ledger', { orderIdDigest: digest(orderId) });
+        }
+      }
     }
   }
 
@@ -138,7 +193,9 @@ function audit(store, options = {}) {
 
   const criticalTypes = new Set([
     'invalid_ledger_row', 'duplicate_business_reference', 'ledger_without_wallet',
-    'invalid_wallet_snapshot', 'balance_mismatch', 'wallet_not_found',
+    'invalid_wallet_snapshot', 'balance_mismatch', 'wallet_not_found', 'invalid_gift_order',
+    'gift_order_without_debit_ledger', 'gift_order_without_ticket_ledger',
+    'gift_order_missing_receiver', 'gift_order_without_income_ledger',
   ]);
   const criticalCount = issues.filter(row => criticalTypes.has(row.type)).length;
   return {
@@ -147,6 +204,7 @@ function audit(store, options = {}) {
     initialDiamonds,
     scannedWallets: requestedUid ? (buckets[requestedUid] ? 1 : 0) : Object.keys(buckets).length,
     scannedEntries: rows.length,
+    scannedOrders: orders.length,
     issueCount: issues.length,
     criticalCount,
     generatedAt: Date.now(),
