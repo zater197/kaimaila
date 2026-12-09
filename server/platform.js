@@ -35,6 +35,7 @@ const persistence = require('./persistence');
 const P = () => store.state.platform;
 // 运营活动引擎由 server.js 注入；平台层只把已验证的业务事件推进给它。
 let activityEngine = null;
+const activityMutationTails = new Map();
 
 /** 新增生态状态都集中在 platform，旧快照启动时由这里惰性补齐。 */
 function ensureStores() {
@@ -1508,7 +1509,7 @@ async function freeGiftClaimRemote(id) {
 }
 
 /** 活动奖励统一进入服务端账本；活动配置不能直接改钱包或库存。 */
-function grantActivityReward(id, reward) {
+function grantActivityReward(id, reward, meta = {}) {
   const r = reward && typeof reward === 'object' ? reward : {};
   const diamonds = Math.floor(Number(r.diamonds) || 0);
   const gold = Math.floor(Number(r.gold) || 0);
@@ -1523,10 +1524,70 @@ function grantActivityReward(id, reward) {
   }
   if (tickets > 0) {
     const p = profile(id);
-    p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + Math.min(20, tickets));
+    const w = Gift.walletOf(id);
+    const amount = Math.min(20, tickets);
+    const before = Number(w.freeGiftTickets) || 0;
+    w.freeGiftTickets = Math.min(20, before + amount);
+    const delta = w.freeGiftTickets - before;
+    if (delta > 0) {
+      Gift.recordLedger({ uid: id, bucket: 'free_gift_ticket', delta,
+        reference: `activity:${String(meta.requestKey || '') || Date.now()}`,
+        kind: 'activity_reward' });
+      persistence.upsertWallet(id, w);
+    }
+    p.freeGiftTickets = w.freeGiftTickets;
   }
   store.saveSoon();
   return { ok: true, diamonds, gold, tickets, wallet: Gift.view(id) };
+}
+
+async function activityRewardAsync(id, operation, activityId, taskId, requestId) {
+  if (persistence.remoteAuthoritative !== true || !activityEngine
+      || typeof persistence.atomicActivityReward !== 'function') {
+    return operation === 'draw'
+      ? activityEngine.draw(id, activityId, Date.now(), requestId)
+      : activityEngine.claim(id, activityId, taskId, Date.now(), requestId);
+  }
+  const uid = String(id || ''), key = String(requestId || '').trim();
+  if (!uid || !/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { ok: false, err: '请使用新的活动请求号重试' };
+  const now = Date.now();
+  const plan = operation === 'draw'
+    ? activityEngine.planDraw(uid, activityId, now, key)
+    : activityEngine.planClaim(uid, activityId, taskId, now, key);
+  if (!plan || !plan.ok) return plan || { ok: false, err: '活动操作失败' };
+  if (plan.replay) return plan.response;
+  const activityRequestKey = String(plan.requestKey || '').trim();
+  if (!/^[A-Za-z0-9:_-]{8,96}$/.test(activityRequestKey)) return { ok: false, err: '活动请求号过长，请重试' };
+  const result = await persistence.atomicActivityReward({
+    uid, publicId: PublicId.publicIdOf(store, uid), requestKey: activityRequestKey, operation,
+    activityId: String(activityId || ''), taskId: String(taskId || ''),
+    expectedUser: plan.expectedUser, nextUser: plan.nextUser, reward: plan.reward,
+    response: plan.response, at: now,
+  });
+  if (!result || !result.ok) return result || { ok: false, err: '活动奖励失败' };
+  const granted = result.responsePayload && result.responsePayload.granted
+    ? result.responsePayload.granted
+    : { wallet: result.wallet, gold: result.gold };
+  const response = activityEngine.commitPlan(uid, plan, granted);
+  const p = profile(uid);
+  if (Number.isFinite(Number(result.gold))) p.gold = Math.max(Number(p.gold) || 0, Number(result.gold));
+  if (result.wallet) {
+    if (typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(uid, result.wallet);
+    syncWalletProjection(uid, result.wallet, { persist: false });
+  }
+  store.saveSoon();
+  return { ...response, duplicate: !!result.duplicate };
+}
+
+function enqueueActivityMutation(uid, work) {
+  const key = String(uid || '');
+  const previous = activityMutationTails.get(key) || Promise.resolve();
+  const next = previous.then(work, work);
+  const queued = next.finally(() => {
+    if (activityMutationTails.get(key) === queued) activityMutationTails.delete(key);
+  });
+  activityMutationTails.set(key, queued);
+  return next;
 }
 function consumeFreeGift(id, count) {
   const n = Math.trunc(Number(count) || 0), p = profile(id);
@@ -2076,16 +2137,23 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       }
       case 'activity_claim': {
         if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
-        const r = activityEngine.claim(s.id, String(m.activityId || ''), String(m.taskId || ''), Date.now(), m.requestId);
-        send(r.err ? { t: 'err', code: 'activity_claim_failed', msg: r.err }
-          : { t: 'activity_claim_ok', activityId: m.activityId, taskId: m.taskId, ...r });
+        const work = () => activityRewardAsync(s.id, 'claim', String(m.activityId || ''),
+          String(m.taskId || ''), m.requestId)
+          .then(r => send(r.err ? { t: 'err', code: 'activity_claim_failed', msg: r.err }
+            : { t: 'activity_claim_ok', activityId: m.activityId, taskId: m.taskId, ...r }))
+          .catch(() => send({ t: 'err', code: 'activity_claim_failed', msg: '活动奖励失败，请稍后重试' }));
+        if (persistence.remoteAuthoritative === true) enqueueActivityMutation(s.id, work);
+        else work();
         return true;
       }
       case 'activity_draw': {
         if (!activityEngine) { send({ t: 'err', msg: '活动服务暂不可用' }); return true; }
-        const r = activityEngine.draw(s.id, String(m.activityId || ''), Date.now(), m.requestId);
-        send(r.err ? { t: 'err', code: 'activity_draw_failed', msg: r.err }
-          : { t: 'activity_draw_ok', activityId: m.activityId, ...r });
+        const work = () => activityRewardAsync(s.id, 'draw', String(m.activityId || ''), '', m.requestId)
+          .then(r => send(r.err ? { t: 'err', code: 'activity_draw_failed', msg: r.err }
+            : { t: 'activity_draw_ok', activityId: m.activityId, ...r }))
+          .catch(() => send({ t: 'err', code: 'activity_draw_failed', msg: '活动奖励失败，请稍后重试' }));
+        if (persistence.remoteAuthoritative === true) enqueueActivityMutation(s.id, work);
+        else work();
         return true;
       }
       case 'platform_home': { // 一次性拉全部身份数据，客户端进入即刷新

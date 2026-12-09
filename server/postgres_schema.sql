@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS km_idempotency_keys (
   actor_user_id TEXT NOT NULL REFERENCES km_users(user_id),
   request_key TEXT NOT NULL,
   response_digest TEXT NOT NULL,
+  response_payload JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (scope, actor_user_id, request_key)
 );
@@ -128,6 +129,8 @@ CREATE TABLE IF NOT EXISTS km_state_projections (
 -- 老库不会因为新增免费券或 outbox processing 状态而静默使用旧约束。
 ALTER TABLE km_wallet_accounts
   ADD COLUMN IF NOT EXISTS free_gift_tickets BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE km_idempotency_keys
+  ADD COLUMN IF NOT EXISTS response_payload JSONB;
 ALTER TABLE km_recharge_orders
   ADD COLUMN IF NOT EXISTS product_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE km_recharge_orders

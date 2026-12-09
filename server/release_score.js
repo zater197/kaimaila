@@ -72,6 +72,7 @@ const SUITES = [
   ['关系与婚礼系统', 'test_relationship_system.js'],
   ['关系拍卖冻结与同意', 'test_relation_auction.js'],
   ['资料规则', 'test_profile_rules.js'],
+  ['PostgreSQL 活动奖励事务', 'test_activity_postgres.js'],
   ['资料同步', 'test_profile_sync.js'],
   ['客服工单', 'test_ops_support.js'],
   ['管理员审核', 'test_admin_moderation.js'],

@@ -74,52 +74,77 @@ function makeActivityEngine(state = {}, options = {}) {
     return { ok: true, progress: u.progress[key], target: task.target };
   }
 
-  function claim(uid, activityId, taskId, now = Date.now(), requestId = '') {
+  function planClaim(uid, activityId, taskId, now = Date.now(), requestId = '') {
     const a = get(activityId); if (!a || a.status !== 'published' || now < a.startsAt || now > a.endsAt) return { ok: false, err: '活动不在进行中' };
     const task = a.tasks.find(x => x.id === String(taskId)); if (!task) return { ok: false, err: '任务不存在' };
     const u = user(uid); const key = a.id + ':' + task.id;
     const requestKeyValue = requestKey('claim', a.id, task.id, requestId);
     const replay = replayRequest(u, requestKeyValue);
-    if (replay) return replay;
+    if (replay) return { ok: true, replay: true, requestKey: requestKeyValue, response: replay };
     if ((u.progress[key] || 0) < task.target) return { ok: false, err: '任务尚未完成' };
     if (u.claims[key]) return { ok: false, err: '奖励已经领取' };
-    // 发放发生在服务端账本；只有账本确认成功后才写入领取记录，避免“已领取但奖励没到账”。
-    let granted = null;
-    if (grantReward) {
-      try { granted = grantReward(uid, task.reward, { activityId: a.id, taskId: task.id, at: now }); }
-      catch (e) { return { ok: false, err: '奖励发放失败，请稍后重试' }; }
-      if (granted && granted.ok === false) return { ok: false, err: granted.err || '奖励暂不可领取' };
-    }
-    u.claims[key] = { at: now, reward: task.reward };
-    const response = { ok: true, reward: task.reward, granted,
-      requestId: safeRequestId(requestId) || undefined };
-    rememberRequest(u, requestKeyValue, response);
-    return response;
+    const nextUser = clone(u);
+    nextUser.claims[key] = { at: now, reward: clone(task.reward) };
+    return { ok: true, requestKey: requestKeyValue, expectedUser: clone(u), nextUser,
+      reward: clone(task.reward), response: { ok: true, reward: clone(task.reward),
+        requestId: safeRequestId(requestId) || undefined },
+      meta: { activityId: a.id, taskId: task.id, requestKey: requestKeyValue, at: now } };
   }
 
-  function draw(uid, activityId, now = Date.now(), requestId = '') {
+  function planDraw(uid, activityId, now = Date.now(), requestId = '') {
     const a = get(activityId); if (!a || a.status !== 'published' || now < a.startsAt || now > a.endsAt) return { ok: false, err: '活动不在进行中' };
     const u = user(uid);
     const requestKeyValue = requestKey('draw', a.id, '', requestId);
     const replay = replayRequest(u, requestKeyValue);
-    if (replay) return replay;
+    if (replay) return { ok: true, replay: true, requestKey: requestKeyValue, response: replay };
     const used = u.draws.filter(x => x && x.activityId === a.id).length;
     if (used >= a.drawLimit) return { ok: false, err: '本活动抽奖次数已用完' };
     const pool = a.pool.filter(x => x.weight > 0); const total = pool.reduce((n, x) => n + x.weight, 0);
     if (!total) return { ok: false, err: '奖池为空' };
     let ticket = crypto.randomInt(total); let picked = pool[pool.length - 1];
     for (const item of pool) { if (ticket < item.weight) { picked = item; break; } ticket -= item.weight; }
+    const result = { at: now, activityId: a.id, rewardId: picked.id, reward: clone(picked.reward) };
+    const nextUser = clone(u);
+    nextUser.draws.push(result); if (nextUser.draws.length > 100) nextUser.draws.shift();
+    return { ok: true, requestKey: requestKeyValue, expectedUser: clone(u), nextUser,
+      reward: clone(picked.reward), response: { ok: true, result,
+        requestId: safeRequestId(requestId) || undefined },
+      meta: { activityId: a.id, drawId: picked.id, requestKey: requestKeyValue, at: now } };
+  }
+
+  function commitPlan(uid, plan, granted) {
+    if (!plan || !plan.ok) return plan || { ok: false, err: '活动操作无效' };
+    if (plan.replay) return plan.response;
+    const next = clone(plan.nextUser) || { progress: {}, claims: {}, draws: [], requests: {} };
+    const response = { ...(plan.response || {}), granted: granted == null ? null : clone(granted) };
+    rememberRequest(next, plan.requestKey, response);
+    state.userActivities[String(uid || '')] = next;
+    return response;
+  }
+
+  function claim(uid, activityId, taskId, now = Date.now(), requestId = '') {
+    const plan = planClaim(uid, activityId, taskId, now, requestId);
+    if (!plan.ok || plan.replay) return plan.replay ? plan.response : plan;
+    // 发放发生在服务端账本；只有账本确认成功后才写入领取记录，避免“已领取但奖励没到账”。
     let granted = null;
     if (grantReward) {
-      try { granted = grantReward(uid, picked.reward, { activityId: a.id, drawId: picked.id, at: now }); }
+      try { granted = grantReward(uid, plan.reward, plan.meta); }
       catch (e) { return { ok: false, err: '奖励发放失败，请稍后重试' }; }
       if (granted && granted.ok === false) return { ok: false, err: granted.err || '奖励暂不可领取' };
     }
-    const result = { at: now, activityId: a.id, rewardId: picked.id, reward: picked.reward, granted };
-    u.draws.push(result); if (u.draws.length > 100) u.draws.shift();
-    const response = { ok: true, result, requestId: safeRequestId(requestId) || undefined };
-    rememberRequest(u, requestKeyValue, response);
-    return response;
+    return commitPlan(uid, plan, granted);
+  }
+
+  function draw(uid, activityId, now = Date.now(), requestId = '') {
+    const plan = planDraw(uid, activityId, now, requestId);
+    if (!plan.ok || plan.replay) return plan.replay ? plan.response : plan;
+    let granted = null;
+    if (grantReward) {
+      try { granted = grantReward(uid, plan.reward, plan.meta); }
+      catch (e) { return { ok: false, err: '奖励发放失败，请稍后重试' }; }
+      if (granted && granted.ok === false) return { ok: false, err: granted.err || '奖励暂不可领取' };
+    }
+    return commitPlan(uid, plan, granted);
   }
 
   function snapshot(uid, activityId) { const a = get(activityId); return a ? { activity: a, user: user(uid) } : null; }
@@ -178,7 +203,8 @@ function makeActivityEngine(state = {}, options = {}) {
     return changes;
   }
 
-  return { state, publish, list, activeList, progress, progressEvent, claim, draw, snapshot, publicSnapshot, home };
+  return { state, publish, list, activeList, progress, progressEvent,
+    planClaim, planDraw, commitPlan, claim, draw, snapshot, publicSnapshot, home };
 }
 
 module.exports = { makeActivityEngine };

@@ -47,6 +47,7 @@ function unavailable(reason) {
     atomicAssetBuy: reject,
     atomicExchange: reject,
     atomicProfileUpdate: reject,
+    atomicActivityReward: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1340,6 +1341,128 @@ function create(pool, options = {}) {
     });
   }
 
+  // 活动任务/抽奖奖励：活动状态、金币/免费券投影、规范化钱包、不可变流水和 outbox 一次提交。
+  // activity_engine 先在服务端生成不可伪造的 nextUserActivity；这里再锁定投影并校验旧状态，
+  // 防止多连接并发领奖把同一个任务或抽奖次数发放两次。
+  async function atomicActivityReward(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const operation = text(source.operation, 16);
+    const activityId = text(source.activityId, 128);
+    const taskId = text(source.taskId, 128);
+    const expectedUser = source.expectedUser && typeof source.expectedUser === 'object' ? source.expectedUser : {};
+    const nextUser = source.nextUser && typeof source.nextUser === 'object' ? clone(source.nextUser) : null;
+    const reward = source.reward && typeof source.reward === 'object' ? source.reward : {};
+    const responseBase = source.response && typeof source.response === 'object' ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const diamonds = integer(reward.diamonds, 0);
+    const gold = integer(reward.gold, 0);
+    const tickets = integer(reward.tickets, 0);
+    if (!uid || !publicId || !requestKey || !['claim', 'draw'].includes(operation)
+      || !activityId || !nextUser || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)
+      || diamonds < 0 || diamonds > 1000000 || gold < 0 || gold > 100000000
+      || tickets < 0 || tickets > 20 || diamonds + gold + tickets <= 0) {
+      return { ok: false, err: '活动奖励事务参数无效' };
+    }
+    const idempotencyKey = `activity_reward:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const defaultActivityUser = () => ({ progress: {}, claims: {}, draws: [], requests: {} });
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.ops || typeof payload.platform.ops !== 'object') payload.platform.ops = {};
+      if (!payload.platform.ops.userActivities || typeof payload.platform.ops.userActivities !== 'object') {
+        payload.platform.ops.userActivities = {};
+      }
+      if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') payload.platform.profiles = {};
+      const currentUser = payload.platform.ops.userActivities[uid] || defaultActivityUser();
+      const currentProfile = payload.platform.profiles[uid] && typeof payload.platform.profiles[uid] === 'object'
+        ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = 'activity_reward' AND actor_user_id = $1 AND request_key = $2
+          FOR UPDATE`, [uid, requestKey]);
+      const wallet = await lockedWallet(client, uid);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          wallet: walletViewRow(wallet), gold: Math.max(0, integer(currentProfile.gold)) };
+      }
+      if (digest(currentUser) !== digest(expectedUser)) {
+        return { ok: false, err: '活动状态已变化，请刷新后重试' };
+      }
+      const current = walletViewRow(wallet);
+      const nextExpireAt = diamonds > 0
+        ? (current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000)
+        : current.expireAt;
+      const nextWallet = {
+        ...wallet,
+        diamonds: current.diamonds,
+        expirable_diamonds: current.expirable + diamonds,
+        free_gift_tickets: Math.min(20, current.freeGiftTickets + tickets),
+        expire_at: nextExpireAt,
+      };
+      const goldBalance = Math.min(999999999, Math.max(0, integer(currentProfile.gold)) + gold);
+      const granted = {
+        ok: true, diamonds, gold, tickets, goldBalance,
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + diamonds },
+      };
+      const responsePayload = { ...responseBase, granted };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ('activity_reward', $1, $2, $3, $4::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(uid + ':' + requestKey + ':' + operation, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '活动奖励幂等状态冲突，请刷新后重试' };
+      }
+      if (!nextUser.requests || typeof nextUser.requests !== 'object') nextUser.requests = {};
+      nextUser.requests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(nextUser.requests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete nextUser.requests[key]);
+      payload.platform.ops.userActivities[uid] = nextUser;
+      currentProfile.gold = goldBalance;
+      currentProfile.freeGiftTickets = granted.tickets
+        ? Math.min(20, current.freeGiftTickets + tickets) : current.freeGiftTickets;
+      await saveWallet(client, uid, nextWallet);
+      const txId = 'tx_' + hash(idempotencyKey);
+      const ledgerRows = [];
+      if (diamonds > 0) ledgerRows.push(['expirable', diamonds]);
+      if (gold > 0) ledgerRows.push(['gold', gold]);
+      if (tickets > 0) ledgerRows.push(['free_gift_ticket', tickets]);
+      for (const [bucket, delta] of ledgerRows) {
+        const reference = `${idempotencyKey}:${bucket}`;
+        await client.query(
+          `INSERT INTO km_wallet_transactions
+             (tx_id, idempotency_key, kind, source, status, occurred_at)
+           VALUES ($1, $2, 'activity_reward', 'activity_engine', 'posted', to_timestamp($3 / 1000.0))
+           ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
+        await client.query(
+          `INSERT INTO km_wallet_entries
+             (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, to_timestamp($8 / 1000.0))
+           ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
+          ['wl_' + hash(reference), txId, uid, bucket, delta, reference,
+            JSON.stringify({ activityId, taskId, operation, requestKey }), at]);
+      }
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'activity_rewarded', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`activity_reward:${uid}:${requestKey}`,
+          JSON.stringify({ uid, publicId, activityId, taskId, operation, requestKey, reward: { diamonds, gold, tickets } }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, wallet: granted.wallet, gold: goldBalance };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -1763,7 +1886,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
