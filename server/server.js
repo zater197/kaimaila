@@ -31,9 +31,16 @@ const ContentPolicy = require('./content_policy');
 const Security = require('./security_log');
 const RtcCredentials = require('./rtc_credentials');
 const ProcessLock = require('./process_lock');
+const DeploymentGuard = require('./deployment_guard');
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+const deploymentGate = DeploymentGuard.check();
+if (!deploymentGate.ok) {
+  console.error('[deployment] refused to start:', deploymentGate.detail);
+  process.exitCode = 1;
+  throw new Error(deploymentGate.code);
+}
 // AI 仅用于自动化裁判回归；产品/验收环境不允许把机器人伪装成真人凑房。
 const ENABLE_TEST_BOTS = process.env.KM_ENABLE_TEST_BOTS === '1';
 

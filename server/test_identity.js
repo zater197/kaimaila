@@ -107,13 +107,13 @@ function conn(port) {
     try { fs.unlinkSync(DATA2); } catch (_) {}
     const srv2 = spawn(process.execPath, ['server.js'], { cwd: __dirname,
       env: { ...process.env, PORT: String(PORT2), KM_DATA_FILE: DATA2,
-        KM_STRICT_UID: '0', KM_PRODUCTION: '1', SOCIAL_BOTS: '0', KM_CLOUD: '0' }, stdio: 'ignore' });
+        KM_STRICT_UID: '1', KM_PRODUCTION: '0', SOCIAL_BOTS: '0', KM_CLOUD: '0' }, stdio: 'ignore' });
     try {
       if (!await waitHealth(PORT2, srv2)) throw new Error('严格身份测试服务器启动失败');
       const e0 = conn(PORT2); await e0.ready;
       e0.ws.send(JSON.stringify({ t: 'hello', uid: 'victim02', name: '抢注者' }));
       const he0 = await e0.wait('hello_ok');
-      ok(he0 && he0.id !== 'victim02', '生产模式拒绝自选 uid 首次认领', 'got=' + (he0 && he0.id));
+      ok(he0 && he0.id !== 'victim02', '严格模式拒绝自选 uid 首次认领', 'got=' + (he0 && he0.id));
 
       const randomUid = 'u' + require('crypto').randomBytes(8).toString('hex');
       const device = 'd' + require('crypto').randomBytes(12).toString('hex');

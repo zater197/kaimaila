@@ -38,6 +38,8 @@ if ($Mode -eq 'production') { $env:KM_PRODUCTION = '1' }
 else { $env:KM_PRODUCTION = '0' }
 if (-not $env:KM_STRICT_UID) { $env:KM_STRICT_UID = '1' }
 if (-not $env:KM_TEST_ECONOMY) { $env:KM_TEST_ECONOMY = '0' }
+# 生产模式禁止继续使用本机 JSON；真正数据库适配器接入后由部署环境注入。
+if (-not $env:KM_PERSISTENCE_ADAPTER) { $env:KM_PERSISTENCE_ADAPTER = 'local_json' }
 
 function New-LocalSecret([int]$Bytes = 32) {
     $buffer = New-Object byte[] $Bytes

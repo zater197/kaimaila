@@ -5,16 +5,22 @@ const { spawn } = require('child_process');
 const WebSocket = require('ws');
 const http = require('http');
 const path = require('path');
+const net = require('net');
 
-// 4029 可能被本机代理/插件作为出站连接的临时端口占用；使用专用高位端口。
-const PORT = 44029;
-const srv = spawn('node', ['server.js'], {
-  cwd: __dirname,
-  env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_TEST_ECONOMY: '1',
-    KM_DATA_FILE: path.join(__dirname, 'data', 'test-' + PORT + '.json') },
-  stdio: 'ignore',
-});
+let PORT = 0;
+let srv = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = address && address.port;
+      probe.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+}
 function healthy() {
   return new Promise(resolve => {
     const req = http.get(`http://127.0.0.1:${PORT}/health`, res => {
@@ -61,6 +67,13 @@ class Client {
 }
 
 (async () => {
+  PORT = await freePort();
+  srv = spawn(process.execPath, ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_TEST_ECONOMY: '1',
+      KM_DATA_FILE: path.join(__dirname, 'data', 'test-' + PORT + '.json') },
+    stdio: 'ignore',
+  });
   await waitForServer();
   const c = new Client();
   await c.open('装扮验收');
@@ -96,7 +109,7 @@ class Client {
   m = await c.wait(x => x.t === 'err');
   check('服务端拒绝跨位置穿戴', !!m && m.code === 'asset_wear_failed');
 
-  c.close(); srv.kill();
+  c.close(); if (srv) srv.kill();
   console.log(`\n=== 汇总：通过 ${pass} / 失败 ${fail} ===`);
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); srv.kill(); process.exit(1); });
+})().catch(e => { console.error(e); if (srv) srv.kill(); process.exit(1); });

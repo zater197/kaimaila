@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const PhoneOtp = require('./phone_otp');
 const Provider = require('./provider_adapter');
+const DeploymentGuard = require('./deployment_guard');
 
 const ROOT = __dirname;
 const args = new Set(process.argv.slice(2));
@@ -67,6 +68,14 @@ function pathCheck(name, rawPath) {
 loadDotEnv();
 
 add('运行模式', 'OK', production ? 'production：缺配置将阻断启动' : 'local：未接入能力只警告');
+
+const persistenceGate = DeploymentGuard.check();
+add('生产持久化适配器', persistenceGate.ok ? 'OK' : production ? 'FAIL' : 'WARN',
+  persistenceGate.ok
+    ? persistenceGate.detail
+    : production
+      ? persistenceGate.detail
+      : '本机模式使用 JSON 快照；接入自有事务数据库前不得切换 production', production);
 
 const pepperMin = production ? 32 : 16;
 if (validSecret(process.env.KM_IDENTITY_PEPPER, pepperMin)) {
