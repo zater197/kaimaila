@@ -61,7 +61,7 @@ $env:KM_PG_SCHEMA_READY = '1'
 $env:KM_PG_APPLICATION_ATOMIC_FLOWS = '1'
 ```
 
-缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js`、`node .\test_ring_assets_postgres.js`、`node .\test_auction_postgres.js` 与 `node .\test_guard_postgres.js` 在无数据库环境运行；当前应分别看到 `20/20`、`9/9`、`10/10`、`10/10`、`7/7`，它们不代表真实数据库已连接。
+缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js`、`node .\test_ring_assets_postgres.js`、`node .\test_auction_postgres.js`、`node .\test_guard_postgres.js` 与 `node .\test_asset_postgres.js` 在无数据库环境运行；当前应分别看到 `20/20`、`9/9`、`10/10`、`10/10`、`7/7`、`7/7`，它们不代表真实数据库已连接。
 
 生产还必须配置安全告警通道：`KM_ALERT_WEBHOOK_URL` 必须是 HTTPS，`KM_ALERT_WEBHOOK_SECRET` 至少 32 位。达到阈值的认证失败、支付验签异常、内容安全、异常协议和快照恢复事件会异步发送 HMAC 告警；告警正文只包含事件摘要和不可逆指纹，不包含内部 UID、IP、token 或原始请求。接收端应校验 `x-kaimaila-alert-timestamp` 的时间窗和 `x-kaimaila-alert-signature`，并配置值班通知/升级策略。本机模式不配置也能运行，但只保留本地 JSONL 告警并明确 WARN。
 
