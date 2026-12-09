@@ -6,6 +6,7 @@
  */
 'use strict';
 
+const crypto = require('crypto');
 const RBAC = require('./admin_rbac');
 const Audit = require('./admin_audit');
 const Security = require('./security_log');
@@ -28,6 +29,16 @@ function clone(value) {
 
 function text(value, max = 256) {
   return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function securityAlertView(row) {
+  const out = { ...(row || {}) };
+  const subject = text(out.subject, 256);
+  delete out.bucketKey;
+  out.subject = subject
+    ? 'hash:' + crypto.createHash('sha256').update(subject, 'utf8').digest('hex').slice(0, 16)
+    : '';
+  return out;
 }
 
 function object(value) {
@@ -945,7 +956,7 @@ class OpsCenter {
     const acks = this.state.securityAlertAcks || {};
     const alerts = Security.listAlerts(limit).map(row => {
       const ack = acks[row.id];
-      return { ...row,
+      return { ...securityAlertView(row),
         acknowledged: !!ack,
         acknowledgedAt: ack ? Number(ack.at) || 0 : 0,
         acknowledgedBy: ack ? text(ack.adminId, 128) : '',
@@ -962,7 +973,7 @@ class OpsCenter {
     if (!alert) throw Object.assign(new Error('安全告警不存在或已超出可确认范围'), { code: 'SECURITY_ALERT_NOT_FOUND' });
     const acks = this.state.securityAlertAcks;
     if (acks[id]) {
-      return { ...alert, acknowledged: true, acknowledgedAt: Number(acks[id].at) || 0,
+      return { ...securityAlertView(alert), acknowledged: true, acknowledgedAt: Number(acks[id].at) || 0,
         acknowledgedBy: text(acks[id].adminId, 128), duplicate: true };
     }
     const at = Date.now();
@@ -973,7 +984,7 @@ class OpsCenter {
       target: { type: 'security_alert', id },
       metadata: { level: text(alert.level, 24), type: text(alert.type, 80), note: text(note, 240) } });
     this.persist();
-    return { ...alert, acknowledged: true, acknowledgedAt: at,
+    return { ...securityAlertView(alert), acknowledged: true, acknowledgedAt: at,
       acknowledgedBy: text(actor.adminId, 128), duplicate: false };
   }
 }
