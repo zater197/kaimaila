@@ -860,7 +860,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             ((TextView) findViewById(R.id.btnSignIn)).setText(
                     sign != null && sign.optBoolean("today") ? "已签到 ✓" : "每日签到");
             TextView diamond = findViewById(R.id.meDiamond);
-            if (diamond != null) diamond.setText("我的账户：💎 " + pm.diamonds() + " · 金币 " + pm.gold());
+            // 金币已在身份统计行单独展示；钱包标题只保留主钻石余额，避免小屏换行截断。
+            if (diamond != null) diamond.setText("我的账户：💎 " + pm.diamonds());
         } catch (Exception ignored) { }
     }
 

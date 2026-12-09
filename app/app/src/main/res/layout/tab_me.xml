@@ -279,6 +279,8 @@
                         android:text="💎 8,820"
                         android:textColor="@color/gold"
                         android:textSize="20sp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
                         android:textStyle="bold" />
                     <TextView
                         android:layout_width="wrap_content"
