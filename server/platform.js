@@ -29,6 +29,7 @@ const RelationAuction = require('./relation_auction');
 const ContentPolicy = require('./content_policy');
 const security = require('./security_log');
 const AgePolicy = require('./age_policy');
+const EventOutbox = require('./event_outbox');
 
 const P = () => store.state.platform;
 // 运营活动引擎由 server.js 注入；平台层只把已验证的业务事件推进给它。
@@ -2322,6 +2323,7 @@ events.on((type, p) => {
       // ⑤ 特殊戒指/碎片：把掉落结果挂到同一事件对象，服务器可定向回传，客户端不能伪造。
       p.ringDrop = giftRingDrop(from, to, giftId, count);
       store.saveSoon();
+      if (eventRef) EventOutbox.complete(eventRef);
     } else if (type === 'chat') {
       touchActivity(p.from, 1);
       if (p.to && p.from !== p.to) {
@@ -2342,7 +2344,10 @@ events.on((type, p) => {
       if (p.win) titleGrant(p.uid, p.game === 'wolf' ? '狼人高手' : '方块之王');
     }
   } catch (e) {
-    if (eventRef) delete P().giftEvents[eventRef];
+    if (eventRef) {
+      delete P().giftEvents[eventRef];
+      EventOutbox.fail(eventRef, e);
+    }
     const eventRefHash = eventRef
       ? crypto.createHash('sha256').update(eventRef).digest('hex').slice(0, 24) : '';
     try { security.record('gift_flywheel_handler_failed', 'critical', null, { eventRefHash }); } catch (_) {}

@@ -19,7 +19,7 @@
 
 const store = require('./store');
 const persistence = require('./persistence');
-const events = require('./events');
+const EventOutbox = require('./event_outbox');
 const PublicId = require('./public_id');
 const AgePolicy = require('./age_policy');
 
@@ -445,7 +445,7 @@ function makeHandler(rooms) {
         } catch (e) { console.error('[gift] broadcast failed:', e.message); }
         // 一次付费三重回报：投递平台事件（VIP/人气/房间经验/亲密值/活跃），
         // 由 platform.js 订阅处理；事件异常不影响已完成的扣款与广播。
-        events.emit('gift', { eventRef: `gift:${orderKey}`, from: s.id, fromName: s.name, to, giftId: gift.id,
+        EventOutbox.publish('gift', { eventRef: `gift:${orderKey}`, from: s.id, fromName: s.name, to, giftId: gift.id,
           giftName: gift.name, emoji: gift.emoji, color: gift.color,
           price: gift.price, cost, count, free: !!gift.free, receiverIncomeDiamonds, roomId: s.roomId });
         ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, cost,

@@ -88,6 +88,7 @@ const SUITES = [
   ['房间经营闭环', 'test_room_economy.js'],
   ['俄罗斯方块准备页协议', 'test_tetris_lobby.js'],
   ['安全告警外部投递', 'test_security_alert_webhook.js'],
+  ['本机事件 outbox', 'test_event_outbox.js'],
   ['婚礼仪式房协议', 'test_wedding_room.js'],
 ];
 // 记录每个套件的真实运行结果，P0 里可以断言"行为验收确实通过"，

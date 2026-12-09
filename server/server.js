@@ -330,6 +330,7 @@ const Gift = require('./gift');
 const SeatEmotion = require('./seat_emotion');
 const Recharge = require('./recharge');
 const Platform = require('./platform');
+const EventOutbox = require('./event_outbox');
 const { SocialBots } = require('./social_bots');
 const persistence = require('./persistence');
 const { OpsCenter } = require('./ops_center');
@@ -352,6 +353,12 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
       const repaired = Platform.reconcileRoomEconomy();
       if (repaired && repaired.repaired) console.log('[recovery] room economy repaired', repaired);
     } catch (e) { console.error('[recovery] room economy reconcile failed:', e.message); }
+    try {
+      const recoveredEvents = EventOutbox.recoverPending();
+      if (recoveredEvents && (recoveredEvents.resumed || recoveredEvents.uncertain)) {
+        console.log('[recovery] event outbox', recoveredEvents);
+      }
+    } catch (e) { console.error('[recovery] event outbox recovery failed:', e.message); }
     return null;
   })
   .catch(e => { console.error('[persistence] restore failed:', e.message); return null; });
