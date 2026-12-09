@@ -1337,13 +1337,42 @@ function consumeFreeGift(id, count) {
   return { ok: true, tickets: p.freeGiftTickets };
 }
 
-// 陪伴房离开时调用：joinedAt 在 server.js 计算，客户端没有可控的计时入口。
-function companionSessionEnd(uid, roomId, durationSec, peerIds) {
+// 陪伴房进度投影：只返回当前用户可见的里程信息，不返回内部 UID。
+// durationSec 只能由 server.js 用 joinedAt/重叠时长计算后传入；客户端没有直接调用入口。
+function companionStatus(uid, roomId, durationSec, peerIds) {
   const id = String(uid || '');
   const peers = Array.isArray(peerIds) ? peerIds.map(String).filter(x => x && x !== id && !x.startsWith('bot_')) : [];
   const seconds = Math.max(0, Math.min(24 * 3600, Math.floor(Number(durationSec) || 0)));
-  if (!id || !roomId || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds)
-    return { ok: true, eligible: false, seconds, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
+  if (!id || !roomId) return { ok: false, eligible: false, seconds, milestones: [], next: null };
+  const p = profile(id), day = taskDayKey();
+  // 进度投影是读操作，不因客户端刷新而改写奖励状态。
+  const claimed = (p.companionRewards && p.companionRewards[day]) || {};
+  const milestones = COMPANION_MILESTONES.map(m => ({
+    id: m.id, name: m.name, seconds: m.seconds,
+    reached: peers.length > 0 && seconds >= m.seconds,
+    claimed: !!claimed[m.id]
+  }));
+  const next = milestones.find(m => !m.claimed);
+  return {
+    ok: true,
+    eligible: peers.length > 0,
+    seconds,
+    roomId: String(roomId),
+    partner: peers.length ? PublicId.publicIdOf(store, peers[0]) : '',
+    milestones,
+    next: next ? { id: next.id, name: next.name, seconds: next.seconds,
+      remainingSeconds: Math.max(0, next.seconds - seconds) } : null
+  };
+}
+
+// 陪伴房离开/在线结算时调用：joinedAt 在 server.js 计算，客户端没有可控的计时入口。
+function companionSessionEnd(uid, roomId, durationSec, peerIds) {
+  const status = companionStatus(uid, roomId, durationSec, peerIds);
+  const id = String(uid || '');
+  const peers = Array.isArray(peerIds) ? peerIds.map(String).filter(x => x && x !== id && !x.startsWith('bot_')) : [];
+  const seconds = status.seconds;
+  if (!status.ok || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds)
+    return { ...status, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
   const p = profile(id), day = taskDayKey();
   const claimed = p.companionRewards[day] || (p.companionRewards[day] = {});
   const rewards = [];
@@ -1368,9 +1397,8 @@ function companionSessionEnd(uid, roomId, durationSec, peerIds) {
     familyTaskTick(id, 'companion', 1);
     store.saveSoon();
   }
-  return { ok: true, eligible: true, seconds, roomId: String(roomId),
-    partner: PublicId.publicIdOf(store, peers[0]), rewards,
-    next: COMPANION_MILESTONES.find(x => seconds < x.seconds)?.seconds || null };
+  const refreshed = companionStatus(id, roomId, seconds, peers);
+  return { ...refreshed, rewards };
 }
 
 // ---------------------------------------------------------------- 粉丝团
@@ -1747,7 +1775,7 @@ module.exports = {
   signDo, signReSign, tomorrowReward, chestProgress, chestClaim, taskDayKey,
   mentorAccept,
   missionsView, missionTick, missionClaim, DAILY_MISSIONS, RANDOM_MISSIONS,
-  companionSessionEnd, COMPANION_MILESTONES, freeGiftClaim, consumeFreeGift,
+  companionStatus, companionSessionEnd, COMPANION_MILESTONES, freeGiftClaim, consumeFreeGift,
   // 粉丝团
   fansJoin, fansSign, fansRank,
   // 师徒

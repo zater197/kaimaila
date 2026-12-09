@@ -94,6 +94,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private boolean seatedAtStart = false;     // 进房瞬间是否已上座（决定 ZEGO 首帧是否推流）
     private GridView gridSeatsParty;           // 聚会房下方 4×4
     private View partySeatArea, roomCenter, roomCompanionHint;
+    private TextView txtCompanionProgress;
     private android.view.ViewGroup mainSeatSlot;
     private View mainSeatView;                 // 聚会房顶部主位（1号座）
 
@@ -176,6 +177,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         roomTable = findViewById(R.id.roomTable);
         partySeatArea = findViewById(R.id.partySeatArea);
         roomCompanionHint = findViewById(R.id.roomCompanionHint);
+        txtCompanionProgress = findViewById(R.id.companionProgress);
         mainSeatSlot = (android.view.ViewGroup) findViewById(R.id.mainSeatSlot);
         relationStage = findViewById(R.id.relationStage);
         if (relationStage != null) relationStage.bind(mainSeatSlot, gridSeats, gridSeatsParty);
@@ -1616,6 +1618,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 }
                 case "companion_reward": {
+                    renderCompanionProgress(m);
                     JSONArray rewards = m.optJSONArray("rewards");
                     if (rewards != null && rewards.length() > 0) {
                         StringBuilder sb = new StringBuilder("陪伴奖励：");
@@ -1626,6 +1629,10 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                         addChat("🌙 " + sb.toString());
                         toast(sb.toString());
                     }
+                    break;
+                }
+                case "companion_status": {
+                    renderCompanionProgress(m);
                     break;
                 }
                 case "room_level": {
@@ -1838,6 +1845,25 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         } catch (Exception e) {
             android.util.Log.e("VoiceRoomMsg", "handle fail: " + m, e);
         }
+    }
+
+    /** 陪伴进度只展示服务端投影；不根据本地计时器自行推算奖励。 */
+    private void renderCompanionProgress(JSONObject m) {
+        if (txtCompanionProgress == null || !"companion".equals(roomKind)) return;
+        if (!m.optBoolean("eligible", false)) {
+            txtCompanionProgress.setText("等待另一位真实玩家进入");
+            return;
+        }
+        JSONObject next = m.optJSONObject("next");
+        if (next == null) {
+            txtCompanionProgress.setText("今日陪伴里程已完成");
+            return;
+        }
+        int remain = Math.max(0, next.optInt("remainingSeconds", 0));
+        int minutes = (remain + 59) / 60;
+        String partner = m.optString("partner", "");
+        String prefix = partner.length() > 0 ? "与 " + partner + " · " : "陪伴进行中 · ";
+        txtCompanionProgress.setText(prefix + "下一档「" + next.optString("name", "奖励") + "」还需 " + minutes + " 分钟");
     }
 
     /** 用新资料修补座位快照，避免 profile 回放时把旧头像/旧昵称又刷回去 */

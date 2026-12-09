@@ -28,6 +28,12 @@ reset('loopCompA'); reset('loopCompB');
 Date.now = () => now;
 const solo = P.companionSessionEnd('loopCompA', 'compSolo', 3600, []);
 ok(solo.ok && !solo.eligible && solo.rewards.length === 0, '单人陪伴房不发奖励');
+const progress = P.companionStatus('loopCompA', 'compRoom', 4 * 60, ['loopCompB']);
+ok(progress.ok && progress.eligible && progress.next && progress.next.id === 'companion5'
+  && progress.next.remainingSeconds === 60
+  && progress.partner && !Object.prototype.hasOwnProperty.call(progress, 'partnerUid')
+  && progress.milestones.every(x => !Object.prototype.hasOwnProperty.call(x, 'uid')),
+  '陪伴进度由服务端投影且不泄露内部身份');
 const comp = P.companionSessionEnd('loopCompA', 'compRoom', 3600, ['loopCompB']);
 ok(comp.ok && comp.eligible && comp.rewards.length === 4
   && comp.partner && !Object.prototype.hasOwnProperty.call(comp, 'partnerUid'),

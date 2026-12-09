@@ -698,11 +698,13 @@ function settleActiveCompanionRooms() {
     if (members.length < 2) continue;
     const overlapStartedAt = Math.max(...members.map(x => Number(x.joinedAt) || now));
     const seconds = Math.max(0, Math.floor((now - overlapStartedAt) / 1000));
-    if (seconds < 5 * 60) continue;
     const peers = members.map(x => String(x.id));
     for (const member of members) {
       const memberPeers = peers.filter(id => id !== String(member.id));
       try {
+        // 进度和奖励都由服务端推送；客户端只渲染，不参与计时或发放。
+        const status = Platform.companionStatus(member.id, room.id, seconds, memberPeers);
+        member.ws.send(JSON.stringify({ t: 'companion_status', ...status }));
         const reward = Platform.companionSessionEnd(member.id, room.id, seconds, memberPeers);
         if (reward && reward.rewards && reward.rewards.length) {
           member.ws.send(JSON.stringify({ t: 'companion_reward', ...reward }));

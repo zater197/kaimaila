@@ -559,6 +559,15 @@
                 android:text="点击右边空位，邀请一个人进来"
                 android:textColor="@color/faint"
                 android:textSize="@dimen/kai_micro_size" />
+            <TextView
+                android:id="@+id/companionProgress"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="等待另一位真实玩家进入"
+                android:textColor="@color/green"
+                android:textSize="@dimen/kai_micro_size"
+                android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
 
