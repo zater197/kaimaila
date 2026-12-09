@@ -69,6 +69,7 @@ const SUITES = [
   ['运营 HTTP 权限边界', 'test_ops_http.js'],
   ['钱包账本审计', 'test_wallet_audit.js'],
   ['账本迁移契约', 'test_ledger_export.js'],
+  ['账本迁移导入计划', 'test_ledger_migration_plan.js'],
   ['账本离线回放', 'test_ledger_replay.js'],
   ['统一安全案件', 'test_case_manager.js'],
   ['用户申诉闭环', 'test_appeal_manager.js'],
