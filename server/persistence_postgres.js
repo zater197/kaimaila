@@ -95,6 +95,7 @@ function unavailable(reason) {
     atomicRoomLike: reject,
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
+    atomicMentorAction: reject,
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
@@ -1996,6 +1997,161 @@ function create(pool, options = {}) {
     });
   }
 
+  // 师徒申请/接受：邀请状态、关系投影、幂等和 outbox 一次提交。
+  async function atomicMentorAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const mentorId = text(source.mentorId, 128);
+    const mentorPublicId = text(source.mentorPublicId, 128);
+    const apprenticeId = text(source.apprenticeId, 128);
+    const apprenticePublicId = text(source.apprenticePublicId, 128);
+    const action = text(source.action, 16);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedMentor = source.expectedMentor && typeof source.expectedMentor === 'object'
+      ? source.expectedMentor : null;
+    const nextMentor = source.nextMentor && typeof source.nextMentor === 'object'
+      ? clone(source.nextMentor) : null;
+    const expectedRelation = Object.prototype.hasOwnProperty.call(source, 'expectedRelation')
+      && source.expectedRelation && typeof source.expectedRelation === 'object' ? source.expectedRelation : null;
+    const nextRelation = Object.prototype.hasOwnProperty.call(source, 'nextRelation')
+      && source.nextRelation && typeof source.nextRelation === 'object' ? clone(source.nextRelation) : null;
+    const expectedGraduated = source.expectedGraduated === true;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !mentorId || !mentorPublicId || !apprenticeId || !apprenticePublicId
+      || !action || !requestKey || !expectedMentor || !nextMentor
+      || !['apply', 'accept'].includes(action)
+      || (action === 'apply' && uid !== mentorId)
+      || (action === 'accept' && uid !== apprenticeId)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '师徒事务参数无效' };
+    }
+    const scope = 'mentor_action';
+    const idempotencyKey = `${scope}:${mentorId}:${apprenticeId}:${action}:${requestKey}`;
+    const relationKey = [mentorId, apprenticeId].sort().join('|');
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const normalizeMentor = value => {
+      const record = value && typeof value === 'object' ? clone(value)
+        : { level: 0, exp: 0, apprentices: [], since: {}, accepted: {}, graduated: [] };
+      if (!Array.isArray(record.apprentices)) record.apprentices = [];
+      if (!record.since || typeof record.since !== 'object') record.since = {};
+      if (!record.accepted || typeof record.accepted !== 'object') record.accepted = {};
+      if (!Array.isArray(record.graduated)) record.graduated = [];
+      return record;
+    };
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.mentors || typeof payload.platform.mentors !== 'object') payload.platform.mentors = {};
+      if (!payload.platform.relations || typeof payload.platform.relations !== 'object') payload.platform.relations = {};
+      if (!payload.platform.mentorGraduates || typeof payload.platform.mentorGraduates !== 'object') {
+        payload.platform.mentorGraduates = {};
+      }
+      if (!payload.platform.mentorActionRequests || typeof payload.platform.mentorActionRequests !== 'object') {
+        payload.platform.mentorActionRequests = {};
+      }
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          mentor: clone(payload.platform.mentors[mentorId] || null),
+          relation: clone(payload.platform.relations[relationKey] || null) };
+      }
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const actorProfile = payload.platform.profiles && payload.platform.profiles[uid];
+      const knownMentor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[mentorId], 128) : '';
+      const knownApprentice = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[apprenticeId], 128) : '';
+      const mentorProfile = payload.platform.profiles && payload.platform.profiles[mentorId];
+      const apprenticeProfile = payload.platform.profiles && payload.platform.profiles[apprenticeId];
+      const actorProfilePublicId = actorProfile && typeof actorProfile === 'object' ? text(actorProfile.publicId, 128) : '';
+      const mentorProfilePublicId = mentorProfile && typeof mentorProfile === 'object' ? text(mentorProfile.publicId, 128) : '';
+      const apprenticeProfilePublicId = apprenticeProfile && typeof apprenticeProfile === 'object'
+        ? text(apprenticeProfile.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorProfilePublicId && actorProfilePublicId !== publicId)
+        || (knownMentor && knownMentor !== mentorPublicId) || (mentorProfilePublicId && mentorProfilePublicId !== mentorPublicId)
+        || (knownApprentice && knownApprentice !== apprenticePublicId)
+        || (apprenticeProfilePublicId && apprenticeProfilePublicId !== apprenticePublicId)) {
+        return { ok: false, err: '师徒身份映射已变化，请刷新后重试' };
+      }
+      const currentMentor = normalizeMentor(payload.platform.mentors[mentorId]);
+      const currentGraduated = !!payload.platform.mentorGraduates[apprenticeId];
+      if (digest(currentMentor) !== digest(expectedMentor) || currentGraduated !== expectedGraduated) {
+        return { ok: false, err: '师徒状态已变化，请刷新后重试' };
+      }
+      const currentRelation = payload.platform.relations[relationKey]
+        && typeof payload.platform.relations[relationKey] === 'object'
+        ? payload.platform.relations[relationKey] : null;
+      let computedMentor = null;
+      let computedRelation = currentRelation;
+      if (action === 'apply') {
+        const glory = mentorProfile && typeof mentorProfile === 'object' ? Number(mentorProfile.gloryExp) || 0 : 0;
+        const gloryLevels = [0, 30, 100, 250, 600, 1200, 2500];
+        let gloryLevel = 0;
+        for (let index = 0; index < gloryLevels.length; index++) if (glory >= gloryLevels[index]) gloryLevel = index;
+        if (gloryLevel < 2) return { ok: false, err: '荣耀等级不足，暂不能收徒' };
+        if (currentGraduated || currentMentor.graduated.includes(apprenticeId)) {
+          return { ok: false, err: '该徒弟已出师，不能重复领取奖励' };
+        }
+        for (const [otherId, record] of Object.entries(payload.platform.mentors)) {
+          if (otherId !== mentorId && record && Array.isArray(record.apprentices)
+            && record.apprentices.map(String).includes(apprenticeId)) return { ok: false, err: '该玩家已有师父' };
+        }
+        if (currentMentor.apprentices.includes(apprenticeId)) return { ok: false, err: '已经是师徒关系' };
+        if (currentMentor.apprentices.length >= 5) return { ok: false, err: '徒弟名额已满' };
+        computedMentor = clone(currentMentor);
+        computedMentor.apprentices.push(apprenticeId);
+        computedMentor.since[apprenticeId] = at;
+        computedMentor.accepted[apprenticeId] = false;
+        computedRelation = currentRelation || { a: mentorId, b: apprenticeId, score: 0, days: 0,
+          last: '', signedIn: '', giftSent: 0, giftRecv: 0 };
+        if (digest(currentRelation) !== digest(expectedRelation)) return { ok: false, err: '师徒关系状态已变化，请刷新后重试' };
+        if (digest(computedRelation) !== digest(nextRelation)) return { ok: false, err: '拜师计划已失效，请刷新后重试' };
+      } else {
+        if (!currentMentor.apprentices.includes(apprenticeId)) return { ok: false, err: '没有收到拜师邀请' };
+        if (currentMentor.accepted[apprenticeId]) return { ok: false, err: '已经同意过了' };
+        computedMentor = clone(currentMentor);
+        computedMentor.accepted[apprenticeId] = true;
+      }
+      if (digest(computedMentor) !== digest(nextMentor)) return { ok: false, err: '师徒操作计划已失效，请刷新后重试' };
+      const responsePayload = action === 'apply'
+        ? { ...responseBase, ok: true, apprentices: computedMentor.apprentices.length,
+          mentorPublicId, apprenticePublicId, requestId: requestKey }
+        : { ...responseBase, ok: true, mentor: mentorId, mentorPublicId, requestId: requestKey };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '师徒请求幂等状态冲突，请稍后重试' };
+      payload.platform.mentors[mentorId] = computedMentor;
+      if (action === 'apply') payload.platform.relations[relationKey] = computedRelation;
+      payload.platform.mentorActionRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.mentorActionRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.mentorActionRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'mentor_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`mentor:${action}:${mentorId}:${apprenticeId}:${requestKey}`,
+          JSON.stringify({ action, mentorPublicId, apprenticePublicId, requestKey }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        mentor: clone(computedMentor), relation: clone(computedRelation) };
+    });
+  }
+
   // 师徒出师：师徒状态、一次性毕业标记、限时钻、幂等、流水和 outbox 一次提交。
   async function atomicMentorComplete(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -3446,7 +3602,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'mentorActionRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2340,6 +2340,93 @@ function mentorAccept(apprenticeId, mentorId) {
   store.saveSoon();
   return { ok: true, mentor: mid };
 }
+
+function mentorActionRequestKey(action, mentorId, apprenticeId, rawRequest) {
+  const raw = String(rawRequest || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return (action === 'apply' ? 'ma_' : 'mt_') + crypto.createHash('sha256')
+    .update(`${action}|${String(mentorId)}|${String(apprenticeId)}`).digest('hex').slice(0, 40);
+}
+
+function mentorRecord(mentorId) {
+  const current = P().mentors[String(mentorId)];
+  const record = current && typeof current === 'object' ? cloneValue(current)
+    : { level: 0, exp: 0, apprentices: [], since: {}, accepted: {}, graduated: [] };
+  if (!Array.isArray(record.apprentices)) record.apprentices = [];
+  if (!record.since || typeof record.since !== 'object') record.since = {};
+  if (!record.accepted || typeof record.accepted !== 'object') record.accepted = {};
+  if (!Array.isArray(record.graduated)) record.graduated = [];
+  return record;
+}
+
+function mentorActionPlan(action, mentorId, apprenticeId, requestKey, at = Date.now()) {
+  const mid = String(mentorId || ''), aid = String(apprenticeId || ''), key = String(requestKey || '');
+  if (!mid || !aid || mid === aid || !['apply', 'accept'].includes(action) || !key) {
+    return { err: '师徒对象无效' };
+  }
+  const replay = P().mentorActionRequests && P().mentorActionRequests[key];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const expectedMentor = mentorRecord(mid), nextMentor = cloneValue(expectedMentor);
+  const relationKey = key2(mid, aid);
+  const expectedRelation = P().relations[relationKey] ? cloneValue(P().relations[relationKey]) : null;
+  let nextRelation = expectedRelation;
+  if (action === 'apply') {
+    if (levelOf(GLORY_LEVELS, profile(mid).gloryExp) < 2) return { err: '荣耀等级不足，暂不能收徒' };
+    for (const [otherId, record] of Object.entries(P().mentors || {})) {
+      if (otherId !== mid && record && Array.isArray(record.apprentices) && record.apprentices.includes(aid)) {
+        return { err: '该玩家已有师父' };
+      }
+    }
+    if (mentorGraduates()[aid] || expectedMentor.graduated.includes(aid)) return { err: '该徒弟已出师，不能重复领取奖励' };
+    if (expectedMentor.apprentices.includes(aid)) return { err: '已经是师徒关系' };
+    if (expectedMentor.apprentices.length >= 5) return { err: '徒弟名额已满' };
+    nextMentor.apprentices.push(aid);
+    nextMentor.since[aid] = Number(at);
+    nextMentor.accepted[aid] = false;
+    nextRelation = expectedRelation || { a: mid, b: aid, score: 0, days: 0, last: '', signedIn: '', giftSent: 0, giftRecv: 0 };
+  } else {
+    if (!expectedMentor.apprentices.includes(aid)) return { err: '没有收到拜师邀请' };
+    if (expectedMentor.accepted[aid]) return { err: '已经同意过了' };
+    nextMentor.accepted[aid] = true;
+  }
+  return {
+    ok: true, action, mentorId: mid, apprenticeId: aid, requestKey: key, at,
+    expectedMentor, nextMentor, expectedRelation, nextRelation,
+    expectedGraduated: !!mentorGraduates()[aid],
+    response: action === 'apply'
+      ? { ok: true, apprentices: nextMentor.apprentices.length, requestId: key }
+      : { ok: true, mentor: mid, requestId: key },
+  };
+}
+
+async function mentorActionRemote(action, mentorId, apprenticeId, rawRequest) {
+  const mid = String(mentorId || ''), aid = String(apprenticeId || '');
+  const key = mentorActionRequestKey(action, mid, aid, rawRequest);
+  const plan = mentorActionPlan(action, mid, aid, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '师徒操作失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  const actorId = action === 'apply' ? mid : aid;
+  const result = await persistence.atomicMentorAction({
+    uid: actorId, publicId: PublicId.publicIdOf(store, actorId), mentorId: mid,
+    mentorPublicId: PublicId.publicIdOf(store, mid), apprenticeId: aid,
+    apprenticePublicId: PublicId.publicIdOf(store, aid), action, requestKey: key,
+    expectedMentor: plan.expectedMentor, nextMentor: plan.nextMentor,
+    expectedRelation: plan.expectedRelation, nextRelation: plan.nextRelation,
+    expectedGraduated: plan.expectedGraduated, response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '师徒操作失败' };
+  if (result.mentor) P().mentors[mid] = cloneValue(result.mentor);
+  if (result.relation) P().relations[key2(mid, aid)] = cloneValue(result.relation);
+  if (!P().mentorActionRequests || typeof P().mentorActionRequests !== 'object') P().mentorActionRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().mentorActionRequests[key] = cloneValue(base);
+  const keys = Object.keys(P().mentorActionRequests);
+  if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(item => delete P().mentorActionRequests[item]);
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate };
+}
+
 function mentorComplete(mentorId, apprenticeId) {
   const mm = P().mentors[String(mentorId)], aid = String(apprenticeId);
   if (!mm || !Array.isArray(mm.apprentices) || !mm.apprentices.includes(aid)) return { err: '没有这个徒弟' };
@@ -3683,12 +3770,28 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'mentor_apply': {
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMentorAction === 'function') {
+          const work = () => mentorActionRemote('apply', s.id, targetUser(), m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'mentor_apply_failed', msg: r.err }
+              : { t: 'mentor_apply_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'mentor_apply_failed', msg: '拜师邀请失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+          return true;
+        }
         const r = mentorApply(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_apply_ok', ...r });
         return true;
       }
       case 'mentor_accept': {
         // 只认当前会话自己的身份，师父不能代徒弟点同意。
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMentorAction === 'function') {
+          const work = () => mentorActionRemote('accept', targetUser(), s.id, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'mentor_accept_failed', msg: r.err }
+              : { t: 'mentor_accept_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'mentor_accept_failed', msg: '确认拜师失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+          return true;
+        }
         const r = mentorAccept(s.id, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_accept_ok', ...r });
         return true;
