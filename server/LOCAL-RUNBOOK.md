@@ -12,15 +12,17 @@
 
 师徒出师在远端模式下走 `atomicMentorComplete`：服务端锁定师父关系投影与钱包，校验同意/时长/活跃度/毕业唯一性，更新师徒状态并发放限时钻，写 `mentor_completed` outbox；稳定关系请求号保证重试不重复发奖。专项 `10/10`，不代表真实 PostgreSQL 已连接。
 
-联盟扭蛋在远端模式下走 `atomicFamilySpin`：服务端生成随机奖励计划，锁定联盟任务、成员档案和钱包，校验签到人数、联盟币、奖励白名单和状态版本，提交联盟币扣除、限时钻/免费礼物券/联盟徽章、流水、幂等响应与 `family_spin_completed` outbox；Android 每次请求带客户端请求号。专项 `11/11`，不代表真实 PostgreSQL 已连接；联盟签到和任务本身仍待下一阶段原子化。
+联盟扭蛋在远端模式下走 `atomicFamilySpin`：服务端生成随机奖励计划，锁定联盟任务、成员档案和钱包，校验签到人数、联盟币、奖励白名单和状态版本，提交联盟币扣除、限时钻/免费礼物券/联盟徽章、流水、幂等响应与 `family_spin_completed` outbox；Android 每次请求带客户端请求号。专项 `11/11`，不代表真实 PostgreSQL 已连接。
 
-联盟签到在远端模式下走 `atomicFamilySign`：服务端生成当天签到计划，锁定联盟任务和用户档案，校验成员资格、重复签到、联盟币增量、个人活跃/每日任务投影和状态版本，提交幂等响应与 `family_signed` outbox；Android 每次请求带 requestId。专项 `7/7`，不代表真实 PostgreSQL 已连接；点赞/聊天/送礼触发的联盟任务进度仍需下一阶段接入。
+联盟签到在远端模式下走 `atomicFamilySign`：服务端生成当天签到计划，锁定联盟任务和用户档案，校验成员资格、重复签到、联盟币增量、个人活跃/每日任务投影和状态版本，提交幂等响应与 `family_signed` outbox；Android 每次请求带 requestId。专项 `7/7`，不代表真实 PostgreSQL 已连接。
 
 联盟点赞/聊天/送礼触发的任务进度在远端模式下走 `atomicFamilyTaskTick`：服务端只接受任务白名单和服务端生成的状态计划，按目标进度决定是否增加联盟币，写请求幂等与 `family_task_progressed` outbox；房间点赞、房间聊天和私聊事件使用内部稳定引用，重试不会重复加币。专项 `7/7`，不代表真实 PostgreSQL 已连接；陪伴房继续复用 `atomicCompanionReward`。
 
 联盟群聊发送在远端模式下走 `atomicFamilyChatSend`：平台层先执行成员资格、内容安全和速率限制，再把服务端生成的消息、联盟消息窗口、`requestKey`/`clientMessageId` 幂等和 `family_chat_sent` outbox 放进同一事务；远端 `family_chat_send` 桥接只在事务成功后回包和广播。专项 `7/7`，远端协议桥接 `8/8`，不代表真实 PostgreSQL 已连接。
 
 联盟创建/加入在远端模式下分别走 `atomicFamilyCreate` / `atomicFamilyJoin`：创建事务校验贵族资格、跨联盟唯一性并初始化任务投影；加入事务锁定目标联盟，校验成员计划、20 人上限、跨联盟唯一性和幂等；联盟编号派生包含服务端 uid，加入计划必须保持已有成员顺序；成功后才写 `family_created` / `family_joined` outbox 并回包。专项 `12/12`，远端桥接总计 `12/12`，不代表真实 PostgreSQL 已连接；真实迁移和故障演练仍未完成。
+
+联盟成员治理在远端模式下走 `atomicFamilyMemberAction`：房主可增删最多 3 名管理员，房主/管理员可踢普通成员，普通成员可离开，房主不可离开，管理员不能踢房主或其他管理员；服务端锁定联盟投影，校验公开 ID 映射、权限、成员关系和预期版本，提交成员投影、请求幂等与 `family_member_changed` outbox。Android 从成员卡进入菜单，只提交联盟 ID、动作和公开 ID，不暴露内部 UID。专项 `7/7`，本地治理专项 `12/12`，不代表真实 PostgreSQL 已连接。
 
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
