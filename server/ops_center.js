@@ -957,6 +957,22 @@ class OpsCenter {
     return result;
   }
 
+  eventOutbox(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.AUDIT_READ, { orgId: actorOrg(actor), type: 'event_outbox' });
+    const Outbox = require('./event_outbox');
+    const rows = Outbox.list({ status: text(filter.status, 32), limit: filter.limit }, this.store);
+    const counts = {};
+    for (const row of Object.values(this.store.state.platform && this.store.state.platform.eventOutbox || {})) {
+      const status = text(row && row.status, 32) || 'unknown';
+      counts[status] = (counts[status] || 0) + 1;
+    }
+    this.audit.append({ action: 'audit.event_outbox_query', actor,
+      target: { type: 'event_outbox', id: text(filter.status, 32) || 'all' },
+      result: 'success', metadata: { status: text(filter.status, 32), rowCount: rows.length, counts } });
+    this.persist();
+    return { counts, rows };
+  }
+
   auditQuery(actor, filter) {
     this._must(actor, RBAC.PERMISSIONS.AUDIT_READ, { orgId: actorOrg(actor), type: 'audit' });
     return this.audit.query(filter);

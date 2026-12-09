@@ -33,6 +33,7 @@ const ops = {
   executePrivacyRequest(actor, requestId) { return { actor: actor.adminId, requestId, status: 'EXECUTED' }; },
   walletLedger(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', rows: [] }; },
   walletAudit(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', ok: true, issues: [] }; },
+  eventOutbox(actor, filter) { return { actor: actor.adminId, status: filter.status || '', counts: {}, rows: [] }; },
   securityAlerts(actor) { return { actor: actor.adminId, alerts: [{ id: 'sa-1', acknowledged: false }] }; },
   acknowledgeSecurityAlert(actor, alertId, note) { return { actor: actor.adminId, alertId, note, acknowledged: true }; },
   listCases(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
@@ -121,6 +122,10 @@ function request(port, path, token, options = {}) {
     assert.strictEqual(financeAudit.status, 200);
     assert.strictEqual(financeAudit.json.data.actor, 'finance-01');
     assert.strictEqual(financeAudit.json.data.publicId, '4016');
+    const outbox = await request(port, '/ops/audit/event-outbox?status=uncertain&limit=10', 'auditor-secret');
+    assert.strictEqual(outbox.status, 200);
+    assert.strictEqual(outbox.json.data.actor, 'auditor-01');
+    assert.strictEqual(outbox.json.data.status, 'uncertain');
     const alerts = await request(port, '/ops/security/alerts?limit=10', 'auditor-secret');
     assert.strictEqual(alerts.status, 200);
     assert.strictEqual(alerts.json.data.actor, 'auditor-01');

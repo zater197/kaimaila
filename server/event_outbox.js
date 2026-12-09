@@ -24,8 +24,8 @@ function digest(value) {
     .digest('hex').slice(0, 24);
 }
 
-function platform() {
-  const store = storeRef();
+function platform(targetStore = null) {
+  const store = targetStore || storeRef();
   const p = store.state.platform || (store.state.platform = {});
   if (!p.eventOutbox || typeof p.eventOutbox !== 'object' || Array.isArray(p.eventOutbox)) {
     p.eventOutbox = {};
@@ -174,10 +174,10 @@ function recoverPending() {
   return { ok: true, resumed, uncertain };
 }
 
-function list(filter = {}) {
+function list(filter = {}, targetStore = null) {
   const status = text(filter.status, 32);
   const limit = Math.max(1, Math.min(500, Math.trunc(Number(filter.limit) || 100)));
-  return Object.values(platform().eventOutbox)
+  return Object.values(platform(targetStore).eventOutbox)
     .filter(row => row && (!status || row.status === status))
     .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
     .slice(0, limit)

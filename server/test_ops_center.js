@@ -18,6 +18,14 @@ const store = { state: { platform: {}, users: { u2: { createdAt: 1, name: 'æµ‹è¯
   saveSoon() {}, notify(to, kind, data) { sentNotifications.push({ to, kind, data }); } };
 const root = { adminId: 'root', roles: ['super_admin'], global: true };
 const ops = new OpsCenter(store);
+store.state.platform.eventOutbox = {
+  pending_ref: { eventRefHash: 'hash-pending', type: 'gift', status: 'uncertain', attempts: 1, createdAt: 1, updatedAt: 2 },
+};
+const outboxView = ops.eventOutbox(root, { status: 'uncertain' });
+assert.strictEqual(outboxView.counts.uncertain, 1);
+assert.strictEqual(outboxView.rows.length, 1);
+assert.strictEqual(outboxView.rows[0].eventRefHash, 'hash-pending');
+assert.ok(ops.auditQuery(root, { action: 'audit.event_outbox_query' }).length >= 1);
 Security.record('case_sla_breached', 'critical', null, { caseId: 'case_alert_1', sourceType: 'report', priority: 'HIGH' });
 const securityAlert = ops.securityAlerts(root).alerts.find(row => row.type === 'case_sla_breached');
 assert.ok(securityAlert && securityAlert.id);
