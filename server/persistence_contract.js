@@ -54,6 +54,7 @@ const REQUIRED_METHODS = [
   'atomicRedPacketOpen',
   'atomicMentorAction',
   'atomicFanAction',
+  'atomicSocialRelationAction',
   'atomicMentorComplete',
   'atomicFamilyCreate',
   'atomicFamilyJoin',

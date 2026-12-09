@@ -97,6 +97,7 @@ function unavailable(reason) {
     atomicRedPacketOpen: reject,
     atomicMentorAction: reject,
     atomicFanAction: reject,
+    atomicSocialRelationAction: reject,
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
@@ -1843,7 +1844,6 @@ function create(pool, options = {}) {
       return out;
     };
     return transaction(async client => {
-      await ensureUser(client, uid, publicId);
       const payload = await lockedAppProjection(client);
       if (!payload.platform.fans || typeof payload.platform.fans !== 'object') payload.platform.fans = {};
       if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') payload.platform.profiles = {};
@@ -1855,6 +1855,15 @@ function create(pool, options = {}) {
       const currentFan = roomFans[uid] && typeof roomFans[uid] === 'object' ? roomFans[uid] : null;
       const currentProfile = payload.platform.profiles[uid] && typeof payload.platform.profiles[uid] === 'object'
         ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const actorProfile = currentProfile;
+      const actorProfilePublicId = actorProfile && typeof actorProfile === 'object'
+        ? text(actorProfile.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorProfilePublicId && actorProfilePublicId !== publicId)) {
+        return { ok: false, err: '粉丝团身份映射已变化，请刷新后重试' };
+      }
+      await ensureUser(client, uid, publicId);
       const already = await client.query(
         `SELECT response_payload FROM km_idempotency_keys
           WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
@@ -1864,14 +1873,6 @@ function create(pool, options = {}) {
           ? already.rows[0].response_payload : responseBase;
         return { ok: true, duplicate: true, responsePayload: clone(stored),
           fan: clone(currentFan), profile: action === 'sign' ? clone(currentProfile) : null };
-      }
-      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
-        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
-      const actorProfile = currentProfile;
-      const actorProfilePublicId = actorProfile && typeof actorProfile === 'object'
-        ? text(actorProfile.publicId, 128) : '';
-      if ((knownActor && knownActor !== publicId) || (actorProfilePublicId && actorProfilePublicId !== publicId)) {
-        return { ok: false, err: '粉丝团身份映射已变化，请刷新后重试' };
       }
       if (digest(currentFan ? normalizeFan(currentFan) : null) !== digest(expectedFan ? normalizeFan(expectedFan) : null)) {
         return { ok: false, err: '粉丝团状态已变化，请刷新后重试' };
@@ -1927,6 +1928,117 @@ function create(pool, options = {}) {
       await saveLockedAppProjection(client, payload);
       return { ok: true, duplicate: false, responsePayload,
         fan: clone(calculatedFan), profile: action === 'sign' ? clone(calculatedProfile) : null };
+    });
+  }
+
+  // 关注/取关/拉黑/解除拉黑：关系投影、幂等、公开身份和 outbox 一次提交。
+  // block 会同时撤销双方关注，避免“已拉黑但仍是好友”的半状态。
+  async function atomicSocialRelationAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const targetUid = text(source.targetUid, 128);
+    const targetPublicId = text(source.targetPublicId, 128);
+    const action = text(source.action, 16);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedRelation = source.expectedRelation && typeof source.expectedRelation === 'object'
+      ? source.expectedRelation : null;
+    const nextRelation = source.nextRelation && typeof source.nextRelation === 'object'
+      ? clone(source.nextRelation) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !targetUid || !targetPublicId || uid === targetUid
+      || !['follow', 'unfollow', 'block', 'unblock'].includes(action)
+      || !requestKey || !expectedRelation || !nextRelation
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '社交关系事务参数无效' };
+    }
+    const scope = 'social_relation';
+    const idempotencyKey = `${scope}:${uid}:${targetUid}:${action}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const list = value => [...new Set(Array.isArray(value) ? value.map(x => String(x)).filter(Boolean) : [])];
+    const relationView = (follows, blocks) => ({
+      actorFollowing: list(follows[uid]),
+      targetFollowing: list(follows[targetUid]),
+      actorBlocks: list(blocks[uid]),
+      targetBlocks: list(blocks[targetUid]),
+    });
+    const remove = (items, value) => list(items).filter(x => x !== String(value));
+    const add = (items, value) => list(items).includes(String(value))
+      ? list(items) : [...list(items), String(value)];
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      if (!payload.follows || typeof payload.follows !== 'object') payload.follows = {};
+      if (!payload.blocks || typeof payload.blocks !== 'object') payload.blocks = {};
+      if (!payload.platform || typeof payload.platform !== 'object') payload.platform = {};
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const knownTarget = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[targetUid], 128) : '';
+      const actorUser = payload.users && payload.users[uid];
+      const targetUser = payload.users && payload.users[targetUid];
+      const actorStoredId = actorUser && typeof actorUser === 'object' ? text(actorUser.publicId, 128) : '';
+      const targetStoredId = targetUser && typeof targetUser === 'object' ? text(targetUser.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorStoredId && actorStoredId !== publicId)
+        || (knownTarget && knownTarget !== targetPublicId) || (targetStoredId && targetStoredId !== targetPublicId)) {
+        return { ok: false, err: '社交关系身份映射已变化，请刷新后重试' };
+      }
+      // 先完成公开身份校验，再写入用户行；伪造公开号不能留下 upsert 副作用。
+      await ensureUser(client, uid, publicId);
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        const current = relationView(payload.follows, payload.blocks);
+        return { ok: true, duplicate: true, responsePayload: clone(stored), relation: current };
+      }
+      const current = relationView(payload.follows, payload.blocks);
+      if (digest(current) !== digest(expectedRelation)) {
+        return { ok: false, err: '社交关系状态已变化，请刷新后重试' };
+      }
+      if (action === 'follow' && (current.actorBlocks.includes(targetUid) || current.targetBlocks.includes(uid))) {
+        return { ok: false, err: '该用户暂时不可操作' };
+      }
+      const calculated = clone(current);
+      if (action === 'follow') calculated.actorFollowing = add(calculated.actorFollowing, targetUid);
+      if (action === 'unfollow') calculated.actorFollowing = remove(calculated.actorFollowing, targetUid);
+      if (action === 'block') {
+        calculated.actorBlocks = add(calculated.actorBlocks, targetUid);
+        calculated.actorFollowing = remove(calculated.actorFollowing, targetUid);
+        calculated.targetFollowing = remove(calculated.targetFollowing, uid);
+      }
+      if (action === 'unblock') calculated.actorBlocks = remove(calculated.actorBlocks, targetUid);
+      if (digest(calculated) !== digest(nextRelation)) {
+        return { ok: false, err: '社交关系操作计划已失效，请刷新后重试' };
+      }
+      const responsePayload = { ...responseBase, ok: true, action, targetPublicId,
+        following: calculated.actorFollowing.includes(targetUid), blocked: calculated.actorBlocks.includes(targetUid),
+        requestId: requestKey };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '社交关系请求幂等状态冲突，请稍后重试' };
+      payload.follows[uid] = calculated.actorFollowing;
+      payload.follows[targetUid] = calculated.targetFollowing;
+      payload.blocks[uid] = calculated.actorBlocks;
+      payload.blocks[targetUid] = calculated.targetBlocks;
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'social_relation_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`social_relation:${action}:${uid}:${targetUid}:${requestKey}`,
+          JSON.stringify({ action, publicId, targetPublicId, requestKey }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, relation: calculated };
     });
   }
 
@@ -3749,7 +3861,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

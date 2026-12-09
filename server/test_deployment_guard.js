@@ -30,7 +30,7 @@ try {
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
     atomicRechargeCreate() {}, atomicRechargeCredit() {}, atomicRechargeRefund() {}, getRechargeOrder() {},
     atomicRingBind() {}, atomicRingUpgrade() {},
-    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {}, atomicExchange() {}, atomicProfileUpdate() {}, atomicActivityReward() {}, atomicDailyReward() {}, atomicCompanionReward() {}, atomicRoomLike() {}, atomicRoomLikeChestClaim() {}, atomicRedPacketOpen() {}, atomicMentorAction() {}, atomicFanAction() {}, atomicMentorComplete() {}, atomicFamilyCreate() {}, atomicFamilyJoin() {}, atomicFamilyMemberAction() {}, atomicRelationshipAction() {}, atomicWeddingAction() {}, atomicFamilySign() {}, atomicFamilyTaskTick() {}, atomicFamilyChatSend() {}, atomicFamilySpin() {},
+    atomicRingDrop() {}, atomicAuctionBid() {}, atomicAuctionCancel() {}, atomicAuctionSettle() {}, atomicGuardSet() {}, atomicNobleOpen() {}, atomicAssetBuy() {}, atomicExchange() {}, atomicProfileUpdate() {}, atomicActivityReward() {}, atomicDailyReward() {}, atomicCompanionReward() {}, atomicRoomLike() {}, atomicRoomLikeChestClaim() {}, atomicRedPacketOpen() {}, atomicMentorAction() {}, atomicFanAction() {}, atomicSocialRelationAction() {}, atomicMentorComplete() {}, atomicFamilyCreate() {}, atomicFamilyJoin() {}, atomicFamilyMemberAction() {}, atomicRelationshipAction() {}, atomicWeddingAction() {}, atomicFamilySign() {}, atomicFamilyTaskTick() {}, atomicFamilyChatSend() {}, atomicFamilySpin() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);

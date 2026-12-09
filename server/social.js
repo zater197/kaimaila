@@ -34,6 +34,7 @@ const WRITE_LIMITS = {
 };
 /** 离线私聊队列：对方不在线时暂存，上线后补投，避免消息凭空消失 */
 const offlineDm = new Map(); // toUid -> [{payload, ack}]
+const relationMutationTails = new Map();
 function queueOffline(to, payload) {
   if (!offlineDm.has(to)) offlineDm.set(to, []);
   const q = offlineDm.get(to);
@@ -568,6 +569,92 @@ function relationshipHub(viewerId, sessions, bots) {
   };
 }
 
+function relationCopy(value) {
+  try { return JSON.parse(JSON.stringify(value == null ? null : value)); } catch (_) { return null; }
+}
+function socialRelationRequestKey(action, uid, targetUid, rawRequest) {
+  const raw = String(rawRequest || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'sr_' + crypto.createHash('sha256')
+    .update(`${String(action)}|${String(uid)}|${String(targetUid)}`).digest('hex').slice(0, 40);
+}
+function socialRelationSnapshot(uid, targetUid) {
+  const follows = store.state.follows || {}, blocks = store.state.blocks || {};
+  const list = value => [...new Set(Array.isArray(value) ? value.map(x => String(x)).filter(Boolean) : [])];
+  return {
+    actorFollowing: list(follows[String(uid)]),
+    targetFollowing: list(follows[String(targetUid)]),
+    actorBlocks: list(blocks[String(uid)]),
+    targetBlocks: list(blocks[String(targetUid)]),
+  };
+}
+function socialRelationPlan(action, uid, targetUid, targetPublicId, requestKey, at = Date.now()) {
+  const actor = String(uid || ''), target = String(targetUid || '');
+  if (!actor || !target || actor === target || !['follow', 'unfollow', 'block', 'unblock'].includes(action)) {
+    return { err: '社交关系对象无效' };
+  }
+  const expectedRelation = socialRelationSnapshot(actor, target);
+  if (action === 'follow' && (expectedRelation.actorBlocks.includes(target) || expectedRelation.targetBlocks.includes(actor))) {
+    return { err: '该用户暂时不可操作' };
+  }
+  const nextRelation = relationCopy(expectedRelation);
+  const remove = (items, value) => items.filter(x => x !== String(value));
+  const add = (items, value) => items.includes(String(value)) ? items : [...items, String(value)];
+  if (action === 'follow') nextRelation.actorFollowing = add(nextRelation.actorFollowing, target);
+  if (action === 'unfollow') nextRelation.actorFollowing = remove(nextRelation.actorFollowing, target);
+  if (action === 'block') {
+    nextRelation.actorBlocks = add(nextRelation.actorBlocks, target);
+    nextRelation.actorFollowing = remove(nextRelation.actorFollowing, target);
+    nextRelation.targetFollowing = remove(nextRelation.targetFollowing, actor);
+  }
+  if (action === 'unblock') nextRelation.actorBlocks = remove(nextRelation.actorBlocks, target);
+  return { ok: true, action, uid: actor, targetUid: target, targetPublicId: String(targetPublicId || ''),
+    requestKey, at, expectedRelation, nextRelation,
+    response: { ok: true, action, targetPublicId: String(targetPublicId || ''), requestId: requestKey } };
+}
+function applySocialRelationProjection(uid, targetUid, relation) {
+  if (!relation || typeof relation !== 'object') return;
+  if (!store.state.follows || typeof store.state.follows !== 'object') store.state.follows = {};
+  if (!store.state.blocks || typeof store.state.blocks !== 'object') store.state.blocks = {};
+  store.state.follows[String(uid)] = Array.isArray(relation.actorFollowing) ? relation.actorFollowing.slice() : [];
+  store.state.follows[String(targetUid)] = Array.isArray(relation.targetFollowing) ? relation.targetFollowing.slice() : [];
+  store.state.blocks[String(uid)] = Array.isArray(relation.actorBlocks) ? relation.actorBlocks.slice() : [];
+  store.state.blocks[String(targetUid)] = Array.isArray(relation.targetBlocks) ? relation.targetBlocks.slice() : [];
+}
+async function socialRelationRemote(action, uid, targetUid, targetPublicId, rawRequest) {
+  const actor = String(uid || ''), target = String(targetUid || '');
+  const key = socialRelationRequestKey(action, actor, target, rawRequest);
+  const plan = socialRelationPlan(action, actor, target, targetPublicId, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '社交关系操作失败' };
+  const result = await persistence.atomicSocialRelationAction({
+    uid: actor, publicId: publicActorId(actor), targetUid: target, targetPublicId: plan.targetPublicId,
+    action, requestKey: key, expectedRelation: plan.expectedRelation, nextRelation: plan.nextRelation,
+    response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '社交关系操作失败' };
+  applySocialRelationProjection(actor, target, result.relation || plan.nextRelation);
+  if (!store.state.platform.socialRelationRequests || typeof store.state.platform.socialRelationRequests !== 'object') {
+    store.state.platform.socialRelationRequests = {};
+  }
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  store.state.platform.socialRelationRequests[key] = relationCopy(base);
+  const keys = Object.keys(store.state.platform.socialRelationRequests);
+  if (keys.length > 200) keys.slice(0, keys.length - 200)
+    .forEach(item => delete store.state.platform.socialRelationRequests[item]);
+  return { ...base, duplicate: !!result.duplicate };
+}
+function enqueueRelationMutation(uid, work) {
+  const key = String(uid || '');
+  const previous = relationMutationTails.get(key) || Promise.resolve();
+  const next = previous.then(work, work);
+  const queued = next.finally(() => {
+    if (relationMutationTails.get(key) === queued) relationMutationTails.delete(key);
+  });
+  relationMutationTails.set(key, queued);
+  return next;
+}
+
 /** 注册协议处理器。返回 true 表示已处理 */
 function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
   const notifyProfile = (id, name, avatar) => {
@@ -805,18 +892,33 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
           ws.send(JSON.stringify({ t: 'err', msg: '对方当前不在线' }));
           return true;
         }
-        if (isFollow) store.follow(s.id, to); else store.unfollow(s.id, to);
-        if (isFollow) store.notify(to, 'follow', { fromPublicId: publicActorId(s.id), fromName: s.name,
-          fromAvatar: avatarOf(s.id) });
-        ws.send(JSON.stringify({ t: 'follow_ok', toPublicId: publicActorId(to), name: bot ? bot.name : (tgt ? tgt.name : '玩家'),
-          follow: isFollow, stats: store.statsFor(s.id) }));
-        if (tgt && tgt.ws.readyState === 1) {
-          tgt.ws.send(JSON.stringify({ t: isFollow ? 'follow' : 'unfollow',
-            fromPublicId: publicActorId(s.id), fromName: s.name, fromAvatar: avatarOf(s.id),
-            targetPublicId: publicActorId(to), at: Date.now() }));
+        const targetPublicId = publicActorId(to);
+        const finish = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'social_relation_failed', msg: result && result.err || '关系操作失败，请稍后重试' }));
+            return;
+          }
+          if (isFollow) store.notify(to, 'follow', { fromPublicId: publicActorId(s.id), fromName: s.name,
+            fromAvatar: avatarOf(s.id) });
+          ws.send(JSON.stringify({ t: 'follow_ok', toPublicId: targetPublicId,
+            name: bot ? bot.name : (tgt ? tgt.name : '玩家'), follow: isFollow, stats: store.statsFor(s.id),
+            duplicate: !!result.duplicate }));
+          if (tgt && tgt.ws.readyState === 1) {
+            tgt.ws.send(JSON.stringify({ t: isFollow ? 'follow' : 'unfollow',
+              fromPublicId: publicActorId(s.id), fromName: s.name, fromAvatar: avatarOf(s.id),
+              targetPublicId, at: Date.now() }));
+          }
+          if (isFollow && bot && bots) bots.onFollow(s, to);
+          pushUserLists(sessions, bots);
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicSocialRelationAction === 'function') {
+          enqueueRelationMutation(s.id, () => socialRelationRemote(isFollow ? 'follow' : 'unfollow', s.id, to,
+            targetPublicId, m.requestId || m.clientOrderId).then(finish)
+            .catch(() => finish({ err: '关系操作失败，请稍后重试' })));
+        } else {
+          if (isFollow) store.follow(s.id, to); else store.unfollow(s.id, to);
+          finish({ ok: true });
         }
-        if (isFollow && bot && bots) bots.onFollow(s, to);
-        pushUserLists(sessions, bots);
         return true;
       }
       case 'block':
@@ -829,15 +931,29 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         }
         if (!to || to === s.id) return true;
         const on = m.t === 'block';
-        if (on) store.block(s.id, to); else store.unblock(s.id, to);
-        ws.send(JSON.stringify({ t: 'block_ok', toPublicId: publicActorId(to), blocked: on }));
-        security.record(on ? 'user_block' : 'user_unblock', 'info', ws, { uid: s.id, target: to });
-        if (on) {
-          // 屏蔽后立即撤销单向关注，防止被屏蔽者继续出现在关系推荐里。
-          store.unfollow(s.id, to);
-          store.unfollow(to, s.id);
+        const targetPublicId = publicActorId(to);
+        const finish = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'social_relation_failed', msg: result && result.err || '关系操作失败，请稍后重试' }));
+            return;
+          }
+          ws.send(JSON.stringify({ t: 'block_ok', toPublicId: targetPublicId, blocked: on, duplicate: !!result.duplicate }));
+          security.record(on ? 'user_block' : 'user_unblock', 'info', ws, { uid: s.id, target: to });
+          pushUserLists(sessions, bots);
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicSocialRelationAction === 'function') {
+          enqueueRelationMutation(s.id, () => socialRelationRemote(on ? 'block' : 'unblock', s.id, to,
+            targetPublicId, m.requestId || m.clientOrderId).then(finish)
+            .catch(() => finish({ err: '关系操作失败，请稍后重试' })));
+        } else {
+          if (on) store.block(s.id, to); else store.unblock(s.id, to);
+          if (on) {
+            // 屏蔽后立即撤销单向关注，防止被屏蔽者继续出现在关系推荐里。
+            store.unfollow(s.id, to);
+            store.unfollow(to, s.id);
+          }
+          finish({ ok: true });
         }
-        pushUserLists(sessions, bots);
         return true;
       }
       case 'report': {
