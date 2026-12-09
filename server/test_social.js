@@ -118,7 +118,7 @@ class Client {
   check('评论作者只返回公开开麦号', !!commented && !!commented.comments[0].fromPublicId
       && !Object.prototype.hasOwnProperty.call(commented.comments[0], 'from'));
 
-  b.send({ t: 'moment_report', id: mine.id, reason: '骚扰辱骂' });
+  b.send({ t: 'moment_report', id: mine.id, reason: '骚扰辱骂', requestId: 'moment-report-1' });
   const reportAck = await b.wait(m => m.t === 'report_ok' && m.momentId === mine.id);
   check('动态举报回包绑定动态且有审核编号', !!reportAck && !!reportAck.reportId
       && reportAck.momentId === mine.id);
@@ -126,6 +126,10 @@ class Client {
       && !Object.prototype.hasOwnProperty.call(reportAck, 'from')
       && !Object.prototype.hasOwnProperty.call(reportAck, 'to')
       && !Object.prototype.hasOwnProperty.call(reportAck, 'text'));
+  b.send({ t: 'moment_report', id: mine.id, reason: '骚扰辱骂', requestId: 'moment-report-1' });
+  const duplicateReport = await b.wait(m => m.t === 'report_ok' && m.momentId === mine.id);
+  check('重复举报请求幂等', !!duplicateReport && duplicateReport.duplicate === true
+      && duplicateReport.reportId === reportAck.reportId);
 
   b.send({ t: 'block', to: a.id });
   const blockAck = await b.wait(m => m.t === 'block_ok');

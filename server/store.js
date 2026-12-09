@@ -281,6 +281,13 @@ function isBlocked(from, to) {
 
 function addReport(from, to, reason, context, extra) {
   const meta = extra && typeof extra === 'object' ? extra : {};
+  const requestId = /^[A-Za-z0-9:_-]{8,96}$/.test(String(meta.requestId || '').trim())
+    ? String(meta.requestId).trim() : '';
+  if (requestId) {
+    const duplicate = state.reports.find(row => row && String(row.from || '') === String(from || '')
+      && row.requestId === requestId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+  }
   const rec = { reportId: 'r_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex'),
     from: String(from || ''), to: String(to || ''),
     reason: String(reason || '其他').slice(0, 80),
@@ -290,6 +297,7 @@ function addReport(from, to, reason, context, extra) {
      category: String(meta.category || '').slice(0, 64),
      source: String(meta.source || '').slice(0, 64),
      risk: String(meta.risk || '').slice(0, 32),
+    requestId,
     assignedTo: '', reviewedAt: 0, reviewedBy: '', decision: '', action: '', note: '' };
   state.reports.push(rec);
   if (state.reports.length > 2000) state.reports.splice(0, state.reports.length - 2000);

@@ -1590,6 +1590,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 o.put("category", values[Math.max(0, category.getSelectedItemPosition())]);
                 o.put("subject", title);
                 o.put("description", body);
+                o.put("requestId", "support_" + java.util.UUID.randomUUID().toString().replace("-", ""));
                 if (Net.get().send(o)) { dialog.dismiss(); toast("正在提交工单…"); }
                 else toast("服务器未连接");
             } catch (Exception ignored) { toast("提交失败，请稍后再试"); }
@@ -1708,6 +1709,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                         o.put("t", "moment_report");
                         o.put("id", momentId);
                         o.put("reason", reasons[which]);
+                        o.put("requestId", "moment_report_" + java.util.UUID.randomUUID().toString().replace("-", ""));
                         Net.get().send(o);
                     } catch (Exception ignored) { }
                 })

@@ -795,6 +795,7 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         store.addReport(s.id, to, reason, context, {
           roomId: s.roomId || '',
           orgId: process.env.KM_ORG_ID || 'kaimaila',
+          requestId: m.requestId,
         });
         security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
         ws.send(JSON.stringify({ t: 'report_ok', toPublicId: publicActorId(to), msg: '举报已提交，平台会进行核查' }));
@@ -868,13 +869,14 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
           roomId: s.roomId || '',
           orgId: process.env.KM_ORG_ID || 'kaimaila',
           category: 'moment', source: 'user_report', risk: 'review',
+          requestId: m.requestId,
         });
         security.record('moment_report', 'warn', ws, {
           uid: s.id, target: `moment:${mo.id}`, reportId: rec.reportId,
           category: safeReason,
         });
         ws.send(JSON.stringify({ t: 'report_ok', momentId: mo.id,
-          reportId: rec.reportId, msg: '举报已提交，平台会进行核查' }));
+          reportId: rec.reportId, duplicate: !!rec.duplicate, msg: '举报已提交，平台会进行核查' }));
         return true;
       }
       default: return false;

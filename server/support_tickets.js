@@ -28,6 +28,11 @@ function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
+function requestId(value) {
+  const id = text(value, 96);
+  return /^[A-Za-z0-9:_-]{8,96}$/.test(id) ? id : '';
+}
+
 function ticketId() {
   if (typeof crypto.randomUUID === 'function') return `ticket_${crypto.randomUUID()}`;
   return `ticket_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
@@ -97,6 +102,12 @@ class SupportTickets {
     if (!CATEGORIES.has(category)) throw Object.assign(new Error('工单类别无效'), { code: 'INVALID_CATEGORY' });
     const userId = text(input.userId, 128);
     if (!userId) throw Object.assign(new Error('缺少用户'), { code: 'INVALID_USER' });
+    const clientRequestId = requestId(input.requestId);
+    if (clientRequestId) {
+      const duplicate = this.rows.find(row => row && row.userId === userId
+        && row.requestId === clientRequestId);
+      if (duplicate) return { ...clone(duplicate), duplicate: true };
+    }
     const ticket = {
       ticketId: ticketId(),
       tenantId: text(input.tenantId, 128) || 'kaimaila',
@@ -113,6 +124,7 @@ class SupportTickets {
       updatedAt: now,
       resolvedAt: 0,
       closedAt: 0,
+      requestId: clientRequestId,
     };
     this.rows.push(ticket);
     if (this.rows.length > 5000) this.rows.splice(0, this.rows.length - 5000);

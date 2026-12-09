@@ -1189,7 +1189,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 .setTitle("举报房间")
                 .setSingleChoiceItems(reasons, -1, (d, which) -> {
                     JSONObject o = new JSONObject();
-                    try { o.put("reason", reasons[which]); o.put("context", "房间 " + roomId + " · " + roomName); }
+                    try { o.put("reason", reasons[which]); o.put("context", "房间 " + roomId + " · " + roomName);
+                        o.put("requestId", "room_report_" + java.util.UUID.randomUUID().toString().replace("-", "")); }
                     catch (Exception ignored) { return; }
                     send("room_report", o);
                     d.dismiss();

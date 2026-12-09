@@ -1211,11 +1211,12 @@ function handle(ws, s, m) {
         subject,
         description,
         priority: m.priority,
+        requestId: m.requestId,
         now,
       });
       s.lastSupportTicketAt = now;
       ws.send(JSON.stringify({ t: 'support_ticket_ok', ticketId: ticket.ticketId,
-        status: ticket.status, msg: '已提交，客服会在后台跟进' }));
+        status: ticket.status, duplicate: !!ticket.duplicate, msg: '已提交，客服会在后台跟进' }));
       break;
     }
     case 'hello': {
@@ -2091,9 +2092,10 @@ function handle(ws, s, m) {
       const reason = String(m.reason || '其他').slice(0, 80);
       const context = String(m.context || `房间 ${room.id} · ${room.name}`).slice(0, 120);
       const rec = store.addReport(s.id, `room:${room.id}`, reason, context, {
-        roomId: room.id, orgId: process.env.KM_ORG_ID || 'kaimaila', category: 'room'
+        roomId: room.id, orgId: process.env.KM_ORG_ID || 'kaimaila', category: 'room', requestId: m.requestId,
       });
-      ws.send(JSON.stringify({ t: 'room_report_ok', reportId: rec.reportId, msg: '举报已提交，平台会进入审核队列' }));
+      ws.send(JSON.stringify({ t: 'room_report_ok', reportId: rec.reportId, duplicate: !!rec.duplicate,
+        msg: '举报已提交，平台会进入审核队列' }));
       break;
     }
     // ---------------- 房主麦位管理：禁麦 / 踢人（参考 NEChatroom / sealmic 麦位管理） ----------------
