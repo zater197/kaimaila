@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2290,6 +2290,64 @@ function familySign(familyId, uid) {
   store.saveSoon();
   return familyView(f.id, user);
 }
+
+function familySignRequestKey(familyId, uid) {
+  return 'fsg_' + crypto.createHash('sha256')
+    .update(`${String(familyId)}|${String(uid)}|${taskDayKey()}`).digest('hex').slice(0, 40);
+}
+
+function familySignPlan(familyId, uid, requestKey, at = Date.now()) {
+  const id = String(familyId || ''), user = String(uid || ''), key = String(requestKey || '');
+  const platform = P(), replay = platform.familySignRequests && platform.familySignRequests[key];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const f = platform.families[id];
+  if (!f || !Array.isArray(f.members) || !f.members.includes(user)) return { err: '你不在这个联盟中' };
+  const expectedFamilyState = cloneValue(familyTaskState(id));
+  if (expectedFamilyState.signins[user]) return { err: '今天已经签到过了' };
+  const nextFamilyState = cloneValue(expectedFamilyState);
+  nextFamilyState.signins[user] = at;
+  if (!nextFamilyState.members || typeof nextFamilyState.members !== 'object') nextFamilyState.members = {};
+  const member = nextFamilyState.members[user] || (nextFamilyState.members[user] = { done: {}, claimed: {} });
+  if (!member.done || typeof member.done !== 'object') member.done = {};
+  if (!member.claimed || typeof member.claimed !== 'object') member.claimed = {};
+  const signTask = FAMILY_TASKS.find(x => x.id === 'sign');
+  member.done.sign = Math.min(signTask.target, (Number(member.done.sign) || 0) + 1);
+  if (member.done.sign >= signTask.target && !member.claimed.sign) {
+    member.claimed.sign = at;
+    nextFamilyState.coins = Math.min(999999, Number(nextFamilyState.coins || 0) + signTask.coins);
+  }
+  const expectedProfile = cloneValue(profile(user)), nextProfile = cloneValue(expectedProfile);
+  const mission = missionState(nextProfile);
+  const missionItem = missionCatalog(user, nextProfile).find(x => x.id === 'familySign');
+  if (missionItem) mission.done.familySign = Math.min(missionItem.target, (Number(mission.done.familySign) || 0) + 1);
+  touchActivityProfile(nextProfile, 2);
+  return { ok: true, at, expectedFamilyState, nextFamilyState, expectedProfile, nextProfile,
+    response: { ok: true, requestId: key } };
+}
+
+async function familySignRemote(familyId, uid, requestId) {
+  const id = String(familyId || ''), user = String(uid || ''), key = String(requestId || '').trim() || familySignRequestKey(id, user);
+  const plan = familySignPlan(id, user, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '联盟签到失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true, family: familyView(id, user) };
+  const result = await persistence.atomicFamilySign({
+    uid: user, publicId: PublicId.publicIdOf(store, user), familyId: id, requestKey: key,
+    expectedFamilyState: plan.expectedFamilyState, nextFamilyState: plan.nextFamilyState,
+    expectedProfile: plan.expectedProfile, nextProfile: plan.nextProfile,
+    response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '联盟签到失败' };
+  if (!P().familyTasks || typeof P().familyTasks !== 'object') P().familyTasks = {};
+  if (result.familyState) P().familyTasks[id] = cloneValue(result.familyState);
+  if (result.profile) P().profiles[user] = cloneValue(result.profile);
+  if (!P().familySignRequests || typeof P().familySignRequests !== 'object') P().familySignRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().familySignRequests[key] = cloneValue(base);
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate, family: familyView(id, user) };
+}
+
 function familyView(familyId, uid) {
   const f = P().families[String(familyId)], user = String(uid || '');
   if (!f) return null;
@@ -3023,8 +3081,16 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'family_sign': {
-        const r = familySign(String(m.familyId || (familyOf(s.id) || {}).id || ''), s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'family_sign_ok', family: r });
+        const familyId = String(m.familyId || (familyOf(s.id) || {}).id || '');
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilySign === 'function') {
+          const work = () => familySignRemote(familyId, s.id, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'family_sign_failed', msg: r.err } : { t: 'family_sign_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'family_sign_failed', msg: '联盟签到失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = familySign(familyId, s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'family_sign_ok', family: r });
+        }
         return true;
       }
       case 'family_spin': {

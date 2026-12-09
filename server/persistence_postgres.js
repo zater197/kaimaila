@@ -62,6 +62,7 @@ function unavailable(reason) {
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
     atomicMentorComplete: reject,
+    atomicFamilySign: reject,
     atomicFamilySpin: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
@@ -1949,6 +1950,105 @@ function create(pool, options = {}) {
     });
   }
 
+  // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
+  async function atomicFamilySign(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedFamilyState = source.expectedFamilyState && typeof source.expectedFamilyState === 'object'
+      ? source.expectedFamilyState : null;
+    const nextFamilyState = source.nextFamilyState && typeof source.nextFamilyState === 'object'
+      ? clone(source.nextFamilyState) : null;
+    const expectedProfile = source.expectedProfile && typeof source.expectedProfile === 'object'
+      ? source.expectedProfile : null;
+    const nextProfile = source.nextProfile && typeof source.nextProfile === 'object'
+      ? clone(source.nextProfile) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !familyId || !requestKey || !expectedFamilyState || !nextFamilyState
+      || !expectedProfile || !nextProfile || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '联盟签到事务参数无效' };
+    }
+    const scope = 'family_sign';
+    const idempotencyKey = `${scope}:${familyId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyTasks || typeof payload.platform.familyTasks !== 'object') payload.platform.familyTasks = {};
+      if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') payload.platform.profiles = {};
+      if (!payload.platform.familySignRequests || typeof payload.platform.familySignRequests !== 'object') {
+        payload.platform.familySignRequests = {};
+      }
+      const family = payload.platform.families[familyId];
+      const currentFamilyState = payload.platform.familyTasks[familyId]
+        && typeof payload.platform.familyTasks[familyId] === 'object'
+        ? payload.platform.familyTasks[familyId] : null;
+      const currentProfile = payload.platform.profiles[uid]
+        && typeof payload.platform.profiles[uid] === 'object'
+        ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          familyState: clone(currentFamilyState), profile: clone(currentProfile) };
+      }
+      if (!family || !Array.isArray(family.members) || !family.members.includes(uid)
+        || !currentFamilyState || digest(currentFamilyState) !== digest(expectedFamilyState)
+        || digest(currentProfile) !== digest(expectedProfile)) {
+        return { ok: false, err: '联盟签到状态已变化，请刷新后重试' };
+      }
+      if (currentFamilyState.signins && currentFamilyState.signins[uid]) {
+        return { ok: false, err: '今天已经签到过了' };
+      }
+      const currentMember = currentFamilyState.members && currentFamilyState.members[uid]
+        && typeof currentFamilyState.members[uid] === 'object' ? currentFamilyState.members[uid] : {};
+      const nextMember = nextFamilyState.members && nextFamilyState.members[uid]
+        && typeof nextFamilyState.members[uid] === 'object' ? nextFamilyState.members[uid] : {};
+      if (nextFamilyState.day !== currentFamilyState.day
+        || Number(nextFamilyState.signins && nextFamilyState.signins[uid]) !== at
+        || Number(nextFamilyState.coins) !== Number(currentFamilyState.coins || 0) + 3
+        || Number(nextMember.done && nextMember.done.sign) !== Math.min(1, Number(currentMember.done && currentMember.done.sign) || 0 + 1)
+        || !nextMember.claimed || !nextMember.claimed.sign) {
+        return { ok: false, err: '联盟签到计划已失效，请刷新后重试' };
+      }
+      const responsePayload = { ...responseBase, ok: true };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '联盟签到幂等状态冲突，请稍后重试' };
+      }
+      payload.platform.familyTasks[familyId] = nextFamilyState;
+      payload.platform.profiles[uid] = nextProfile;
+      payload.platform.familySignRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familySignRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familySignRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_signed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_sign:${familyId}:${requestKey}`, JSON.stringify({ uid, publicId, familyId, requestKey }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        familyState: clone(nextFamilyState), profile: clone(nextProfile) };
+    });
+  }
+
   // 联盟扭蛋：联盟币、随机奖品投影、钱包/礼物券、幂等、流水和 outbox 一次提交。
   async function atomicFamilySpin(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -2522,7 +2622,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySign, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

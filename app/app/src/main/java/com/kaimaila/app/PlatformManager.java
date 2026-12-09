@@ -230,7 +230,10 @@ public final class PlatformManager {
     public void familyJoin(String id) { try { send("family_join", new JSONObject().put("familyId", id)); } catch (Exception ignored) {} }
     public void claimFreeGift() { send("free_gift_claim", null); }
     public void familyHome() { send("family_home", null); }
-    public void familySign() { send("family_sign", null); }
+    public void familySign() {
+        try { send("family_sign", new JSONObject().put("requestId", java.util.UUID.randomUUID().toString())); }
+        catch (Exception ignored) {}
+    }
     public void familySpin() {
         try { send("family_spin", new JSONObject().put("clientOrderId", java.util.UUID.randomUUID().toString())); }
         catch (Exception ignored) {}
