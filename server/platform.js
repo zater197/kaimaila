@@ -2067,8 +2067,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'auction_bid': {
-        const r = RelationAuction.bid(s.id, m.auctionId, m.amount, m.clientOrderId);
-        send(r.err ? { t: 'err', code: 'auction_bid_failed', msg: r.err, auction: r.auction, wallet: r.wallet } : { t: 'auction_bid_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => RelationAuction.bidAsync(s.id, m.auctionId, m.amount, m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'auction_bid_failed', msg: r.err, auction: r.auction, wallet: r.wallet } : { t: 'auction_bid_ok', ...r }))
+            .catch(error => send({ t: 'err', code: 'auction_bid_failed', msg: '竞价处理失败' }));
+          s.auctionBidTail = (s.auctionBidTail || Promise.resolve()).then(work);
+        } else {
+          const r = RelationAuction.bid(s.id, m.auctionId, m.amount, m.clientOrderId);
+          send(r.err ? { t: 'err', code: 'auction_bid_failed', msg: r.err, auction: r.auction, wallet: r.wallet } : { t: 'auction_bid_ok', ...r });
+        }
         return true;
       }
       case 'auction_claim': {

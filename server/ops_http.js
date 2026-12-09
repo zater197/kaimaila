@@ -227,10 +227,10 @@ function createHandler({ ops, roomList, roomSnapshot }) {
         return send(res, 200, { ok: true, data: ops.publishRelationAuction(actor, idFrom(parts, 2)) });
       }
       if (method === 'POST' && parts[0] === 'ops' && parts[1] === 'auctions' && parts[3] === 'cancel') {
-        return send(res, 200, { ok: true, data: ops.cancelRelationAuction(actor, idFrom(parts, 2)) });
+        return send(res, 200, { ok: true, data: await ops.cancelRelationAuctionAsync(actor, idFrom(parts, 2)) });
       }
       if (method === 'POST' && parts[0] === 'ops' && parts[1] === 'auctions' && parts[3] === 'settle') {
-        return send(res, 200, { ok: true, data: ops.settleRelationAuction(actor, idFrom(parts, 2)) });
+        return send(res, 200, { ok: true, data: await ops.settleRelationAuctionAsync(actor, idFrom(parts, 2)) });
       }
       if (method === 'GET' && pathname === '/ops/audit') return send(res, 200, { ok: true, data: ops.auditQuery(actor) });
       if (method === 'GET' && pathname === '/ops/security/alerts') {

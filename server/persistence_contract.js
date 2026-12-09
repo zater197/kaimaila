@@ -38,6 +38,9 @@ const REQUIRED_METHODS = [
   'atomicRingBind',
   'atomicRingUpgrade',
   'atomicRingDrop',
+  'atomicAuctionBid',
+  'atomicAuctionCancel',
+  'atomicAuctionSettle',
   'drainOutbox',
 ];
 

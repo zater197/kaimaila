@@ -29,6 +29,7 @@ const SUITES = [
   ['PostgreSQL 充值/退款原子账务', 'test_recharge_postgres.js'],
   ['远端充值协议桥接', 'test_recharge_remote_handler.js'],
   ['PostgreSQL 关系戒指事务', 'test_ring_assets_postgres.js'],
+  ['PostgreSQL 关系拍卖资金事务', 'test_auction_postgres.js'],
   ['权威快照单实例锁', 'test_process_lock.js'],
   ['生产部署安全闸门', 'test_deployment_guard.js'],
   ['账户登录与会话', 'test_account.js'],

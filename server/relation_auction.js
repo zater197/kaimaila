@@ -351,6 +351,78 @@ function bid(uid, auctionIdValue, amountValue, clientOrderId, at) {
   return { ok: true, auction: publicAuction(row), wallet: Gift.view(userId), bid: publicBid(bid) };
 }
 
+/**
+ * 远端权威模式的异步竞价入口：冻结、换手退还和拍卖投影必须由数据库事务完成。
+ * 本机模式继续复用上面的同步实现，方便局域网验收和现有测试。
+ */
+async function bidAsync(uid, auctionIdValue, amountValue, clientOrderId, at) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicAuctionBid !== 'function') {
+    return bid(uid, auctionIdValue, amountValue, clientOrderId, at);
+  }
+  const userId = text(uid, 128);
+  const id = text(auctionIdValue, 96);
+  const order = text(clientOrderId, 96);
+  const row = get(id);
+  if (!userId || !row) return { err: '关系拍卖不存在' };
+  const ageGate = AgePolicy.auctionGate(store, userId, row.targetUid);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const result = await persistence.atomicAuctionBid({
+    uid: userId, publicId: publicId(userId), auctionId: id,
+    amount: amountValue, clientOrderId: order, at,
+  });
+  if (result && result.auction) platform().relationAuctions[id] = result.auction;
+  if (result && result.outbidUid) {
+    store.notify(result.outbidUid, 'auction_outbid', {
+      auctionId: id, publicId: publicId(userId), amount: integer(amountValue),
+    });
+  }
+  if (result && result.code === 'AUCTION_ENDED') {
+    const settled = await settleAsync(id, at, false);
+    if (settled && settled.auction) result.auction = settled.auction;
+    result.err = '拍卖已结束';
+  }
+  if (result && result.auction) result.auction = publicAuction(result.auction);
+  if (result && result.bid) result.bid = publicBid(result.bid);
+  if (result && result.wallet) result.wallet = { ...result.wallet,
+    available: integer(result.wallet.diamonds) + integer(result.wallet.expirable) };
+  return result;
+}
+
+async function cancelAsync(auctionIdValue, actor = {}, at) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicAuctionCancel !== 'function') {
+    return cancel(auctionIdValue, actor, at);
+  }
+  const id = text(auctionIdValue, 96);
+  const result = await persistence.atomicAuctionCancel({ auctionId: id, at, actorId: actor.adminId || actor.id || '' });
+  if (result && result.auction) {
+    platform().relationAuctions[id] = result.auction;
+    result.auction = publicAuction(result.auction);
+  }
+  if (result && result.wallet) result.wallet = { ...result.wallet,
+    available: integer(result.wallet.diamonds) + integer(result.wallet.expirable) };
+  return result;
+}
+
+async function settleAsync(auctionIdValue, at, force = false) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicAuctionSettle !== 'function') {
+    return settle(auctionIdValue, at, force);
+  }
+  const id = text(auctionIdValue, 96);
+  const result = await persistence.atomicAuctionSettle({ auctionId: id, at, force });
+  if (result && result.auction) {
+    platform().relationAuctions[id] = result.auction;
+    const row = result.auction;
+    if (row.winnerUid) store.notify(row.winnerUid, 'auction_settled', {
+      auctionId: id, publicId: publicId(row.targetUid), status: row.claim && row.claim.status,
+    });
+    if (row.targetUid && row.targetUid !== row.winnerUid) store.notify(row.targetUid, 'auction_relation_offer', {
+      auctionId: id, fromPublicId: publicId(row.winnerUid), relationType: row.relationType,
+    });
+    result.auction = publicAuction(row);
+  }
+  return result;
+}
+
 function claim(uid, auctionIdValue) {
   const row = get(auctionIdValue);
   const userId = text(uid, 128);
@@ -400,6 +472,6 @@ function adminView(auctionIdValue) {
 
 module.exports = {
   RELATION_TYPES, STATUSES, MAX_DURATION_MS,
-  list, getPublic, createDraft, publish, cancel, settle, bid, claim, respond,
+  list, getPublic, createDraft, publish, cancel, settle, bid, bidAsync, cancelAsync, settleAsync, claim, respond,
   adminList, adminView, publicAuction,
 };

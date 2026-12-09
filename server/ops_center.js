@@ -727,10 +727,28 @@ class OpsCenter {
     return result;
   }
 
+  async cancelRelationAuctionAsync(actor, auctionId) {
+    const scope = this._auctionScope(actor, auctionId);
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_WRITE, scope);
+    const result = await RelationAuction.cancelAsync(auctionId, actor);
+    if (result.ok) this.audit.append({ action: 'relation.auction.cancelled', actor, target: { type: 'relation_auction', id: auctionId } });
+    this.persist();
+    return result;
+  }
+
   settleRelationAuction(actor, auctionId) {
     const scope = this._auctionScope(actor, auctionId);
     this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_SETTLE, scope);
     const result = RelationAuction.settle(auctionId);
+    if (result.ok) this.audit.append({ action: 'relation.auction.settled', actor, target: { type: 'relation_auction', id: auctionId } });
+    this.persist();
+    return result;
+  }
+
+  async settleRelationAuctionAsync(actor, auctionId) {
+    const scope = this._auctionScope(actor, auctionId);
+    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_SETTLE, scope);
+    const result = await RelationAuction.settleAsync(auctionId);
     if (result.ok) this.audit.append({ action: 'relation.auction.settled', actor, target: { type: 'relation_auction', id: auctionId } });
     this.persist();
     return result;

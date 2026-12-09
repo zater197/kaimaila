@@ -41,6 +41,7 @@ function unavailable(reason) {
     atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject,
     atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
     getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, atomicRingDrop: reject,
+    atomicAuctionBid: reject, atomicAuctionCancel: reject, atomicAuctionSettle: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -508,6 +509,72 @@ function create(pool, options = {}) {
         WHERE projection_key = 'app_state'`, [JSON.stringify(payload)]);
   }
 
+  async function lockedWallet(client, uid) {
+    await ensureWallet(client, uid);
+    const found = await client.query(
+      `SELECT diamonds, expirable_diamonds, free_gift_tickets,
+              EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
+         FROM km_wallet_accounts WHERE user_id = $1 FOR UPDATE`, [uid]);
+    const wallet = found.rows && found.rows[0];
+    if (!wallet) throw new Error('wallet unavailable');
+    return wallet;
+  }
+
+  async function saveWallet(client, uid, wallet) {
+    await client.query(
+      `UPDATE km_wallet_accounts
+          SET diamonds = $2, expirable_diamonds = $3, free_gift_tickets = $4,
+              expirable_expires_at = CASE WHEN $5 > 0 THEN to_timestamp($5 / 1000.0) ELSE NULL END,
+              version = version + 1, updated_at = now()
+        WHERE user_id = $1`,
+      [uid, Math.max(0, integer(wallet.diamonds)), Math.max(0, integer(wallet.expirable_diamonds)),
+        Math.max(0, integer(wallet.free_gift_tickets)), Math.max(0, Number(wallet.expire_at) || 0)]);
+  }
+
+  function restoreHeld(wallet, hold, at) {
+    if (!wallet || !hold) return 0;
+    const expirable = integer(hold.expirable) > 0 && Number(hold.expireAt) > 0 && Number(at) >= Number(hold.expireAt)
+      ? 0 : Math.max(0, integer(hold.expirable));
+    const diamonds = Math.max(0, integer(hold.diamonds));
+    wallet.diamonds = integer(wallet.diamonds) + diamonds;
+    wallet.expirable_diamonds = integer(wallet.expirable_diamonds) + expirable;
+    if (expirable > 0) {
+      const currentExpire = Number(wallet.expire_at) || 0;
+      wallet.expire_at = currentExpire && currentExpire < Number(hold.expireAt) ? currentExpire : Number(hold.expireAt) || 0;
+    } else if (!integer(wallet.expirable_diamonds)) {
+      wallet.expire_at = 0;
+    }
+    return diamonds + expirable;
+  }
+
+  function takeHeld(wallet, amount, at) {
+    const n = integer(amount, -1);
+    if (!wallet || n <= 0 || integer(wallet.diamonds) + integer(wallet.expirable_diamonds) < n) return null;
+    const expirable = Math.min(integer(wallet.expirable_diamonds), n);
+    const diamonds = n - expirable;
+    const expireAt = expirable > 0 ? Number(wallet.expire_at) || 0 : 0;
+    wallet.expirable_diamonds = integer(wallet.expirable_diamonds) - expirable;
+    wallet.diamonds = integer(wallet.diamonds) - diamonds;
+    if (!integer(wallet.expirable_diamonds)) wallet.expire_at = 0;
+    return { amount: n, expirable, diamonds, expireAt, heldAt: Number(at) || Date.now() };
+  }
+
+  async function insertLedger(client, uid, bucket, delta, kind, reference, metadata = {}) {
+    const value = integer(delta);
+    if (!uid || !bucket || !value || !reference) return;
+    const txId = 'tx_' + hash(reference);
+    await client.query(
+      `INSERT INTO km_wallet_transactions
+         (tx_id, idempotency_key, kind, source, status, occurred_at)
+       VALUES ($1, $2, $3, 'relation_auction', 'posted', now())`,
+      [txId, reference, kind]);
+    await client.query(
+      `INSERT INTO km_wallet_entries
+         (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, now())`,
+      ['wl_' + hash(reference), txId, uid, bucket, value, reference, JSON.stringify(metadata || {})]);
+  }
+
   function pairKey(a, b) { return [String(a), String(b)].sort().join('|'); }
 
   async function atomicRingBind(input = {}) {
@@ -726,6 +793,176 @@ function create(pool, options = {}) {
           JSON.stringify({ eventRef, fromUid, toUid, drops, fragments, pity: rec.pity, pityTarget: rule.pity })]);
       return { ok: true, duplicate: false, drops, fragments,
         pity: rec.pity, pityTarget: rule.pity };
+    });
+  }
+
+  async function atomicAuctionBid(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const auctionId = text(source.auctionId, 96);
+    const requestKey = text(source.clientOrderId || source.requestKey, 96);
+    const amount = integer(source.amount, -1);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const maxBid = 100000000;
+    if (!uid || !auctionId || !requestKey || amount <= 0 || amount > maxBid) {
+      return { ok: false, err: 'auction bid input invalid' };
+    }
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId || uid);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.relationAuctions || typeof platform.relationAuctions !== 'object') {
+        platform.relationAuctions = {};
+      }
+      const row = platform.relationAuctions[auctionId];
+      if (!row) return { ok: false, err: '关系拍卖不存在' };
+      const idempotencyKey = `auction_bid:${auctionId}:${requestKey}`;
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'auction_bid' AND actor_user_id = $1 AND request_key = $2`,
+        [uid, idempotencyKey]);
+      if (already.rows && already.rows[0]) {
+        const wallet = await lockedWallet(client, uid);
+        return { ok: true, duplicate: true, auction: clone(row), wallet: walletViewRow(wallet) };
+      }
+      if (String(row.status) === 'ACTIVE' && at >= Number(row.endAt || 0)) {
+        return { ok: false, code: 'AUCTION_ENDED', err: '拍卖已结束', auction: clone(row) };
+      }
+      if (String(row.status) !== 'ACTIVE') return { ok: false, err: '拍卖已结束或不可竞价', auction: clone(row) };
+      if (at < Number(row.startAt || 0)) return { ok: false, err: '拍卖尚未开始', auction: clone(row) };
+      if (String(row.targetUid || '') === uid) return { ok: false, err: '不能竞拍与自己的关系' };
+      const minimum = Number(row.currentBid || 0) > 0
+        ? Number(row.currentBid) + Math.max(1, integer(row.step)) : Math.max(1, integer(row.minBid));
+      if (amount < minimum) return { ok: false, err: `出价至少为${minimum}钻` };
+      const oldUid = text(row.currentBidderUid, 128);
+      const lockIds = [...new Set([uid, oldUid].filter(Boolean))].sort();
+      const wallets = {};
+      for (const id of lockIds) wallets[id] = await lockedWallet(client, id);
+      const working = {};
+      for (const id of lockIds) working[id] = { ...wallets[id] };
+      const oldHold = row.hold && typeof row.hold === 'object' ? { ...row.hold } : null;
+      if (oldUid === uid && oldHold) restoreHeld(working[uid], oldHold, at);
+      const nextHold = takeHeld(working[uid], amount, at);
+      if (!nextHold) return { ok: false, err: oldUid === uid ? '钻石不足，原出价保持不变' : '钻石不足', wallet: walletViewRow(wallets[uid]) };
+      if (oldUid && oldUid !== uid && oldHold) restoreHeld(working[oldUid], oldHold, at);
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('auction_bid', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(auctionId + ':' + amount, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, auction: clone(row), wallet: walletViewRow(wallets[uid]) };
+      }
+      for (const id of lockIds) await saveWallet(client, id, working[id]);
+      const bid = { bidId: 'rab_' + hash(uid + ':' + auctionId + ':' + requestKey, 32), uid, amount, at, clientOrderId: requestKey };
+      row.currentBid = amount;
+      row.currentBidderUid = uid;
+      row.hold = nextHold;
+      row.history = Array.isArray(row.history) ? row.history : [];
+      row.history.push(bid);
+      if (row.history.length > 500) row.history = row.history.slice(-500);
+      await saveLockedAppProjection(client, payload);
+      const references = [];
+      const holdReference = `auction_hold:${auctionId}:${requestKey}`;
+      if (nextHold.diamonds) {
+        await insertLedger(client, uid, 'diamonds', -nextHold.diamonds, 'auction_hold', holdReference + ':diamonds', { auctionId, amount, held: nextHold });
+        references.push(holdReference + ':diamonds');
+      }
+      if (nextHold.expirable) {
+        await insertLedger(client, uid, 'expirable', -nextHold.expirable, 'auction_hold', holdReference + ':expirable', { auctionId, amount, held: nextHold });
+        references.push(holdReference + ':expirable');
+      }
+      if (oldUid && oldUid !== uid && oldHold) {
+        const releaseReference = `auction_release:${auctionId}:${oldHold.heldAt}:${oldHold.amount}`;
+        const expirable = oldHold.expirable > 0 && Number(oldHold.expireAt) > 0 && at < Number(oldHold.expireAt)
+          ? integer(oldHold.expirable) : 0;
+        const diamonds = Math.max(0, integer(oldHold.diamonds));
+        if (diamonds) {
+          await insertLedger(client, oldUid, 'diamonds', diamonds, 'auction_hold_release', releaseReference + ':diamonds', { auctionId, amount: diamonds });
+          references.push(releaseReference + ':diamonds');
+        }
+        if (expirable) {
+          await insertLedger(client, oldUid, 'expirable', expirable, 'auction_hold_release', releaseReference + ':expirable', { auctionId, amount: expirable });
+          references.push(releaseReference + ':expirable');
+        }
+      }
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'auction_bid', 'pending', $2::jsonb, 0, now(), now())`,
+        [`auction_bid:${auctionId}:${requestKey}`,
+          JSON.stringify({ auctionId, uid, amount, oldUid, at, references })]);
+      return { ok: true, duplicate: false, auction: clone(row), wallet: walletViewRow(working[uid]), bid: clone(bid), outbidUid: oldUid && oldUid !== uid ? oldUid : '' };
+    });
+  }
+
+  async function atomicAuctionCancel(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const auctionId = text(source.auctionId, 96);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!auctionId) return { ok: false, err: 'auction id required' };
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      const row = platform.relationAuctions && platform.relationAuctions[auctionId];
+      if (!row) return { ok: false, err: '关系拍卖不存在' };
+      if (!['DRAFT', 'ACTIVE'].includes(String(row.status))) return { ok: true, idempotent: true, auction: clone(row) };
+      const uid = text(row.currentBidderUid, 128);
+      const hold = row.hold && typeof row.hold === 'object' ? { ...row.hold } : null;
+      let wallet = null;
+      if (uid && hold) {
+        wallet = await lockedWallet(client, uid);
+        const working = { ...wallet };
+        const restored = restoreHeld(working, hold, at);
+        await saveWallet(client, uid, working);
+        if (restored > 0) {
+          const reference = `auction_release:${auctionId}:${hold.heldAt}:${hold.amount}`;
+          const expirable = hold.expirable > 0 && Number(hold.expireAt) > 0 && at < Number(hold.expireAt)
+            ? integer(hold.expirable) : 0;
+          const diamonds = Math.max(0, integer(hold.diamonds));
+          if (diamonds) await insertLedger(client, uid, 'diamonds', diamonds, 'auction_hold_release', reference + ':diamonds', { auctionId, amount: diamonds });
+          if (expirable) await insertLedger(client, uid, 'expirable', expirable, 'auction_hold_release', reference + ':expirable', { auctionId, amount: expirable });
+          wallet = working;
+        }
+      }
+      row.status = 'CANCELLED'; row.cancelledAt = at; row.hold = null;
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'auction_cancelled', 'pending', $2::jsonb, 0, now(), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`auction_cancel:${auctionId}`, JSON.stringify({ auctionId, uid, at })]);
+      return { ok: true, auction: clone(row), wallet: wallet ? walletViewRow(wallet) : null };
+    });
+  }
+
+  async function atomicAuctionSettle(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const auctionId = text(source.auctionId, 96);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const force = source.force === true;
+    if (!auctionId) return { ok: false, err: 'auction id required' };
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      const row = platform.relationAuctions && platform.relationAuctions[auctionId];
+      if (!row) return { ok: false, err: '关系拍卖不存在' };
+      if (String(row.status) !== 'ACTIVE') return { ok: true, idempotent: true, auction: clone(row) };
+      if (!force && at < Number(row.endAt || 0)) return { ok: false, err: '拍卖尚未结束' };
+      row.status = 'SETTLED'; row.settledAt = at; row.winnerUid = text(row.currentBidderUid, 128);
+      row.claim = row.winnerUid ? { status: row.targetUid && row.targetUid !== row.winnerUid ? 'PENDING_TARGET_CONSENT' : 'READY',
+        relationType: row.relationType, winnerUid: row.winnerUid, targetUid: text(row.targetUid, 128), createdAt: at, acceptedAt: 0 } : null;
+      if (row.hold && row.winnerUid) row.hold.settledAt = at;
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'auction_settled', 'pending', $2::jsonb, 0, now(), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`auction_settle:${auctionId}`, JSON.stringify({ auctionId, winnerUid: row.winnerUid, targetUid: row.targetUid || '', at })]);
+      return { ok: true, auction: clone(row) };
     });
   }
 
@@ -1151,6 +1388,7 @@ function create(pool, options = {}) {
     atomicGift, atomicFreeGiftClaim, atomicRingBuy,
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
+    atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
