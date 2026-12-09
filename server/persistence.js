@@ -50,6 +50,7 @@ function atomicAssetBuy() { return Promise.resolve({ ok: false, err: 'local adap
 function atomicExchange() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database exchange flow' }); }
 function atomicProfileUpdate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database profile flow' }); }
 function atomicActivityReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database activity reward flow' }); }
+function atomicDailyReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database daily reward flow' }); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
@@ -160,6 +161,7 @@ const localAdapter = {
   atomicExchange,
   atomicProfileUpdate,
   atomicActivityReward,
+  atomicDailyReward,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };

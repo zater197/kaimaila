@@ -37,6 +37,10 @@ const P = () => store.state.platform;
 let activityEngine = null;
 const activityMutationTails = new Map();
 
+function cloneValue(value) {
+  try { return JSON.parse(JSON.stringify(value == null ? null : value)); } catch (_) { return null; }
+}
+
 /** 新增生态状态都集中在 platform，旧快照启动时由这里惰性补齐。 */
 function ensureStores() {
   const p = P();
@@ -530,6 +534,11 @@ function assetWear(uid, slot, assetId) {
 }
 function touchActivity(id, n) {
   const p = profile(id);
+  touchActivityProfile(p, n);
+  store.saveSoon();
+}
+function touchActivityProfile(p, n) {
+  if (!p || typeof p !== 'object') return;
   const delta = Math.max(0, Math.min(100, Math.floor(Number(n) || 0)));
   p.activity = Math.min(9999, p.activity + delta);
   p.activityPoints = Math.min(999999999, (Number(p.activityPoints) || 0) + delta);
@@ -538,7 +547,6 @@ function touchActivity(id, n) {
   let tier = 0;
   for (let i = 0; i < CHEST_TIERS.length; i++) if (p.activity >= CHEST_TIERS[i]) tier = i + 1;
   p.chestTier = Math.max(p.chestTier, tier);
-  store.saveSoon();
 }
 function cleanupTemporaryAssets(p) {
   const now = Date.now();
@@ -1430,8 +1438,8 @@ function missionSeed(id) {
   const h = crypto.createHash('sha256').update(String(id) + '|' + taskDayKey()).digest();
   return h.readUInt32BE(0);
 }
-function missionCatalog(id) {
-  const p = profile(id);
+function missionCatalog(id, profileOverride) {
+  const p = profileOverride || profile(id);
   const all = RANDOM_MISSIONS.slice();
   const seed = missionSeed(id);
   const picked = [];
@@ -1478,6 +1486,115 @@ function missionClaim(id, key) {
   const g = Gift.grantExpirable(id, m.reward); // 奖励进限时钻
   store.saveSoon();
   return { ok: true, reward: m.reward, expirable: g.expirable, expireAt: g.expireAt };
+}
+
+function dailyRewardReplay(id, requestId) {
+  const key = String(requestId || '').trim();
+  if (!key) return null;
+  const p = profile(id);
+  const stored = p.dailyRewardRequests && p.dailyRewardRequests[key];
+  return stored && typeof stored === 'object' ? cloneValue(stored) : null;
+}
+
+function planSign(id, requestId, at = Date.now()) {
+  const replay = dailyRewardReplay(id, requestId);
+  if (replay) return { ok: true, replay: true, response: replay };
+  const expectedProfile = cloneValue(profile(id));
+  const nextProfile = cloneValue(expectedProfile);
+  const d = new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  if (nextProfile.sign.last === d) return { err: '今天已经签到过了' };
+  const yesterday = new Date(at - 86400000 + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  nextProfile.sign.streak = (nextProfile.sign.last === yesterday) ? nextProfile.sign.streak + 1 : 1;
+  nextProfile.sign.last = d;
+  nextProfile.sign.total += 1;
+  const dayIdx = Math.min(6, (nextProfile.sign.streak - 1) % 7);
+  const reward = SIGN_REWARD[dayIdx] + (nextProfile.noble ? 20 : 0);
+  const state = missionState(nextProfile);
+  const mission = missionCatalog(id, nextProfile).find(x => x.id === 'sign1');
+  if (mission) state.done.sign1 = Math.min(mission.target, (state.done.sign1 || 0) + 1);
+  touchActivityProfile(nextProfile, 2);
+  return { ok: true, expectedProfile, nextProfile, reward: { diamonds: reward },
+    response: { ok: true, reward, streak: nextProfile.sign.streak, total: nextProfile.sign.total,
+      requestId: String(requestId || '') } };
+}
+
+function planMissionClaim(id, key, requestId) {
+  const replay = dailyRewardReplay(id, requestId);
+  if (replay) return { ok: true, replay: true, response: replay };
+  const expectedProfile = cloneValue(profile(id));
+  const nextProfile = cloneValue(expectedProfile);
+  const state = missionState(nextProfile);
+  const m = missionCatalog(id, nextProfile).find(x => x.id === String(key || ''));
+  if (!m) return { err: '任务不存在' };
+  if ((state.done[m.id] || 0) < m.target) return { err: '任务未完成' };
+  if (state.claimed[m.id]) return { err: '今日已领取' };
+  state.claimed[m.id] = true;
+  return { ok: true, expectedProfile, nextProfile, reward: { diamonds: m.reward },
+    response: { ok: true, reward: m.reward, requestId: String(requestId || '') } };
+}
+
+function planChestClaim(id, tier, requestId) {
+  const replay = dailyRewardReplay(id, requestId);
+  if (replay) return { ok: true, replay: true, response: replay };
+  const expectedProfile = cloneValue(profile(id));
+  const nextProfile = cloneValue(expectedProfile);
+  const total = nextProfile.sign.total || 0;
+  if (!Array.isArray(nextProfile.sign.claimed)) nextProfile.sign.claimed = [];
+  if (tier === 'small') {
+    const milestone = Math.floor(total / 7) * 7;
+    if (milestone < 7) return { err: '累计签到满7天才能开启小宝箱' };
+    const key = 's' + milestone;
+    if (nextProfile.sign.claimed.includes(key)) return { err: '该宝箱已经领取过了' };
+    nextProfile.sign.claimed.push(key);
+    return { ok: true, expectedProfile, nextProfile, reward: { diamonds: SMALL_CHEST_REWARD },
+      response: { ok: true, tier: 'small', reward: SMALL_CHEST_REWARD, milestone,
+        requestId: String(requestId || '') } };
+  }
+  if (tier === 'big') {
+    if (total < 30 || total % 30 !== 0) return { err: '累计签到满30天才能开启大宝箱' };
+    if (total <= (nextProfile.sign.bigChestAt || 0)) return { err: '该宝箱已经领取过了' };
+    nextProfile.sign.bigChestAt = total;
+    return { ok: true, expectedProfile, nextProfile, reward: { diamonds: BIG_CHEST_REWARD },
+      response: { ok: true, tier: 'big', reward: BIG_CHEST_REWARD, milestone: total,
+        requestId: String(requestId || '') } };
+  }
+  return { err: '宝箱类型无效' };
+}
+
+async function dailyRewardAsync(id, operation, subject, requestId) {
+  if (persistence.remoteAuthoritative !== true || typeof persistence.atomicDailyReward !== 'function') {
+    if (operation === 'sign') return signDo(id);
+    if (operation === 'mission') return missionClaim(id, subject);
+    return chestClaim(id, subject);
+  }
+  const uid = String(id || ''), key = String(requestId || '').trim();
+  if (!uid || !/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { err: '请使用新的每日奖励请求号重试' };
+  const now = Date.now();
+  const plan = operation === 'sign' ? planSign(uid, key, now)
+    : operation === 'mission' ? planMissionClaim(uid, subject, key)
+      : planChestClaim(uid, subject, key);
+  if (!plan || !plan.ok) return plan || { err: '每日奖励操作失败' };
+  if (plan.replay) return plan.response;
+  const result = await persistence.atomicDailyReward({
+    uid, publicId: PublicId.publicIdOf(store, uid), requestKey: key, operation,
+    expectedProfile: plan.expectedProfile, nextProfile: plan.nextProfile,
+    reward: plan.reward, response: plan.response, at: now,
+  });
+  if (!result || !result.ok) return result || { err: '每日奖励失败' };
+  const persistedProfile = result.profile && typeof result.profile === 'object'
+    ? result.profile : plan.nextProfile;
+  P().profiles[uid] = cloneValue(persistedProfile);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(uid, result.wallet);
+  syncWalletProjection(uid, result.wallet, { persist: false });
+  if (!result.duplicate && operation === 'sign' && activityEngine) {
+    activityEngine.progressEvent(uid, 'sign', { delta: 1 });
+  }
+  store.saveSoon();
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  const wallet = result.wallet || Gift.view(uid);
+  return { ...base, duplicate: !!result.duplicate, diamonds: wallet.diamonds,
+    expirable: wallet.expirable, total: wallet.diamonds + (wallet.expirable || 0) };
 }
 
 // 每日免费礼物：领取和消耗都是服务器账本操作，客户端不能直接改券数。
@@ -2170,13 +2287,31 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'mission_claim': {
-        const r = missionClaim(s.id, String(m.key || ''));
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'mission_claim_ok', key: m.key, ...r });
+        const key = String(m.key || ''), requestId = m.requestId || m.clientOrderId;
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => dailyRewardAsync(s.id, 'mission', key, requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'daily_reward_failed', msg: r.err }
+              : { t: 'mission_claim_ok', key, ...r }))
+            .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '任务奖励失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = missionClaim(s.id, key);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'mission_claim_ok', key, ...r });
+        }
         return true;
       }
       case 'chest_claim': {
-        const r = chestClaim(s.id, String(m.tier || ''));
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'chest_claim_ok', ...r });
+        const tier = String(m.tier || ''), requestId = m.requestId || m.clientOrderId;
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => dailyRewardAsync(s.id, 'chest', tier, requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'daily_reward_failed', msg: r.err }
+              : { t: 'chest_claim_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '宝箱奖励失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = chestClaim(s.id, tier);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'chest_claim_ok', ...r });
+        }
         return true;
       }
       case 'wallet_exchange': {
@@ -2479,8 +2614,17 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'sign_do': {
-        const r = signDo(s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'sign_ok', ...r });
+        const requestId = m.requestId || m.clientOrderId;
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => dailyRewardAsync(s.id, 'sign', '', requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'daily_reward_failed', msg: r.err }
+              : { t: 'sign_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '签到失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = signDo(s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'sign_ok', ...r });
+        }
         return true;
       }
       case 'sign_resign': {

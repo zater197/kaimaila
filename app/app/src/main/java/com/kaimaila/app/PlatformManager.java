@@ -69,14 +69,14 @@ public final class PlatformManager {
     /** 领取每日任务奖励（服务端校验完成状态，奖励进限时钻桶） */
     public void claimMission(String key) {
         JSONObject o = new JSONObject();
-        try { o.put("key", key); } catch (Exception ignored) { }
+        try { o.put("key", key).put("requestId", requestId("mission_claim")); } catch (Exception ignored) { }
         send("mission_claim", o);
     }
 
     /** 领取签到宝箱：tier=small(每7天) / big(每30天)，服务端校验幂等 */
     public void claimChest(String tier) {
         JSONObject o = new JSONObject();
-        try { o.put("tier", tier); } catch (Exception ignored) { }
+        try { o.put("tier", tier).put("requestId", requestId("chest_claim")); } catch (Exception ignored) { }
         send("chest_claim", o);
     }
 
@@ -198,7 +198,10 @@ public final class PlatformManager {
     public long expireAt() { return wallet.optLong("expireAt", 0); }
 
     // ---- 协议快捷方法（全部触屏按钮调用） ----
-    public void sign() { send("sign_do", null); }
+    public void sign() {
+        try { send("sign_do", new JSONObject().put("requestId", requestId("sign_do"))); }
+        catch (Exception ignored) { send("sign_do", null); }
+    }
     public void signReSign(int streak) { try { send("sign_resign", new JSONObject().put("streak", streak)); } catch (Exception ignored) {} }
     public void exchange(int diamonds) {
         try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)
