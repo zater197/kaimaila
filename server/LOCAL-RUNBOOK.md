@@ -78,7 +78,7 @@ node .\preflight.js --production
 
 ### PostgreSQL 生产候选
 
-当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、通过 `postgres_rehearsal.js`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/邀请/角色确认/仪式启动、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、联盟与房间奖励、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
+当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、通过 `postgres_rehearsal.js`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/邀请/角色确认/仪式启动、房间点赞/升级、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、联盟与房间奖励、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
 
 ```powershell
 $env:KM_PERSISTENCE_ADAPTER = 'postgres'
