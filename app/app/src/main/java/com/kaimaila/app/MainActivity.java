@@ -724,6 +724,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 try {
                     JSONObject o = new JSONObject();
                     o.put("t", "moment_comment"); o.put("id", mid); o.put("text", text);
+                    o.put("requestId", "moment_comment_" + UUID.randomUUID().toString().replace("-", ""));
                     Net.get().send(o);
                 } catch (Exception ignored) { }
             }
@@ -1736,7 +1737,11 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
     private void doPost() {
         EditText edt = findViewById(R.id.postInput);
         String text = edt == null ? "" : edt.getText().toString().trim();
-        if (!text.isEmpty()) send("moment_post", put(new JSONObject(), "text", text));
+        if (!text.isEmpty()) {
+            JSONObject request = put(new JSONObject(), "text", text);
+            put(request, "requestId", "moment_post_" + UUID.randomUUID().toString().replace("-", ""));
+            send("moment_post", request);
+        }
         if (edt != null) edt.setText("");
         findViewById(R.id.postBar).setVisibility(View.GONE);
     }
@@ -1991,6 +1996,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             v.findViewById(R.id.mLike).setOnClickListener(x -> {
                 try {
                     JSONObject o = new JSONObject(); o.put("t", "moment_like"); o.put("id", mo.optString("id"));
+                    o.put("requestId", "moment_like_" + UUID.randomUUID().toString().replace("-", ""));
                     Net.get().send(o);
                 } catch (Exception ignored) { }
             });

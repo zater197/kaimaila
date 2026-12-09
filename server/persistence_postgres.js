@@ -98,6 +98,7 @@ function unavailable(reason) {
     atomicMentorAction: reject,
     atomicFanAction: reject,
     atomicSocialRelationAction: reject,
+    atomicMomentAction: reject,
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
@@ -2042,6 +2043,133 @@ function create(pool, options = {}) {
     });
   }
 
+  // 朋友圈发布/点赞/评论：动态投影、幂等和公开身份 outbox 一次提交。
+  // 客户端只提交意图；作者、时间、点赞集合和评论发送者由服务端计划并复核。
+  async function atomicMomentAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const action = text(source.action, 16);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const momentId = text(source.momentId || (source.nextMoment && source.nextMoment.id), 128);
+    const ownerPublicId = text(source.ownerPublicId || publicId, 128);
+    const serverName = text(source.serverName || source.name, 16) || '玩家';
+    const commentText = text(source.text, 200);
+    const expectedMoment = Object.prototype.hasOwnProperty.call(source, 'expectedMoment')
+      && source.expectedMoment && typeof source.expectedMoment === 'object' ? source.expectedMoment : null;
+    const nextMoment = source.nextMoment && typeof source.nextMoment === 'object' ? clone(source.nextMoment) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !requestKey || !['post', 'like', 'comment'].includes(action)
+      || !nextMoment || !/^[A-Za-z0-9:_-]{1,128}$/.test(momentId)
+      || (action !== 'post' && !expectedMoment)
+      || (action === 'comment' && !commentText)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '动态事务参数无效' };
+    }
+    const scope = 'moment_action';
+    const idempotencyKey = `${scope}:${momentId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const list = value => [...new Set(Array.isArray(value) ? value.map(x => String(x)).filter(Boolean) : [])];
+    const normalizeMoment = value => {
+      if (!value || typeof value !== 'object') return null;
+      const comments = Array.isArray(value.comments) ? value.comments.slice(0, 200).map(item => ({
+        from: text(item && item.from, 128), name: text(item && item.name, 16) || '玩家',
+        text: text(item && item.text, 200), time: Math.max(0, Number(item && item.time) || 0),
+      })) : [];
+      return {
+        id: text(value.id, 128), from: text(value.from, 128), name: text(value.name, 16) || '玩家',
+        text: text(value.text, 500), time: Math.max(0, Number(value.time) || 0), likes: list(value.likes),
+        comments, moderation: value.moderation && typeof value.moderation === 'object' ? clone(value.moderation) : null,
+      };
+    };
+    const add = (items, value) => list(items).includes(String(value)) ? list(items) : [...list(items), String(value)];
+    const remove = (items, value) => list(items).filter(x => x !== String(value));
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      if (!Array.isArray(payload.moments)) payload.moments = [];
+      if (!payload.platform || typeof payload.platform !== 'object') payload.platform = {};
+      if (!payload.platform.momentActionRequests || typeof payload.platform.momentActionRequests !== 'object') {
+        payload.platform.momentActionRequests = {};
+      }
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const actorUser = payload.users && payload.users[uid];
+      const actorStoredId = actorUser && typeof actorUser === 'object' ? text(actorUser.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorStoredId && actorStoredId !== publicId)) {
+        return { ok: false, err: '动态身份映射已变化，请刷新后重试' };
+      }
+      await ensureUser(client, uid, publicId);
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      const currentIndex = payload.moments.findIndex(item => String(item && item.id || '') === momentId);
+      const currentMoment = currentIndex >= 0 ? normalizeMoment(payload.moments[currentIndex]) : null;
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored), moment: currentMoment };
+      }
+      if (action === 'post' && currentMoment) return { ok: false, err: '动态编号冲突，请重新发布' };
+      if (action !== 'post' && !currentMoment) return { ok: false, err: '动态不存在' };
+      if (digest(currentMoment) !== digest(expectedMoment)) {
+        return { ok: false, err: '动态状态已变化，请刷新后重试' };
+      }
+      let calculated;
+      if (action === 'post') {
+        calculated = normalizeMoment(nextMoment);
+        if (!calculated || calculated.id !== momentId || calculated.from !== uid || calculated.name !== serverName
+          || !calculated.text || calculated.likes.length || calculated.comments.length || calculated.time !== at) {
+          return { ok: false, err: '动态发布计划已失效，请刷新后重试' };
+        }
+      } else if (action === 'like') {
+        calculated = clone(currentMoment);
+        calculated.likes = currentMoment.likes.includes(uid)
+          ? remove(currentMoment.likes, uid) : add(currentMoment.likes, uid);
+      } else {
+        calculated = clone(currentMoment);
+        calculated.comments.push({ from: uid, name: serverName, text: commentText, time: at });
+        calculated.comments = calculated.comments.slice(-200);
+      }
+      if (digest(calculated) !== digest(normalizeMoment(nextMoment))) {
+        return { ok: false, err: '动态操作计划已失效，请刷新后重试' };
+      }
+      const ownerUid = calculated.from;
+      const knownOwner = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[ownerUid], 128) : '';
+      if (knownOwner && ownerPublicId && knownOwner !== ownerPublicId) {
+        return { ok: false, err: '动态作者身份映射已变化，请刷新后重试' };
+      }
+      const responsePayload = { ...responseBase, ok: true, action, momentId, requestId: requestKey,
+        likes: calculated.likes.length, liked: calculated.likes.includes(uid), comments: calculated.comments.length };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '动态请求幂等状态冲突，请稍后重试' };
+      if (action === 'post') payload.moments.push(calculated);
+      else payload.moments[currentIndex] = calculated;
+      payload.platform.momentActionRequests[requestKey] = clone(responsePayload);
+      const keys = Object.keys(payload.platform.momentActionRequests);
+      if (keys.length > 200) keys.slice(0, keys.length - 200)
+        .forEach(key => delete payload.platform.momentActionRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'moment_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`moment:${action}:${momentId}:${requestKey}`,
+          JSON.stringify({ action, publicId, ownerPublicId: knownOwner || ownerPublicId, momentId, requestKey }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, moment: clone(calculated) };
+    });
+  }
+
   // 点赞宝箱领取：房间宝箱状态、限时钻、幂等、流水和 outbox 一次提交。
   async function atomicRoomLikeChestClaim(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -3861,7 +3989,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMomentAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

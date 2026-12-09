@@ -35,6 +35,7 @@ const WRITE_LIMITS = {
 /** 离线私聊队列：对方不在线时暂存，上线后补投，避免消息凭空消失 */
 const offlineDm = new Map(); // toUid -> [{payload, ack}]
 const relationMutationTails = new Map();
+const momentMutationTails = new Map();
 function queueOffline(to, payload) {
   if (!offlineDm.has(to)) offlineDm.set(to, []);
   const q = offlineDm.get(to);
@@ -654,6 +655,98 @@ function enqueueRelationMutation(uid, work) {
   relationMutationTails.set(key, queued);
   return next;
 }
+function momentSnapshot(moment) {
+  if (!moment || typeof moment !== 'object') return null;
+  return {
+    id: String(moment.id || ''), from: String(moment.from || ''), name: String(moment.name || '玩家').slice(0, 16),
+    text: String(moment.text || '').slice(0, 500), time: Number(moment.time) || 0,
+    likes: [...(moment.likes instanceof Set ? moment.likes : new Set(Array.isArray(moment.likes) ? moment.likes : []))].map(String),
+    comments: Array.isArray(moment.comments) ? moment.comments.slice(0, 200).map(item => ({
+      from: String(item && item.from || ''), name: String(item && item.name || '玩家').slice(0, 16),
+      text: String(item && item.text || '').slice(0, 200), time: Number(item && item.time) || 0,
+    })) : [],
+    moderation: moment.moderation && typeof moment.moderation === 'object' ? relationCopy(moment.moderation) : null,
+  };
+}
+function applyMomentProjection(moment) {
+  if (!moment || typeof moment !== 'object') return;
+  const next = { ...moment, likes: new Set(Array.isArray(moment.likes) ? moment.likes.map(String) : []),
+    comments: Array.isArray(moment.comments) ? moment.comments : [] };
+  const index = allMoments().findIndex(item => String(item.id || '') === String(next.id || ''));
+  if (index >= 0) allMoments()[index] = next;
+  else allMoments().push(next);
+  recalcMomentSeq();
+}
+function momentActionRequestKey(action, uid, momentId, rawRequest) {
+  const raw = String(rawRequest || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'mo_' + crypto.createHash('sha256')
+    .update(`${String(action)}|${String(uid)}|${String(momentId || '')}`).digest('hex').slice(0, 40);
+}
+function momentActionPlan(action, uid, momentId, name, text, requestKey, at = Date.now()) {
+  const actor = String(uid || ''), serverName = String(name || '玩家').slice(0, 16);
+  if (!actor || !['post', 'like', 'comment'].includes(action)) return { err: '动态操作无效' };
+  if (action === 'post') {
+    const checked = ContentPolicy.evaluate(String(text || '').slice(0, 500));
+    if (checked.action !== 'allow') return { err: checked.userMessage || '内容暂不可发布' };
+    const id = 'm_' + crypto.createHash('sha256').update(`${actor}|${requestKey}`).digest('hex').slice(0, 24);
+    const nextMoment = { id, from: actor, name: serverName, text: checked.displayText.slice(0, 500), time: at,
+      likes: [], comments: [], moderation: null };
+    return { ok: true, action, uid: actor, momentId: id, ownerPublicId: publicActorId(actor), serverName,
+      text: checked.displayText.slice(0, 500), expectedMoment: null, nextMoment, requestKey, at,
+      response: { ok: true, action, momentId: id, requestId: requestKey } };
+  }
+  const current = findMoment(momentId);
+  if (!current) return { err: '动态不存在' };
+  const expectedMoment = momentSnapshot(current);
+  const nextMoment = momentSnapshot(current);
+  if (action === 'like') {
+    const likes = nextMoment.likes;
+    const atIndex = likes.indexOf(actor);
+    if (atIndex >= 0) likes.splice(atIndex, 1); else likes.push(actor);
+  } else {
+    const checked = ContentPolicy.evaluate(String(text || '').slice(0, 200));
+    if (checked.action !== 'allow') return { err: checked.userMessage || '评论内容暂不可发送' };
+    nextMoment.comments.push({ from: actor, name: serverName, text: checked.displayText.slice(0, 200), time: at });
+    nextMoment.comments = nextMoment.comments.slice(-200);
+  }
+  return { ok: true, action, uid: actor, momentId: String(momentId), ownerPublicId: publicActorId(current.from),
+    serverName, text: action === 'comment' ? nextMoment.comments[nextMoment.comments.length - 1].text : '',
+    expectedMoment, nextMoment, requestKey, at,
+    response: { ok: true, action, momentId: String(momentId), requestId: requestKey } };
+}
+async function momentActionRemote(action, uid, momentId, name, text, rawRequest) {
+  const actor = String(uid || ''), key = momentActionRequestKey(action, actor, momentId, rawRequest);
+  const plan = momentActionPlan(action, actor, momentId, name, text, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '动态操作失败' };
+  const result = await persistence.atomicMomentAction({
+    uid: actor, publicId: publicActorId(actor), action, requestKey: key, momentId: plan.momentId,
+    ownerPublicId: plan.ownerPublicId, serverName: plan.serverName, text: plan.text,
+    expectedMoment: plan.expectedMoment, nextMoment: plan.nextMoment, response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '动态操作失败' };
+  if (result.moment) applyMomentProjection(result.moment);
+  if (!store.state.platform.momentActionRequests || typeof store.state.platform.momentActionRequests !== 'object') {
+    store.state.platform.momentActionRequests = {};
+  }
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  store.state.platform.momentActionRequests[key] = relationCopy(base);
+  const keys = Object.keys(store.state.platform.momentActionRequests);
+  if (keys.length > 200) keys.slice(0, keys.length - 200)
+    .forEach(item => delete store.state.platform.momentActionRequests[item]);
+  return { ...base, duplicate: !!result.duplicate };
+}
+function enqueueMomentMutation(uid, work) {
+  const key = String(uid || '');
+  const previous = momentMutationTails.get(key) || Promise.resolve();
+  const next = previous.then(work, work);
+  const queued = next.finally(() => {
+    if (momentMutationTails.get(key) === queued) momentMutationTails.delete(key);
+  });
+  momentMutationTails.set(key, queued);
+  return next;
+}
 
 /** 注册协议处理器。返回 true 表示已处理 */
 function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
@@ -986,9 +1079,22 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         if (!text) return true;
          const checked = moderateSocialText(ws, s, text, 'moment_post', 'moment');
          if (!checked) return true;
-         const mo = addMoment(s.id, s.name, checked.displayText);
-        broadcastMoments(sessions);
-        if (bots) bots.onMomentPost(mo, s);
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMomentAction === 'function') {
+          enqueueMomentMutation(s.id, () => momentActionRemote('post', s.id, '', s.name, checked.displayText,
+            m.requestId || m.clientOrderId).then(result => {
+              if (!result || result.err) {
+                ws.send(JSON.stringify({ t: 'err', code: 'moment_post_failed', msg: result && result.err || '动态发布失败，请稍后重试' }));
+                return;
+              }
+              const mo = findMoment(result.momentId);
+              broadcastMoments(sessions);
+              if (bots && mo) bots.onMomentPost(mo, s);
+            }).catch(() => ws.send(JSON.stringify({ t: 'err', code: 'moment_post_failed', msg: '动态发布失败，请稍后重试' }))));
+        } else {
+          const mo = addMoment(s.id, s.name, checked.displayText);
+          broadcastMoments(sessions);
+          if (bots) bots.onMomentPost(mo, s);
+        }
         return true;
       }
       case 'moment_like': {
@@ -999,13 +1105,27 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
           ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '该动态不可操作' }));
           return true;
         }
-        if (setLike(m.id, s.id) === false) return true;
-        // 每日任务 like3：真实点赞事件驱动，不再只有测试伪造
-        const mo = store.state.moments.find(x => x.id === m.id);
-        events.emit('like', { from: s.id, to: mo ? mo.from : '', momentId: m.id });
-        if (mo && mo.from !== s.id) store.notify(mo.from, 'moment_like', {
-          fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
-        broadcastMoments(sessions);
+        const finishLike = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'moment_like_failed', msg: result && result.err || '动态点赞失败，请稍后重试' }));
+            return;
+          }
+          const mo = store.state.moments.find(x => x.id === m.id);
+          if (!result.duplicate) {
+            events.emit('like', { from: s.id, to: mo ? mo.from : '', momentId: m.id });
+            if (mo && mo.from !== s.id) store.notify(mo.from, 'moment_like', {
+              fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
+          }
+          broadcastMoments(sessions);
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMomentAction === 'function') {
+          enqueueMomentMutation(s.id, () => momentActionRemote('like', s.id, m.id, s.name, '',
+            m.requestId || m.clientOrderId).then(finishLike)
+            .catch(() => finishLike({ err: '动态点赞失败，请稍后重试' })));
+        } else {
+          if (setLike(m.id, s.id) === false) return true;
+          finishLike({ ok: true });
+        }
         return true;
       }
       case 'moment_comment': {
@@ -1019,11 +1139,25 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
          const text = String(m.text || '').trim().slice(0, 200);
          if (!text) return true;
          const checked = moderateSocialText(ws, s, text, 'moment_comment', `moment:${m.id}`);
-         if (!checked || !addComment(m.id, s.id, s.name, checked.displayText)) return true;
-        const mo = store.state.moments.find(x => x.id === m.id);
-        if (mo && mo.from !== s.id) store.notify(mo.from, 'moment_comment', {
-          fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
-        broadcastMoments(sessions);
+         if (!checked) return true;
+        const finishComment = result => {
+          if (!result || result.err) {
+            ws.send(JSON.stringify({ t: 'err', code: 'moment_comment_failed', msg: result && result.err || '评论失败，请稍后重试' }));
+            return;
+          }
+          const mo = store.state.moments.find(x => x.id === m.id);
+          if (!result.duplicate && mo && mo.from !== s.id) store.notify(mo.from, 'moment_comment', {
+            fromPublicId: publicActorId(s.id), fromName: s.name, momentId: m.id });
+          broadcastMoments(sessions);
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMomentAction === 'function') {
+          enqueueMomentMutation(s.id, () => momentActionRemote('comment', s.id, m.id, s.name, checked.displayText,
+            m.requestId || m.clientOrderId).then(finishComment)
+            .catch(() => finishComment({ err: '评论失败，请稍后重试' })));
+        } else {
+          if (!addComment(m.id, s.id, s.name, checked.displayText)) return true;
+          finishComment({ ok: true });
+        }
         return true;
       }
       case 'moment_report': {
