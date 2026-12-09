@@ -273,6 +273,12 @@ class OpsCenter {
 
   openAppeal(input) {
     const result = this.appeals.create(input);
+    if (!result.duplicate && this.store && typeof this.store.notify === 'function') {
+      this.store.notify(input.userId, 'appeal_created', {
+        appealId: result.appealId, targetType: result.targetType, targetId: result.targetId,
+        status: result.status, createdAt: result.createdAt,
+      });
+    }
     this.persist();
     return result;
   }
@@ -289,6 +295,12 @@ class OpsCenter {
 
   reviewAppeal(actor, appealId, decision, code, note) {
     const row = this.appeals.review(actor, appealId, decision, code, note);
+    if (this.store && typeof this.store.notify === 'function') {
+      this.store.notify(row.userId, 'appeal_reviewed', {
+        appealId: row.appealId, targetType: row.targetType, targetId: row.targetId,
+        status: row.status, decisionCode: row.decisionCode, reviewedAt: row.reviewedAt,
+      });
+    }
     this.persist();
     return this._appealPublic(row);
   }

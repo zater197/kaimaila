@@ -608,6 +608,10 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                     : "moment_comment".equals(n.optString("kind")) ? who + " 评论了你的动态"
                     : n.optString("kind", "").startsWith("wedding_") ? "💍 婚礼计划有新的进展"
                     : n.optString("kind", "").startsWith("auction_") ? "◇ 关系拍卖有新的出价或关系邀请"
+                    : "appeal_created".equals(n.optString("kind")) ? "申诉已提交，等待平台复核"
+                    : "appeal_reviewed".equals(n.optString("kind"))
+                        ? ("APPROVED".equals(n.optString("status")) ? "申诉复核已通过"
+                            : "REJECTED".equals(n.optString("status")) ? "申诉复核未通过" : "申诉复核状态已更新")
                     : "收到一条通知";
             if (n.optString("kind", "").startsWith("wedding_")) weddingNotice = true;
             if (n.optString("kind", "").startsWith("auction_")) auctionNotice = true;

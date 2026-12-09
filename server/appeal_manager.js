@@ -141,6 +141,9 @@ class AppealManager {
     if (!row) throw Object.assign(new Error('申诉不存在'), { code: 'APPEAL_NOT_FOUND' });
     if (!canSee(actor, row)) throw Object.assign(new Error('申诉不属于当前工作人员可见范围'), { code: 'APPEAL_SCOPE_FORBIDDEN' });
     RBAC.assertPermission(actor, RBAC.PERMISSIONS.APPEAL_CLAIM, resource(row));
+    if ([STATUS.APPROVED, STATUS.REJECTED].includes(row.status)) {
+      throw Object.assign(new Error('申诉已经结案，不能重复领取'), { code: 'APPEAL_FINALIZED' });
+    }
     if (row.assignedTo && row.assignedTo !== actor.adminId && !actor.global
       && !RBAC.hasPermission(actor, RBAC.PERMISSIONS.APPEAL_REVIEW, resource(row))) {
       throw Object.assign(new Error('该申诉已被其他工作人员领取'), { code: 'APPEAL_ASSIGNED' });
@@ -157,6 +160,9 @@ class AppealManager {
     if (!row) throw Object.assign(new Error('申诉不存在'), { code: 'APPEAL_NOT_FOUND' });
     if (!canSee(actor, row)) throw Object.assign(new Error('申诉不属于当前工作人员可见范围'), { code: 'APPEAL_SCOPE_FORBIDDEN' });
     RBAC.assertPermission(actor, RBAC.PERMISSIONS.APPEAL_REVIEW, resource(row));
+    if ([STATUS.APPROVED, STATUS.REJECTED].includes(row.status)) {
+      throw Object.assign(new Error('申诉已经结案，不能重复复核'), { code: 'APPEAL_FINALIZED' });
+    }
     if (!actor.global && row.assignedTo && row.assignedTo !== actor.adminId
       && !RBAC.hasPermission(actor, RBAC.PERMISSIONS.APPEAL_REVIEW, resource(row))) {
       throw Object.assign(new Error('申诉不属于当前工作人员'), { code: 'APPEAL_SCOPE_FORBIDDEN' });

@@ -4,7 +4,9 @@ const assert = require('assert');
 const { OpsCenter } = require('./ops_center');
 const PublicId = require('./public_id');
 
-const store = { state: { platform: {}, users: { u2: { createdAt: 1, name: '测试用户' } }, reports: [] }, saveSoon() {} };
+const sentNotifications = [];
+const store = { state: { platform: {}, users: { u2: { createdAt: 1, name: '测试用户' } }, reports: [] },
+  saveSoon() {}, notify(to, kind, data) { sentNotifications.push({ to, kind, data }); } };
 const root = { adminId: 'root', roles: ['super_admin'], global: true };
 const ops = new OpsCenter(store);
 const u2PublicId = PublicId.ensure(store, 'u2', 1);
@@ -16,6 +18,9 @@ const appealView = ops.listAppeals(root).find(row => row.appealId === appeal.app
 assert.strictEqual(appealView.userPublicId, u2PublicId);
 assert.strictEqual(Object.prototype.hasOwnProperty.call(appealView, 'userId'), false);
 assert.ok(ops.listCases(root).some(row => row.sourceType === 'appeal' && row.sourceId === appeal.appealId));
+assert.strictEqual(ops.reviewAppeal(root, appeal.appealId, 'APPROVE', 'MANUAL_REVIEWED', '已完成复核').status, 'APPROVED');
+assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_created'));
+assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_reviewed' && row.data.status === 'APPROVED'));
 
 const sku = ops.createSku(root, {
   tenantId: 'kaimaila', orgId: 'product', type: 'gift', name: '星河礼物',
