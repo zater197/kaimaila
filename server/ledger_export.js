@@ -163,18 +163,37 @@ function exportLedger(store, options = {}) {
       receiverIncomeDiamonds: integer(row.receiver_income_diamonds, 0), createdAt: integer(row.created_at, 0),
     }));
 
+  const openingBalances = [];
+  for (const uid of selectedUids) {
+    const current = accounts.filter(row => row.ownerUid === uid)
+      .reduce((sum, row) => sum + integer(row.balance, 0), 0);
+    const entries = journalEntries.filter(row => row.ownerUid === uid && MONETARY_BUCKETS.has(row.bucket));
+    const deltaSum = entries.reduce((sum, row) => sum + integer(row.delta, 0), 0);
+    openingBalances.push({
+      ownerUid: uid,
+      available: current - deltaSum,
+      source: entries.length ? 'derived_from_snapshot' : 'snapshot_current',
+      currentAvailable: current,
+      ledgerDelta: deltaSum,
+      entryCount: entries.length,
+    });
+    if (entries.length) warnings.push({ type: 'opening_balance_derived', uid });
+  }
+
   return {
     schemaVersion: SCHEMA_VERSION,
     currency: CURRENCY,
     source: 'kaimaila-json-snapshot',
     generatedAt: Date.now(),
     accounts,
+    openingBalances,
     journalEntries,
     rechargeOrders,
     giftOrders,
     warnings,
     summary: {
       accountCount: accounts.length,
+      openingBalanceCount: openingBalances.length,
       journalEntryCount: journalEntries.length,
       rechargeOrderCount: rechargeOrders.length,
       giftOrderCount: giftOrders.length,
