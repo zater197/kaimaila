@@ -61,7 +61,7 @@ $env:KM_PG_SCHEMA_READY = '1'
 $env:KM_PG_APPLICATION_ATOMIC_FLOWS = '1'
 ```
 
-缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js`、`node .\test_ring_assets_postgres.js`、`node .\test_auction_postgres.js`、`node .\test_guard_postgres.js`、`node .\test_asset_postgres.js` 与 `node .\test_exchange_postgres.js` 在无数据库环境运行；当前应分别看到 `20/20`、`9/9`、`10/10`、`10/10`、`7/7`、`7/7`、`7/7`，它们不代表真实数据库已连接。
+缺少任意能力时生产闸门必须保持阻断；不要用 `KM_PG_APPLICATION_ATOMIC_FLOWS=1` 代替真实代码审计和断电/并发演练。适配器边界专项可用 `node .\test_persistence_postgres.js`、`node .\test_recharge_postgres.js`、`node .\test_ring_assets_postgres.js`、`node .\test_auction_postgres.js`、`node .\test_guard_postgres.js`、`node .\test_asset_postgres.js`、`node .\test_exchange_postgres.js` 与 `node .\test_profile_postgres.js` 在无数据库环境运行；资料事务专项应看到 `7/7`，前述既有专项保持原记录，它们不代表真实数据库已连接。
 
 生产还必须配置安全告警通道：`KM_ALERT_WEBHOOK_URL` 必须是 HTTPS，`KM_ALERT_WEBHOOK_SECRET` 至少 32 位。达到阈值的认证失败、支付验签异常、内容安全、异常协议和快照恢复事件会异步发送 HMAC 告警；告警正文只包含事件摘要和不可逆指纹，不包含内部 UID、IP、token 或原始请求。接收端应校验 `x-kaimaila-alert-timestamp` 的时间窗和 `x-kaimaila-alert-signature`，并配置值班通知/升级策略。本机模式不配置也能运行，但只保留本地 JSONL 告警并明确 WARN。
 
@@ -212,7 +212,7 @@ Get-Content .\data\security-events.jsonl -Wait
 
 年龄分层还会在服务端业务入口再次计算：青少年可以浏览、聊天和进入公开房，但不能送礼/收礼、购买或绑定关系资产、建立 CP/兄弟关系或参与关系拍卖。客户端伪造 `youthMode`、`isAdult` 或绕过页面直接发协议都不能解除限制；这些拒绝会写入安全事件。普通成人之间的聊天、礼物和关系操作不受这条策略误伤。
 
-首登资料属于创建，不占用当天的修改次数。完成首登后，昵称和头像各自每天最多修改一次；性别首次选择后允许免费修改一次，第二次及以后每次修改扣 1000 钻石，扣款复用服务端钱包账本。生日可以随时更新，但每次仍由服务端校验真实日期和年龄范围。所有规则同时覆盖 `profile_update`、旧版 `profile_set` 和 `avatar_set`，避免旧客户端路径绕过限制。
+首登资料属于创建，不占用当天的修改次数。完成首登后，昵称和头像各自每天最多修改一次；性别首次选择后允许免费修改一次，第二次及以后每次修改扣 1000 钻石，扣款复用服务端钱包账本。生日可以随时更新，但每次仍由服务端校验真实日期和年龄范围。所有规则同时覆盖 `profile_update`、旧版 `profile_set` 和 `avatar_set`，避免旧客户端路径绕过限制。远端 PostgreSQL 模式下三条路径都必须携带 `clientOrderId`，由 `atomicProfileUpdate` 串行化资料字段、性别费用、钱包、流水和 outbox；Android 只提交请求意图，不在本地计算性别收费或写入余额。
 
 ## 迁移到正式服务器
 
