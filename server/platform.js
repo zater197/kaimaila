@@ -1142,6 +1142,61 @@ function redPacketOpen(uid, packetId, roomId) {
   return { ok: true, amount, expirable: grant.expirable, expireAt: grant.expireAt,
     packet: { id: p.id, remaining: p.remaining, openedCount: p.openedCount, expiresAt: p.expiresAt } };
 }
+
+function redPacketRequestKey(roomId, uid, packetId) {
+  return 'rp_' + crypto.createHash('sha256')
+    .update(`${String(roomId)}|${String(uid)}|${String(packetId)}`).digest('hex').slice(0, 40);
+}
+
+function redPacketPlan(roomId, uid, packetId, requestKey, at = Date.now()) {
+  const id = String(roomId || ''), user = String(uid || ''), packet = String(packetId || '');
+  const r = roomStatOf(id);
+  const replay = requestKey && r.rewardRequests && r.rewardRequests[requestKey];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const p = r.redPackets[packet];
+  if (!p || String(p.roomId) !== id) return { err: '红包不存在或已过期' };
+  if (Number(p.expiresAt) <= at || Number(p.remaining) <= 0 || Number(p.openedCount) >= Number(p.maxRecipients)) {
+    return { err: '红包已结束' };
+  }
+  if (p.opened && p.opened[user]) return { err: '你已经抢过这个红包了' };
+  const slots = Math.max(1, Number(p.maxRecipients) - Number(p.openedCount));
+  const amount = slots === 1 ? Number(p.remaining)
+    : Math.max(1, Math.min(Number(p.remaining), Math.ceil(Number(p.remaining) / slots)));
+  const expectedPacket = cloneValue(p), nextPacket = cloneValue(p);
+  if (!nextPacket.opened || typeof nextPacket.opened !== 'object') nextPacket.opened = {};
+  nextPacket.opened[user] = amount;
+  nextPacket.openedCount = Number(nextPacket.openedCount) + 1;
+  nextPacket.remaining = Number(nextPacket.remaining) - amount;
+  return { ok: true, expectedPacket, nextPacket, amount,
+    response: { ok: true, amount, requestId: String(requestKey || '') } };
+}
+
+async function redPacketOpenRemote(roomId, uid, packetId, requestId) {
+  const id = String(roomId || ''), user = String(uid || ''), packet = String(packetId || '');
+  const r = roomStatOf(id), key = String(requestId || '').trim() || redPacketRequestKey(id, user, packet);
+  const plan = redPacketPlan(id, user, packet, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '红包领取失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true, packet: redPacketView(r.redPackets[packet]) };
+  const result = await persistence.atomicRedPacketOpen({
+    uid: user, publicId: PublicId.publicIdOf(store, user), roomId: id, packetId: packet,
+    requestKey: key, expectedPacket: plan.expectedPacket, nextPacket: plan.nextPacket,
+    amount: plan.amount, response: plan.response, at: Date.now(),
+  });
+  if (!result || !result.ok) return result || { err: '红包领取失败' };
+  const roomState = P().roomStats[id] || (P().roomStats[id] = {});
+  if (!roomState.redPackets || typeof roomState.redPackets !== 'object') roomState.redPackets = {};
+  roomState.redPackets[packet] = cloneValue(result.packet || plan.nextPacket);
+  if (!roomState.rewardRequests || typeof roomState.rewardRequests !== 'object') roomState.rewardRequests = {};
+  if (result.responsePayload) roomState.rewardRequests[key] = cloneValue(result.responsePayload);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(user, result.wallet);
+  syncWalletProjection(user, result.wallet, { persist: false });
+  store.saveSoon();
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  const wallet = result.wallet || Gift.view(user);
+  return { ...base, duplicate: !!result.duplicate, expirable: wallet.expirable,
+    expireAt: wallet.expireAt, packet: redPacketView(roomState.redPackets[packet]) };
+}
 function relationshipLinks(seats) {
   const links = [];
   if (!Array.isArray(seats)) return links;
@@ -2777,15 +2832,24 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
           send({ t: 'err', msg: '请先进入房间再抢红包' });
           return true;
         }
-        const r = redPacketOpen(s.id, m.packetId, rid);
-        if (r.err) send({ t: 'err', msg: r.err });
-        else {
-          send({ t: 'red_packet_open_ok', ...r });
-          room.broadcast({ t: 'room_red_packet', roomId: rid, packet: r.packet });
-          const event = roomActivityPush(rid, 'red_packet_open', {
-            actor: s.id, text: `${s.name || '玩家'} 抢到了火箭红包`,
-          });
-          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+        const finish = r => {
+          if (r.err) send({ t: 'err', code: 'red_packet_open_failed', msg: r.err });
+          else {
+            send({ t: 'red_packet_open_ok', ...r });
+            room.broadcast({ t: 'room_red_packet', roomId: rid, packet: r.packet });
+            const event = roomActivityPush(rid, 'red_packet_open', {
+              actor: s.id, text: `${s.name || '玩家'} 抢到了火箭红包`,
+            });
+            if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+          }
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRedPacketOpen === 'function') {
+          const work = () => redPacketOpenRemote(rid, s.id, m.packetId, m.requestId || m.clientOrderId)
+            .then(finish)
+            .catch(() => finish({ err: '红包领取失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          finish(redPacketOpen(s.id, m.packetId, rid));
         }
         return true;
       }

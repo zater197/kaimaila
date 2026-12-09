@@ -50,6 +50,7 @@ const REQUIRED_METHODS = [
   'atomicDailyReward',
   'atomicCompanionReward',
   'atomicRoomLikeChestClaim',
+  'atomicRedPacketOpen',
   'drainOutbox',
 ];
 
