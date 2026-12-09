@@ -41,6 +41,17 @@ function securityAlertView(row) {
   return out;
 }
 
+function securityEventView(row) {
+  const out = {};
+  for (const [key, value] of Object.entries(row || {})) {
+    if (/password|token|secret|signature|raw|authorization|uid|userid|accountid|loginid|deviceid|devicetoken|bucketkey/i.test(key)) continue;
+    if (value == null || typeof value === 'function') continue;
+    if (typeof value === 'number' || typeof value === 'boolean') out[key] = value;
+    else out[key] = text(value, 180);
+  }
+  return out;
+}
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -962,7 +973,7 @@ class OpsCenter {
         acknowledgedBy: ack ? text(ack.adminId, 128) : '',
       };
     });
-    return { alerts, events: Security.recentEvents(limit) };
+    return { alerts, events: Security.recentEvents(limit).map(securityEventView) };
   }
 
   acknowledgeSecurityAlert(actor, alertId, note = '') {

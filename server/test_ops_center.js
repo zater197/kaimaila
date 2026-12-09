@@ -25,6 +25,8 @@ Security.record('case_sla_breached', 'critical', null, { uid: 'internal-user-sho
 const privateAlert = ops.securityAlerts(root).alerts.find(row => row.type === 'case_sla_breached' && row.id !== securityAlert.id);
 assert.ok(privateAlert && privateAlert.subject.startsWith('hash:'));
 assert.ok(!Object.prototype.hasOwnProperty.call(privateAlert, 'bucketKey'));
+const privateEvent = ops.securityAlerts(root).events.find(row => row.caseId === 'case_alert_private');
+assert.ok(privateEvent && !Object.prototype.hasOwnProperty.call(privateEvent, 'uid'));
 const acknowledgedAlert = ops.acknowledgeSecurityAlert(root, securityAlert.id, '已接收并开始核查');
 assert.strictEqual(acknowledgedAlert.acknowledged, true);
 assert.strictEqual(ops.securityAlerts(root).alerts.find(row => row.id === securityAlert.id).acknowledged, true);
