@@ -4,6 +4,8 @@
 
 婚礼创建、请柬邀请、角色确认/拒绝和仪式启动在远端 PostgreSQL 模式下统一走 `atomicWeddingAction`：平台层生成状态计划，服务端锁定婚礼/关系投影，校验公开 ID、CP 关系、互关/拉黑、角色上限和主持人资格，写幂等响应与 `wedding_changed` outbox 后才返回成功。Android 四类请求带 requestId；专项 PostgreSQL `7/7`、远端桥接 `9/9`，不代表真实 PostgreSQL 已连接。
 
+师徒申请和徒弟确认在远端 PostgreSQL 模式下统一走 `atomicMentorAction`：服务端校验荣耀等级、唯一师父、徒弟名额、全局毕业标记、公开 ID 和会话身份，把师徒投影、关系初始化/确认、幂等响应和 `mentor_changed` outbox 一次提交。专项 PostgreSQL `9/9`、远端桥接 `6/6`，不代表真实 PostgreSQL 已连接。
+
 每日签到、任务领奖和签到宝箱在远端 PostgreSQL 模式下统一走 `atomicDailyReward`：服务端校验旧档案、更新档案和限时钻桶，写幂等响应、流水与 outbox 后才返回成功。Android 请求带 `requestId`；本机 JSON 模式保留原有同步闭环用于局域网验收。当前专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
 陪伴房奖励在远端模式下走 `atomicCompanionReward`：服务端依据房间生命周期计算的真实重叠时长生成计划，将限时钻、临时头像框、陪伴任务、活跃度和联盟任务状态一次提交；只有事务成功后房间才向客户端发送 `companion_reward`。专项 `9/9`，不代表真实 PostgreSQL 已连接。
@@ -78,7 +80,7 @@ node .\preflight.js --production
 
 ### PostgreSQL 生产候选
 
-当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、通过 `postgres_rehearsal.js`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/邀请/角色确认/仪式启动、房间点赞/升级、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、联盟与房间奖励、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
+当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、通过 `postgres_rehearsal.js`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/邀请/角色确认/仪式启动、房间点赞/升级、师徒申请/接受/出师、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、联盟与房间奖励、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
 
 ```powershell
 $env:KM_PERSISTENCE_ADAPTER = 'postgres'
