@@ -792,13 +792,14 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const reason = String(m.reason || '其他').slice(0, 80);
         const context = String(m.context || '').slice(0, 120);
         if (!to || to === s.id) return true;
-        store.addReport(s.id, to, reason, context, {
+        const rec = store.addReport(s.id, to, reason, context, {
           roomId: s.roomId || '',
           orgId: process.env.KM_ORG_ID || 'kaimaila',
           requestId: m.requestId,
         });
         security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
-        ws.send(JSON.stringify({ t: 'report_ok', toPublicId: publicActorId(to), msg: '举报已提交，平台会进行核查' }));
+        ws.send(JSON.stringify({ t: 'report_ok', toPublicId: publicActorId(to), reportId: rec.reportId,
+          duplicate: !!rec.duplicate, msg: '举报已提交，平台会进行核查' }));
         return true;
       }
       case 'moment_list': {
