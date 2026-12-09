@@ -63,6 +63,8 @@ function ensureState(store) {
   if (!Array.isArray(ops.auditEvents)) ops.auditEvents = [];
   if (!Array.isArray(ops.cases)) ops.cases = [];
   if (!Array.isArray(ops.appeals)) ops.appeals = [];
+  if (!ops.securityAlertAcks || typeof ops.securityAlertAcks !== 'object'
+    || Array.isArray(ops.securityAlertAcks)) ops.securityAlertAcks = {};
   return ops;
 }
 
@@ -940,7 +942,39 @@ class OpsCenter {
 
   securityAlerts(actor, limit) {
     this._must(actor, RBAC.PERMISSIONS.AUDIT_READ, { orgId: actorOrg(actor), type: 'security_alert' });
-    return { alerts: Security.listAlerts(limit), events: Security.recentEvents(limit) };
+    const acks = this.state.securityAlertAcks || {};
+    const alerts = Security.listAlerts(limit).map(row => {
+      const ack = acks[row.id];
+      return { ...row,
+        acknowledged: !!ack,
+        acknowledgedAt: ack ? Number(ack.at) || 0 : 0,
+        acknowledgedBy: ack ? text(ack.adminId, 128) : '',
+      };
+    });
+    return { alerts, events: Security.recentEvents(limit) };
+  }
+
+  acknowledgeSecurityAlert(actor, alertId, note = '') {
+    this._must(actor, RBAC.PERMISSIONS.SECURITY_ALERT_ACK,
+      { orgId: actorOrg(actor), type: 'security_alert', id: text(alertId, 128) });
+    const id = text(alertId, 128);
+    const alert = Security.listAlerts(1000).find(row => row && row.id === id);
+    if (!alert) throw Object.assign(new Error('安全告警不存在或已超出可确认范围'), { code: 'SECURITY_ALERT_NOT_FOUND' });
+    const acks = this.state.securityAlertAcks;
+    if (acks[id]) {
+      return { ...alert, acknowledged: true, acknowledgedAt: Number(acks[id].at) || 0,
+        acknowledgedBy: text(acks[id].adminId, 128), duplicate: true };
+    }
+    const at = Date.now();
+    acks[id] = { alertId: id, at, adminId: text(actor.adminId, 128), note: text(note, 240) };
+    const ids = Object.keys(acks);
+    if (ids.length > 2000) ids.slice(0, ids.length - 2000).forEach(key => delete acks[key]);
+    this.audit.append({ action: 'security.alert_acknowledged', actor,
+      target: { type: 'security_alert', id },
+      metadata: { level: text(alert.level, 24), type: text(alert.type, 80), note: text(note, 240) } });
+    this.persist();
+    return { ...alert, acknowledged: true, acknowledgedAt: at,
+      acknowledgedBy: text(actor.adminId, 128), duplicate: false };
   }
 }
 

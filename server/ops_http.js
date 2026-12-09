@@ -237,6 +237,10 @@ function createHandler({ ops, roomList, roomSnapshot }) {
         const query = new URL(req.url, 'http://localhost').searchParams;
         return send(res, 200, { ok: true, data: ops.securityAlerts(actor, query.get('limit')) });
       }
+      if (method === 'POST' && pathname === '/ops/security/alerts/ack') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.acknowledgeSecurityAlert(actor, body.alertId, body.note) });
+      }
       if (method === 'GET' && pathname === '/ops/approvals') {
         const query = new URL(req.url, 'http://localhost').searchParams;
         return send(res, 200, { ok: true, data: ops.listApprovals(actor, { status: query.get('status') || '', limit: query.get('limit') || 100 }) });

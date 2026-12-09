@@ -59,6 +59,7 @@ const PERMISSIONS = Object.freeze({
   FINANCE_RECONCILE: 'finance.reconcile',
   FINANCE_COMMISSION_APPROVE: 'finance.commission.approve',
   AUDIT_READ: 'audit.read',
+  SECURITY_ALERT_ACK: 'security.alert.ack',
   RBAC_MANAGE: 'rbac.manage',
   SYSTEM_CONFIG_PUBLISH: 'system.config.publish',
 });
@@ -236,7 +237,7 @@ const ROLE_DEFINITIONS = deepFreeze({
   },
   auditor: {
     label: '审计员',
-    grants: [grant(PERMISSIONS.AUDIT_READ, SCOPES.ORG), grant(PERMISSIONS.CASE_READ, SCOPES.ORG), grant(PERMISSIONS.APPEAL_READ, SCOPES.ORG)],
+    grants: [grant(PERMISSIONS.AUDIT_READ, SCOPES.ORG), grant(PERMISSIONS.SECURITY_ALERT_ACK, SCOPES.ORG), grant(PERMISSIONS.CASE_READ, SCOPES.ORG), grant(PERMISSIONS.APPEAL_READ, SCOPES.ORG)],
   },
   super_admin: {
     label: '超级管理员',

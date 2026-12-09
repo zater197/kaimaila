@@ -11,12 +11,19 @@ process.env.KM_ALERT_LOG = alertLog;
 process.on('exit', () => { try { fs.unlinkSync(securityLog); } catch (_) {} try { fs.unlinkSync(alertLog); } catch (_) {} });
 const { OpsCenter } = require('./ops_center');
 const PublicId = require('./public_id');
+const Security = require('./security_log');
 
 const sentNotifications = [];
 const store = { state: { platform: {}, users: { u2: { createdAt: 1, name: '测试用户' } }, reports: [] },
   saveSoon() {}, notify(to, kind, data) { sentNotifications.push({ to, kind, data }); } };
 const root = { adminId: 'root', roles: ['super_admin'], global: true };
 const ops = new OpsCenter(store);
+Security.record('case_sla_breached', 'critical', null, { caseId: 'case_alert_1', sourceType: 'report', priority: 'HIGH' });
+const securityAlert = ops.securityAlerts(root).alerts.find(row => row.type === 'case_sla_breached');
+assert.ok(securityAlert && securityAlert.id);
+const acknowledgedAlert = ops.acknowledgeSecurityAlert(root, securityAlert.id, '已接收并开始核查');
+assert.strictEqual(acknowledgedAlert.acknowledged, true);
+assert.strictEqual(ops.securityAlerts(root).alerts.find(row => row.id === securityAlert.id).acknowledged, true);
 const u2PublicId = PublicId.ensure(store, 'u2', 1);
 
 const appeal = ops.openAppeal({ userId: 'u2', targetType: 'report', targetId: 'r_ops_1',

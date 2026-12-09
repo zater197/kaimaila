@@ -16,6 +16,7 @@ process.env.KM_ADMIN_PRINCIPALS = JSON.stringify([
   { token: 'activity-secret', adminId: 'activity-01', roles: ['activity_operator'], tenantId: 'kaimaila', orgIds: ['activity'] },
   { token: 'privacy-secret', adminId: 'privacy-01', roles: ['privacy_operator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
   { token: 'finance-secret', adminId: 'finance-01', roles: ['finance_operator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
+  { token: 'auditor-secret', adminId: 'auditor-01', roles: ['auditor'], tenantId: 'kaimaila', orgIds: ['kaimaila'] },
 ]);
 
 const calls = [];
@@ -32,6 +33,8 @@ const ops = {
   executePrivacyRequest(actor, requestId) { return { actor: actor.adminId, requestId, status: 'EXECUTED' }; },
   walletLedger(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', rows: [] }; },
   walletAudit(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', ok: true, issues: [] }; },
+  securityAlerts(actor) { return { actor: actor.adminId, alerts: [{ id: 'sa-1', acknowledged: false }] }; },
+  acknowledgeSecurityAlert(actor, alertId, note) { return { actor: actor.adminId, alertId, note, acknowledged: true }; },
   listCases(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
   claimCase(actor, caseId) { return { actor: actor.adminId, caseId, status: 'IN_PROGRESS' }; },
   updateCase(actor, caseId, patch) { return { actor: actor.adminId, caseId, status: patch.status }; },
@@ -118,6 +121,15 @@ function request(port, path, token, options = {}) {
     assert.strictEqual(financeAudit.status, 200);
     assert.strictEqual(financeAudit.json.data.actor, 'finance-01');
     assert.strictEqual(financeAudit.json.data.publicId, '4016');
+    const alerts = await request(port, '/ops/security/alerts?limit=10', 'auditor-secret');
+    assert.strictEqual(alerts.status, 200);
+    assert.strictEqual(alerts.json.data.actor, 'auditor-01');
+    const acknowledged = await request(port, '/ops/security/alerts/ack', 'auditor-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alertId: 'sa-1', note: '已接收' }),
+    });
+    assert.strictEqual(acknowledged.status, 200);
+    assert.strictEqual(acknowledged.json.data.acknowledged, true);
     const cases = await request(port, '/ops/cases?status=OPEN', 'cs-secret');
     assert.strictEqual(cases.status, 200);
     assert.strictEqual(cases.json.data[0].actor, 'cs-01');
