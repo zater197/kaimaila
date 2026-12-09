@@ -6,6 +6,8 @@
 
 师徒申请和徒弟确认在远端 PostgreSQL 模式下统一走 `atomicMentorAction`：服务端校验荣耀等级、唯一师父、徒弟名额、全局毕业标记、公开 ID 和会话身份，把师徒投影、关系初始化/确认、幂等响应和 `mentor_changed` outbox 一次提交。专项 PostgreSQL `9/9`、远端桥接 `6/6`，不代表真实 PostgreSQL 已连接。
 
+粉丝团加入和签到在远端 PostgreSQL 模式下统一走 `atomicFanAction`：服务端生成加入/签到计划，锁定粉丝团和用户档案，校验重复签到、积分增量、活跃度和公开 ID 映射，提交幂等响应与 `fan_changed` outbox。关注、取关、拉黑、解除拉黑统一走 `atomicSocialRelationAction`：拉黑同事务撤销双方关注，伪造公开号先于用户 upsert 和幂等回放被拒绝；客户端只提交公开目标编号和 requestId。粉丝团专项 PostgreSQL `9/9`、远端桥接 `6/6`，社交关系专项 PostgreSQL `9/9`、远端桥接 `8/8`，不代表真实 PostgreSQL 已连接。
+
 每日签到、任务领奖和签到宝箱在远端 PostgreSQL 模式下统一走 `atomicDailyReward`：服务端校验旧档案、更新档案和限时钻桶，写幂等响应、流水与 outbox 后才返回成功。Android 请求带 `requestId`；本机 JSON 模式保留原有同步闭环用于局域网验收。当前专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
 陪伴房奖励在远端模式下走 `atomicCompanionReward`：服务端依据房间生命周期计算的真实重叠时长生成计划，将限时钻、临时头像框、陪伴任务、活跃度和联盟任务状态一次提交；只有事务成功后房间才向客户端发送 `companion_reward`。专项 `9/9`，不代表真实 PostgreSQL 已连接。
