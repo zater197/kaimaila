@@ -2,11 +2,13 @@
 'use strict';
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
+const os = require('os');
+const path = require('path');
 
 // 3999 可能被本机微信插件占用；使用测试专用高位端口，避免把外部进程
 // 的端口占用误判为社交协议回归失败。
 const PORT = 43999;
-const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-' + PORT + '.json') }, stdio: 'ignore' });
+const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0', KM_DATA_FILE: path.join(os.tmpdir(), 'kaimaila-social-' + process.pid + '-' + PORT + '.json') }, stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function waitHealth() {
   for (let i = 0; i < 80; i++) {

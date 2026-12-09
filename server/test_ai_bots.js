@@ -6,6 +6,8 @@
 const { spawn } = require('child_process');
 const net = require('net');
 const WebSocket = require('ws');
+const os = require('os');
+const path = require('path');
 
 let PORT = 0;
 let srv = null;
@@ -20,6 +22,16 @@ function freePort() {
   });
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitHealth() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const response = await fetch('http://127.0.0.1:' + PORT + '/health');
+      if (response.ok) return true;
+    } catch (_) {}
+    await sleep(50);
+  }
+  return false;
+}
 let pass = 0, fail = 0;
 const check = (name, ok, extra) => {
   if (ok) { pass++; console.log('  ✓ ' + name + (extra ? ' :: ' + extra : '')); }
@@ -65,11 +77,11 @@ class Client {
     env: {
       ...process.env, PORT: String(PORT), SOCIAL_BOTS: '1', KM_AI_BOTS: '0',
       BOT_MOMENT_INTERVAL_MS: '60000', KM_CLOUD: '0',
-      KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-ai-' + PORT + '.json'),
+      KM_DATA_FILE: path.join(os.tmpdir(), 'kaimaila-ai-' + process.pid + '-' + PORT + '.json'),
     },
     stdio: 'ignore',
   });
-  await sleep(900);
+  if (!await waitHealth()) { srv.kill(); throw new Error('AI 陪玩测试服务启动失败'); }
   const c = new Client();
   await c.open('AI测试真人');
 
@@ -91,6 +103,12 @@ class Client {
   if (reply) {
     check('回复为非空中文文本', reply.text.length >= 4 && /[\u4e00-\u9fa5]/.test(reply.text));
   }
+
+  c.send({ t: 'user_profile', publicId: 'bot_nuan' });
+  const botProfile = await c.wait(m => m.t === 'user_profile_ok' && m.publicId === 'bot_nuan', 6000);
+  check('机器人公开资料明确标记自动化账号', !!botProfile && botProfile.user.automated === true
+    && botProfile.user.accountLabel === 'AI陪玩');
+  check('机器人公开资料仍不下发内部 UID', !!botProfile && !Object.prototype.hasOwnProperty.call(botProfile.user, 'id'));
 
   c.close();
   srv.kill();

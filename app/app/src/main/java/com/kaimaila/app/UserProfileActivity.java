@@ -152,6 +152,8 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             lp.setMargins(0, 0, dp(7), 0);
             tags.addView(chip, lp);
         }
+        if (u.optBoolean("automated", false)) addProfileTag(tags,
+                u.optString("accountLabel", "AI陪玩"));
 
         String style = u.optString("profileStyle", "aurora");
         int[] colors;
@@ -163,6 +165,19 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         hero.setCornerRadius(dp(18));
         findViewById(R.id.profileHero).setBackground(hero);
+    }
+
+    private void addProfileTag(LinearLayout tags, String value) {
+        TextView chip = new TextView(this);
+        chip.setText(value == null || value.trim().isEmpty() ? "AI陪玩" : value.trim());
+        chip.setTextSize(12);
+        chip.setTextColor(Color.parseColor("#F6D58A"));
+        chip.setGravity(android.view.Gravity.CENTER);
+        chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+        chip.setBackgroundResource(R.drawable.bg_badge_gold);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(30));
+        lp.setMargins(0, 0, dp(7), 0);
+        tags.addView(chip, lp);
     }
 
     private String followLabel(String state) {

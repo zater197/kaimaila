@@ -441,6 +441,8 @@ function publicUser(id, viewerId, sessions, bots) {
   return {
     publicId: publicActorId(id),
     name: String((bot && bot.name) || (session && session.name) || profile.name || '玩家'),
+    automated: !!bot,
+    accountLabel: bot ? 'AI陪玩' : '',
     avatar: avatarOf(id), online: !!(session && session.ws && session.ws.readyState === 1),
     following: store.isFollowing(viewerId, id),
     fans: store.followersOf(id).length,
