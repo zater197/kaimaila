@@ -74,9 +74,11 @@ node .\preflight.js --production
 
 `--production` 返回 `READY` 才能交给运营发布；当前支付按计划留到最后，因此在支付供应商和微信/QQ/短信适配器接入前，生产检查应当保持 `NOT_READY`。
 
+真实 PostgreSQL 演练使用 `node .\postgres_rehearsal.js`。脚本不会自动执行 schema、不会写业务表、不会打印连接串；它会检查核心表/列/唯一约束、PostgreSQL 15+ 主库、事务回滚、幂等唯一约束和双连接事务锁。未配置 `KM_PG_URL`/`DATABASE_URL` 时必须失败，不把 fake pool 当成真实库。`start-local.ps1 -Mode production` 会在 PostgreSQL 模式下自动执行该闸门，演练失败就拒绝启动。
+
 ### PostgreSQL 生产候选
 
-当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
+当前本机默认仍是 `local_json`。PostgreSQL 适配器只在显式选择 `KM_PERSISTENCE_ADAPTER=postgres` 且安装依赖、执行 `postgres_schema.sql`、通过 `postgres_rehearsal.js`、完成数据迁移和应用级事务演练后使用。当前已接入礼物扣款/收礼分成/免费券领取、戒指购买/绑定/升级/特殊礼物掉落、关系申请/接受/拒绝、婚礼创建/邀请/角色确认/仪式启动、关系拍卖竞价/取消/结算、守护购买、贵族首开、装扮购买、双币兑换、资料更新、活动任务领奖/抽奖、联盟与房间奖励、充值入账与退款冲正的数据库原子流程；其它关系资产仍未接入，生产开关不能打开。至少需要部署环境注入：
 
 ```powershell
 $env:KM_PERSISTENCE_ADAPTER = 'postgres'

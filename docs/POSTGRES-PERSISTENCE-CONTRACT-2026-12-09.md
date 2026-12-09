@@ -2,6 +2,7 @@
 
 本轮没有把 PostgreSQL 假装成已接入，而是先把生产目标和启动闸门固定下来：
 
+- `server/postgres_rehearsal.js` 是真实数据库演练闸门：不自动迁移、不写业务表，检查核心 schema、主库状态、回滚、幂等唯一约束和双连接事务锁；没有 `KM_PG_URL`/`DATABASE_URL` 必须失败。
 - `server/persistence_contract.js` 要求生产适配器具备事务、同事务 outbox、账户锁、唯一幂等、应用级原子流程，以及钱包/订单/流水/全状态投影的方法集。
 - `server/deployment_guard.js` 现在不接受只声明 `available=true` 的空壳适配器；缺任一能力就 fail-closed。
 - `server/postgres_schema.sql` 是目标表结构，覆盖账号/公开身份、受保护生日、钱包、事务/分录、充值订单、礼物订单、outbox 和请求幂等。
