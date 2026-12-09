@@ -21,10 +21,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const originalCreate = persistence.atomicFamilyCreate;
   const originalJoin = persistence.atomicFamilyJoin;
   const originalMemberAction = persistence.atomicFamilyMemberAction;
+  const originalRoomLike = persistence.atomicRoomLike;
   const originalRelationshipAction = persistence.atomicRelationshipAction;
   let signInput = null, taskInput = null, chatInput = null;
   let createInput = null, joinInput = null;
   let memberActionInput = null;
+  let roomLikeInput = null;
   let relationshipInput = null;
   try {
     persistence.remoteAuthoritative = true;
@@ -52,6 +54,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       joinInput = input;
       return { ok: true, duplicate: false, responsePayload: input.response,
         family: input.nextFamily, familyTask: { day: '2099-01-01', coins: 0, signins: {}, members: {}, spins: 0 } };
+    };
+    persistence.atomicRoomLike = async input => {
+      roomLikeInput = input;
+      return { ok: true, duplicate: false, responsePayload: input.response,
+        roomStats: input.nextRoom, roomLevel: input.nextRoomLevel };
     };
     persistence.atomicFamilyMemberAction = async input => {
       memberActionInput = input;
@@ -112,6 +119,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     handler(ws, session, { t: 'room_like' });
     await sleep(30);
     assert.ok(messages.some(x => x.t === 'room_like_ok'), '点赞协议保持原有回包');
+    assert.ok(roomLikeInput && roomLikeInput.requestKey, '点赞状态进入远端原子入口');
     assert.ok(taskInput && taskInput.taskId === 'like' && taskInput.familyId === family.id,
       '点赞任务进入远端原子入口');
     assert.ok(!Platform.familyHome(uid).tasks.find(x => x.id === 'like').claimed,
@@ -141,7 +149,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.ok(messages.some(x => x.t === 'relationship_accept_ok'), '关系接受协议进入远端原子入口并回包');
     assert.ok(Platform.relationshipView(relationA, relationB).bond
       && Platform.relationshipView(relationA, relationB).bond.status === 'active', '关系事务结果回写当前读模型');
-    console.log('结果: 18/18');
+    console.log('结果: 19/19');
   } finally {
     persistence.remoteAuthoritative = originalRemote;
     persistence.atomicFamilySign = originalSign;
@@ -150,6 +158,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     persistence.atomicFamilyCreate = originalCreate;
     persistence.atomicFamilyJoin = originalJoin;
     persistence.atomicFamilyMemberAction = originalMemberAction;
+    persistence.atomicRoomLike = originalRoomLike;
     persistence.atomicRelationshipAction = originalRelationshipAction;
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

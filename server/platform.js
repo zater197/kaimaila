@@ -1058,29 +1058,93 @@ function roomLikeChestStart(roomId, uid, roomLevelValue) {
   store.saveSoon();
   return { ok: true, chest: roomLikeChestView(id) };
 }
-function roomLike(roomId, uid) {
-  const id = String(roomId || ''), user = String(uid || '');
-  if (!id || !user) return { err: '房间或用户无效' };
+
+function roomLikeRequestKey(roomId, uid, rawRequest, at = Date.now()) {
+  const raw = String(rawRequest || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  const bucket = Math.floor(Number(at || Date.now()) / (5 * 60 * 1000));
+  return 'rl_' + crypto.createHash('sha256')
+    .update(`${String(roomId)}|${String(uid)}|${bucket}`).digest('hex').slice(0, 40);
+}
+
+function roomLikePlan(roomId, uid, requestKey, at = Date.now(), allowCooldownPlan = false) {
+  const id = String(roomId || ''), user = String(uid || ''), key = String(requestKey || '');
+  if (!id || !user || !key) return { err: '房间或用户无效' };
   const r = roomStatOf(id);
+  const replayKey = `room_like:${key}`;
+  const replay = r.rewardRequests && r.rewardRequests[replayKey];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
   const last = Number(r.users[user] || 0);
-  if (Date.now() - last < 5 * 60 * 1000) return { err: '点赞太快了', cooldownMs: 5 * 60 * 1000 };
-  r.users[user] = Date.now(); r.likes = Math.min(999999999, (Number(r.likes) || 0) + 1);
-  r.likeCounts[user] = Math.min(999999999, (Number(r.likeCounts[user]) || 0) + 1);
-  const c = r.likeChest;
-  if (c && c.expiresAt > Date.now() && c.state === 'active') {
-    c.progress = Math.min(c.target, (Number(c.progress) || 0) + 1);
+  if (!allowCooldownPlan && last > 0 && Number(at) - last < 5 * 60 * 1000) {
+    return { err: '点赞太快了', cooldownMs: 5 * 60 * 1000 };
+  }
+  const expectedRoom = cloneValue(r), nextRoom = cloneValue(r);
+  const expectedRoomLevel = cloneValue(roomLevel(id)), nextRoomLevel = cloneValue(roomLevel(id));
+  nextRoom.users[user] = Number(at);
+  nextRoom.likes = Math.min(999999999, (Number(nextRoom.likes) || 0) + 1);
+  nextRoom.likeCounts[user] = Math.min(999999999, (Number(nextRoom.likeCounts[user]) || 0) + 1);
+  const c = nextRoom.likeChest;
+  if (c && Number(c.expiresAt) > Number(at) && c.state === 'active') {
+    c.progress = Math.min(Number(c.target) || 0, (Number(c.progress) || 0) + 1);
     c.participants[user] = (Number(c.participants[user]) || 0) + 1;
     if (c.progress >= c.target) {
       c.state = 'ready';
       const count = Math.max(1, Object.keys(c.participants).length);
-      c.perUser = Math.max(1, Math.floor(c.rewardTotal / count));
+      c.perUser = Math.max(1, Math.floor(Number(c.rewardTotal) / count));
     }
   }
-  const roomProgress = addRoomExp(id, 1);
+  const beforeLevel = Number(nextRoomLevel.level) || 0;
+  nextRoomLevel.exp = Math.min(999999999999, (Number(nextRoomLevel.exp) || 0) + 1);
+  nextRoomLevel.level = levelOf(ROOM_LEVELS, nextRoomLevel.exp);
+  const response = {
+    ok: true, roomId: id, likes: nextRoom.likes,
+    room: { exp: nextRoomLevel.exp, level: nextRoomLevel.level, next: nextOf(ROOM_LEVELS, nextRoomLevel.exp) },
+    levelUp: nextRoomLevel.level > beforeLevel, requestId: key,
+  };
+  if (!nextRoom.rewardRequests || typeof nextRoom.rewardRequests !== 'object') nextRoom.rewardRequests = {};
+  nextRoom.rewardRequests[replayKey] = cloneValue(response);
+  const requestKeys = Object.keys(nextRoom.rewardRequests);
+  if (requestKeys.length > 300) requestKeys.slice(0, requestKeys.length - 300)
+    .forEach(item => delete nextRoom.rewardRequests[item]);
+  return { ok: true, expectedRoom, nextRoom, expectedRoomLevel, nextRoomLevel, response, key };
+}
+
+async function roomLikeRemote(roomId, uid, publicId, rawRequest) {
+  const id = String(roomId || ''), user = String(uid || ''), at = Date.now();
+  const raw = String(rawRequest || '').trim();
+  const key = roomLikeRequestKey(id, user, raw, at);
+  const plan = roomLikePlan(id, user, key, at, !!raw);
+  if (!plan || !plan.ok) return plan || { err: '点赞失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  const result = await persistence.atomicRoomLike({
+    uid: user, publicId: String(publicId || PublicId.publicIdOf(store, user)), roomId: id,
+    requestKey: key, expectedRoom: plan.expectedRoom, nextRoom: plan.nextRoom,
+    expectedRoomLevel: plan.expectedRoomLevel, nextRoomLevel: plan.nextRoomLevel,
+    response: plan.response, at,
+  });
+  if (!result || !result.ok) return result || { err: '点赞失败' };
+  P().roomStats[id] = cloneValue(result.roomStats || plan.nextRoom);
+  P().roomLevels[id] = cloneValue(result.roomLevel || plan.nextRoomLevel);
+  store.saveSoon();
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  return { ...base, duplicate: !!result.duplicate, room: roomLevelView(id), chest: roomLikeChestView(id) };
+}
+
+function roomLike(roomId, uid) {
+  const id = String(roomId || ''), user = String(uid || '');
+  if (!id || !user) return { err: '房间或用户无效' };
+  const now = Date.now();
+  const localKey = `local_like_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const plan = roomLikePlan(id, user, localKey, now);
+  if (!plan || !plan.ok) return plan || { err: '点赞失败' };
+  P().roomStats[id] = plan.nextRoom;
+  P().roomLevels[id] = plan.nextRoomLevel;
+  const roomProgress = { levelUp: !!plan.response.levelUp };
   touchActivity(user, 1); missionTick(user, 'like3', 1); missionTick(user, 'roomLike5', 1);
   if (persistence.remoteAuthoritative !== true) familyTaskTick(user, 'like', 1);
   store.saveSoon();
-  return { ok: true, roomId: id, likes: r.likes, room: roomLevelView(id),
+  return { ...plan.response, room: roomLevelView(id),
     levelUp: !!(roomProgress && roomProgress.levelUp), chest: roomLikeChestView(id) };
 }
 function roomLikeView(roomId) {
@@ -2982,7 +3046,7 @@ module.exports = {
   roomActivityPush, roomActivityView,
   roomLikeChestView, roomLikeChestStart, roomLikeChestClaim,
   // 房间等级
-  roomLevel, addRoomExp, roomLevelView, reconcileRoomEconomy, roomBenefits,
+  roomLevel, addRoomExp, roomLevelView, reconcileRoomEconomy, roomBenefits, roomLikePlan,
   // 签到 / 任务
   signDo, signReSign, tomorrowReward, chestProgress, chestClaim, taskDayKey,
   mentorAccept,
@@ -3362,6 +3426,37 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         const roomCheck = rooms && rooms.get ? rooms.get(rid) : null;
         if (!roomCheck || !roomCheck.members.has(s.id)) {
           send({ t: 'err', msg: '请先进入房间再点赞' });
+          return true;
+        }
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRoomLike === 'function') {
+          const finish = r => {
+            if (!r || r.err) {
+              send({ t: 'err', code: 'room_like_failed', msg: (r && r.err) || '点赞失败，请稍后重试' });
+              return;
+            }
+            if (typeof persistence.atomicFamilyTaskTick === 'function') {
+              enqueueActivityMutation(s.id, () => familyTaskTickRemote(s.id, 'like', 1,
+                `room_like:${rid}:${s.id}:${r.likes}:${r.requestId || ''}`)).catch(() => {});
+            }
+            const room = roomCheck;
+            room.broadcast({ t: 'room_likes', roomId: rid, likes: r.likes, room: r.room });
+            room.broadcast({ t: 'room_level', roomId: rid, ...roomLevelView(rid) });
+            const event = roomActivityPush(rid, 'like', {
+              actor: s.id, text: `${s.name || '玩家'} 为房间点亮了赞`, value: 1,
+            });
+            if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+            if (r.levelUp) {
+              const levelEvent = roomActivityPush(rid, 'room_level_up', {
+                actor: s.id, text: `房间升级到 Lv.${r.room.level}`, value: r.room.level,
+              });
+              if (levelEvent) room.broadcast({ t: 'room_activity_event', roomId: rid, event: levelEvent });
+            }
+            send({ t: 'room_like_ok', ...r });
+          };
+          enqueueActivityMutation(s.id, () => roomLikeRemote(rid, s.id,
+            PublicId.publicIdOf(store, s.id), m.requestId || m.clientOrderId)
+            .then(finish)
+            .catch(() => finish({ err: '点赞失败，请稍后重试' })));
           return true;
         }
         const r = roomLike(rid, s.id);

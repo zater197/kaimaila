@@ -60,6 +60,14 @@ const RELATION_BOND_RULES = Object.freeze({
   cp: Object.freeze({ minScore: 520 }),
   brother: Object.freeze({ minScore: 199 }),
 });
+const ROOM_LEVELS = Object.freeze([0, 100, 300, 700, 1500, 3000, 6000, 12000, 30000, 100000]);
+
+function roomLevelFor(exp) {
+  const value = Math.max(0, integer(exp, 0));
+  let level = 0;
+  for (let i = 0; i < ROOM_LEVELS.length; i++) if (value >= ROOM_LEVELS[i]) level = i;
+  return level;
+}
 
 function unavailable(reason) {
   const err = String(reason || 'postgres adapter unavailable').slice(0, 240);
@@ -84,6 +92,7 @@ function unavailable(reason) {
     atomicActivityReward: reject,
     atomicDailyReward: reject,
     atomicCompanionReward: reject,
+    atomicRoomLike: reject,
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
     atomicMentorComplete: reject,
@@ -1650,6 +1659,127 @@ function create(pool, options = {}) {
 
   async function atomicCompanionReward(input = {}) {
     return atomicDailyReward({ ...input, operation: 'companion' });
+  }
+
+  // 房间点赞：点赞冷却、房间经验/等级、宝箱参与进度、幂等和 outbox 一次提交。
+  // 远端模式不再先改本机 roomStats，再把点赞任务异步补到数据库。
+  async function atomicRoomLike(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const roomId = text(source.roomId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedRoom = source.expectedRoom && typeof source.expectedRoom === 'object'
+      ? source.expectedRoom : null;
+    const nextRoom = source.nextRoom && typeof source.nextRoom === 'object'
+      ? clone(source.nextRoom) : null;
+    const expectedRoomLevel = source.expectedRoomLevel && typeof source.expectedRoomLevel === 'object'
+      ? source.expectedRoomLevel : null;
+    const nextRoomLevel = source.nextRoomLevel && typeof source.nextRoomLevel === 'object'
+      ? clone(source.nextRoomLevel) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !roomId || !requestKey || !expectedRoom || !nextRoom
+      || !expectedRoomLevel || !nextRoomLevel
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '房间点赞事务参数无效' };
+    }
+    const scope = 'room_like';
+    const idempotencyKey = `${scope}:${roomId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const stripReplay = value => {
+      const out = clone(value) || {};
+      delete out.rewardRequests;
+      return out;
+    };
+    const roomView = level => ({ exp: integer(level.exp), level: integer(level.level),
+      next: integer(level.level) >= ROOM_LEVELS.length - 1 ? null : ROOM_LEVELS[integer(level.level) + 1] });
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.roomStats || typeof payload.platform.roomStats !== 'object') {
+        payload.platform.roomStats = {};
+      }
+      if (!payload.platform.roomLevels || typeof payload.platform.roomLevels !== 'object') {
+        payload.platform.roomLevels = {};
+      }
+      const currentRoom = payload.platform.roomStats[roomId]
+        && typeof payload.platform.roomStats[roomId] === 'object'
+        ? payload.platform.roomStats[roomId] : (payload.platform.roomStats[roomId] = {});
+      const currentRoomLevel = payload.platform.roomLevels[roomId]
+        && typeof payload.platform.roomLevels[roomId] === 'object'
+        ? payload.platform.roomLevels[roomId] : (payload.platform.roomLevels[roomId] = { exp: 0, level: 0 });
+      if (!currentRoom.users || typeof currentRoom.users !== 'object') currentRoom.users = {};
+      if (!currentRoom.likeCounts || typeof currentRoom.likeCounts !== 'object') currentRoom.likeCounts = {};
+      if (!currentRoom.rewardRequests || typeof currentRoom.rewardRequests !== 'object') currentRoom.rewardRequests = {};
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          roomStats: clone(currentRoom), roomLevel: clone(currentRoomLevel) };
+      }
+      if (digest(currentRoom) !== digest(expectedRoom)
+        || digest(currentRoomLevel) !== digest(expectedRoomLevel)) {
+        return { ok: false, err: '房间点赞状态已变化，请刷新后重试' };
+      }
+      const last = integer(currentRoom.users[uid]);
+      if (last > 0 && at - last < 5 * 60 * 1000) return { ok: false, err: '点赞太快了', cooldownMs: 5 * 60 * 1000 };
+
+      const calculatedRoom = clone(currentRoom);
+      calculatedRoom.users[uid] = at;
+      calculatedRoom.likes = Math.min(999999999, integer(calculatedRoom.likes) + 1);
+      calculatedRoom.likeCounts[uid] = Math.min(999999999, integer(calculatedRoom.likeCounts[uid]) + 1);
+      const chest = calculatedRoom.likeChest;
+      if (chest && Number(chest.expiresAt) > at && chest.state === 'active') {
+        if (!chest.participants || typeof chest.participants !== 'object') chest.participants = {};
+        chest.progress = Math.min(integer(chest.target), integer(chest.progress) + 1);
+        chest.participants[uid] = integer(chest.participants[uid]) + 1;
+        if (chest.progress >= integer(chest.target)) {
+          chest.state = 'ready';
+          const count = Math.max(1, Object.keys(chest.participants).length);
+          chest.perUser = Math.max(1, Math.floor(integer(chest.rewardTotal) / count));
+        }
+      }
+      const calculatedLevel = clone(currentRoomLevel);
+      const beforeLevel = integer(calculatedLevel.level);
+      calculatedLevel.exp = Math.min(999999999999, integer(calculatedLevel.exp) + 1);
+      calculatedLevel.level = roomLevelFor(calculatedLevel.exp);
+      if (digest(stripReplay(nextRoom)) !== digest(stripReplay(calculatedRoom))
+        || digest(nextRoomLevel) !== digest(calculatedLevel)) {
+        return { ok: false, err: '房间点赞计划已失效，请刷新后重试' };
+      }
+      const responsePayload = { ...responseBase, ok: true, roomId,
+        likes: calculatedRoom.likes, room: roomView(calculatedLevel),
+        levelUp: calculatedLevel.level > beforeLevel, requestId: requestKey };
+      const replayKey = `room_like:${requestKey}`;
+      if (!nextRoom.rewardRequests || digest(nextRoom.rewardRequests[replayKey]) !== digest(responsePayload)) {
+        return { ok: false, err: '房间点赞回放计划已失效，请刷新后重试' };
+      }
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '房间点赞幂等状态冲突，请稍后重试' };
+      payload.platform.roomStats[roomId] = nextRoom;
+      payload.platform.roomLevels[roomId] = nextRoomLevel;
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'room_liked', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`room_like:${roomId}:${requestKey}`, JSON.stringify({ publicId, roomId, requestKey, likes: calculatedRoom.likes }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        roomStats: clone(nextRoom), roomLevel: clone(nextRoomLevel) };
+    });
   }
 
   // 点赞宝箱领取：房间宝箱状态、限时钻、幂等、流水和 outbox 一次提交。
@@ -3316,7 +3446,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

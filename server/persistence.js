@@ -52,6 +52,7 @@ function atomicProfileUpdate() { return Promise.resolve({ ok: false, err: 'local
 function atomicActivityReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database activity reward flow' }); }
 function atomicDailyReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database daily reward flow' }); }
 function atomicCompanionReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database companion reward flow' }); }
+function atomicRoomLike() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database room like flow' }); }
 function atomicRoomLikeChestClaim() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database room chest flow' }); }
 function atomicRedPacketOpen() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database red packet flow' }); }
 function atomicMentorComplete() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database mentor flow' }); }
@@ -176,6 +177,7 @@ const localAdapter = {
   atomicActivityReward,
   atomicDailyReward,
   atomicCompanionReward,
+  atomicRoomLike,
   atomicRoomLikeChestClaim,
   atomicRedPacketOpen,
   atomicMentorComplete,
