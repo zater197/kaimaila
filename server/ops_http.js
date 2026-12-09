@@ -274,6 +274,12 @@ function createHandler({ ops, roomList, roomSnapshot }) {
           publicId: query.get('publicId') || '', limit: query.get('limit') || 100,
         }) });
       }
+      if (method === 'GET' && pathname === '/ops/finance/wallet-audit') {
+        const query = new URL(req.url, 'http://localhost').searchParams;
+        return send(res, 200, { ok: true, data: ops.walletAudit(actor, {
+          publicId: query.get('publicId') || '', limit: query.get('limit') || 200,
+        }) });
+      }
       send(res, 404, { ok: false, code: 'NOT_FOUND', msg: '运营接口不存在' });
     } catch (error) {
       const status = error && error.code === 'UNAUTHENTICATED' ? 401

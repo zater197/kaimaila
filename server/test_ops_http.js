@@ -31,6 +31,7 @@ const ops = {
   reviewPrivacyRequest(actor, requestId, decision) { return { actor: actor.adminId, requestId, decision }; },
   executePrivacyRequest(actor, requestId) { return { actor: actor.adminId, requestId, status: 'EXECUTED' }; },
   walletLedger(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', rows: [] }; },
+  walletAudit(actor, filter) { return { actor: actor.adminId, publicId: filter.publicId || '', ok: true, issues: [] }; },
   moderateRoom(actor, roomId, action) {
     if (!actor.roles.includes('room_moderator')) {
       const e = new Error('缺少后台权限'); e.code = 'FORBIDDEN'; throw e;
@@ -104,6 +105,10 @@ function request(port, path, token, options = {}) {
     assert.strictEqual(finance.status, 200);
     assert.strictEqual(finance.json.data.actor, 'finance-01');
     assert.strictEqual(finance.json.data.publicId, '4016');
+    const financeAudit = await request(port, '/ops/finance/wallet-audit?publicId=4016&limit=20', 'finance-secret');
+    assert.strictEqual(financeAudit.status, 200);
+    assert.strictEqual(financeAudit.json.data.actor, 'finance-01');
+    assert.strictEqual(financeAudit.json.data.publicId, '4016');
     const published = await request(port, '/ops/promotion/publish', 'activity-secret', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: 'promo-1' }),

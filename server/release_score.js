@@ -66,6 +66,7 @@ const SUITES = [
   ['管理员审核', 'test_admin_moderation.js'],
   ['动态内容审核', 'test_moment_moderation.js'],
   ['运营 HTTP 权限边界', 'test_ops_http.js'],
+  ['钱包账本审计', 'test_wallet_audit.js'],
   ['运营中心', 'test_ops_center.js'],
   ['商品目录', 'test_admin_catalog.js'],
   ['装扮资产与服务端穿戴', 'test_asset_wardrobe.js'],

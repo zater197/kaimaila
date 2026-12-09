@@ -38,6 +38,7 @@ const ALERT_RULES = Object.freeze({
   protocol_oversize: { threshold: 2, severity: 'critical' },
   snapshot_recovered: { threshold: 1, severity: 'critical' },
   snapshot_recovery_failed: { threshold: 1, severity: 'critical' },
+  wallet_ledger_inconsistent: { threshold: 1, severity: 'critical' },
 });
 
 function loadPersistedAlerts() {
