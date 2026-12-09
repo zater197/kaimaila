@@ -193,7 +193,9 @@ function p0Checks() {
       && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/GrowthActivity.java'))
       && fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/PlatformManager.java'))
       && read('server/server.js').includes('handlePlatform')
-      && read('server/gift.js').includes("events.emit('gift'")
+      && (read('server/gift.js').includes("EventOutbox.publish('gift'")
+        || read('server/gift.js').includes("events.emit('gift'"))
+      && read('server/event_outbox.js').includes('function publish')
       && read('app/app/src/main/java/com/kaimaila/app/GrowthActivity.java').includes('titleWear')
       && read('app/app/src/main/AndroidManifest.xml').includes('.GrowthActivity')],
     ['身份资产触屏 UI（我的页 + 成长中心）',
