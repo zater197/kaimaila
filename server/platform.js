@@ -906,6 +906,7 @@ function roomStatOf(roomId) {
   if (!r.giftCounts || typeof r.giftCounts !== 'object') r.giftCounts = {};
   if (!r.receivedCounts || typeof r.receivedCounts !== 'object') r.receivedCounts = {};
   if (!r.redPackets || typeof r.redPackets !== 'object') r.redPackets = {};
+  if (!r.rewardRequests || typeof r.rewardRequests !== 'object') r.rewardRequests = {};
   if (!r.likeChest || typeof r.likeChest !== 'object') r.likeChest = null;
   if (!Array.isArray(r.activity)) r.activity = [];
   r.giftTotal = Number(r.giftTotal) || 0;
@@ -1022,6 +1023,58 @@ function roomLikeChestClaim(roomId, uid) {
   store.saveSoon();
   return { ok: true, amount, expirable: g.expirable, expireAt: g.expireAt,
     chest: roomLikeChestView(id) };
+}
+
+function roomLikeChestRequestKey(roomId, uid, chestId) {
+  return 'lc_' + crypto.createHash('sha256')
+    .update(`${String(roomId)}|${String(uid)}|${String(chestId)}`).digest('hex').slice(0, 40);
+}
+
+function roomLikeChestPlan(roomId, uid, requestKey, at = Date.now()) {
+  const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id);
+  const replay = requestKey && r.rewardRequests && r.rewardRequests[requestKey];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const c = r.likeChest;
+  if (!c || Number(c.expiresAt) <= at) return { err: '点赞宝箱不存在或已过期' };
+  if (c.state !== 'ready' || Number(c.progress) < Number(c.target)) return { err: '点赞宝箱还未集满' };
+  if (!c.participants || !c.participants[user]) return { err: '你需要先为这个宝箱贡献点赞' };
+  if (c.claimed && c.claimed[user]) return { err: '你已经领取过这个宝箱了' };
+  const expectedChest = cloneValue(c), nextChest = cloneValue(c);
+  if (!nextChest.claimed || typeof nextChest.claimed !== 'object') nextChest.claimed = {};
+  nextChest.claimed[user] = at;
+  const amount = Math.max(1, Number(c.perUser) || Math.floor(Number(c.rewardTotal) / Math.max(1, Object.keys(c.participants).length)));
+  const chest = { id: nextChest.id, target: nextChest.target, progress: Math.min(nextChest.target, nextChest.progress || 0),
+    state: nextChest.state, participantCount: Object.keys(nextChest.participants || {}).length,
+    perUser: nextChest.perUser || 0, rewardTotal: nextChest.rewardTotal,
+    startedAt: nextChest.startedAt, expiresAt: nextChest.expiresAt };
+  return { ok: true, expectedChest, nextChest, amount,
+    response: { ok: true, amount, chest, requestId: String(requestKey || '') } };
+}
+
+async function roomLikeChestClaimRemote(roomId, uid, requestId) {
+  const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id), c = r.likeChest;
+  const key = String(requestId || '').trim() || roomLikeChestRequestKey(id, user, c && c.id);
+  const plan = roomLikeChestPlan(id, user, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '点赞宝箱领取失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true, chest: roomLikeChestView(id) };
+  const result = await persistence.atomicRoomLikeChestClaim({
+    uid: user, publicId: PublicId.publicIdOf(store, user), roomId: id, requestKey: key,
+    expectedChest: plan.expectedChest, nextChest: plan.nextChest, amount: plan.amount,
+    response: plan.response, at: Date.now(),
+  });
+  if (!result || !result.ok) return result || { err: '点赞宝箱领取失败' };
+  const roomState = P().roomStats[id] || (P().roomStats[id] = {});
+  roomState.likeChest = cloneValue(result.roomChest || plan.nextChest);
+  if (!roomState.rewardRequests || typeof roomState.rewardRequests !== 'object') roomState.rewardRequests = {};
+  if (result.responsePayload) roomState.rewardRequests[key] = cloneValue(result.responsePayload);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(user, result.wallet);
+  syncWalletProjection(user, result.wallet, { persist: false });
+  store.saveSoon();
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  const wallet = result.wallet || Gift.view(user);
+  return { ...base, duplicate: !!result.duplicate, expirable: wallet.expirable,
+    expireAt: wallet.expireAt, chest: roomLikeChestView(id) };
 }
 function roomUserView(id, score) {
   const p = store.getProfile(id) || {};
@@ -2670,15 +2723,24 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       case 'room_like_chest_claim': {
         const rid = String(s.roomId || ''), room = rooms && rooms.get ? rooms.get(rid) : null;
         if (!room || !room.members.has(s.id)) { send({ t: 'err', msg: '请先进入房间' }); return true; }
-        const r = roomLikeChestClaim(rid, s.id);
-        if (r.err) send({ t: 'err', msg: r.err });
-        else {
-          send({ t: 'room_like_chest_claim_ok', ...r });
-          room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
-          const event = roomActivityPush(rid, 'like_chest_claim', {
-            actor: s.id, text: `${s.name || '玩家'} 领取了点赞宝箱`,
-          });
-          if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+        const finish = r => {
+          if (r.err) send({ t: 'err', code: 'room_chest_claim_failed', msg: r.err });
+          else {
+            send({ t: 'room_like_chest_claim_ok', ...r });
+            room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
+            const event = roomActivityPush(rid, 'like_chest_claim', {
+              actor: s.id, text: `${s.name || '玩家'} 领取了点赞宝箱`,
+            });
+            if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+          }
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRoomLikeChestClaim === 'function') {
+          const work = () => roomLikeChestClaimRemote(rid, s.id, m.requestId || m.clientOrderId)
+            .then(finish)
+            .catch(() => finish({ err: '点赞宝箱领取失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          finish(roomLikeChestClaim(rid, s.id));
         }
         return true;
       }

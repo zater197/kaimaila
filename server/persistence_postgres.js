@@ -50,6 +50,7 @@ function unavailable(reason) {
     atomicActivityReward: reject,
     atomicDailyReward: reject,
     atomicCompanionReward: reject,
+    atomicRoomLikeChestClaim: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1606,6 +1607,102 @@ function create(pool, options = {}) {
     return atomicDailyReward({ ...input, operation: 'companion' });
   }
 
+  // 点赞宝箱领取：房间宝箱状态、限时钻、幂等、流水和 outbox 一次提交。
+  async function atomicRoomLikeChestClaim(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const roomId = text(source.roomId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedChest = source.expectedChest && typeof source.expectedChest === 'object'
+      ? source.expectedChest : null;
+    const nextChest = source.nextChest && typeof source.nextChest === 'object'
+      ? clone(source.nextChest) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const amount = integer(source.amount, 0);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !roomId || !requestKey || !expectedChest || !nextChest
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey) || amount <= 0 || amount > 1000000) {
+      return { ok: false, err: '点赞宝箱事务参数无效' };
+    }
+    const scope = 'room_like_chest_claim';
+    const idempotencyKey = `${scope}:${roomId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.roomStats || typeof payload.platform.roomStats !== 'object') {
+        payload.platform.roomStats = {};
+      }
+      const room = payload.platform.roomStats[roomId]
+        && typeof payload.platform.roomStats[roomId] === 'object'
+        ? payload.platform.roomStats[roomId] : (payload.platform.roomStats[roomId] = {});
+      const currentChest = room.likeChest && typeof room.likeChest === 'object' ? room.likeChest : null;
+      if (!room.rewardRequests || typeof room.rewardRequests !== 'object') room.rewardRequests = {};
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = '${scope}' AND actor_user_id = $1 AND request_key = $2
+          FOR UPDATE`, [uid, requestKey]);
+      const wallet = await lockedWallet(client, uid);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          roomChest: clone(currentChest), wallet: walletViewRow(wallet) };
+      }
+      if (digest(currentChest) !== digest(expectedChest)) {
+        return { ok: false, err: '点赞宝箱状态已变化，请刷新后重试' };
+      }
+      const current = walletViewRow(wallet);
+      const nextExpireAt = current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000;
+      const nextWallet = { ...wallet, diamonds: current.diamonds,
+        expirable_diamonds: current.expirable + amount, expire_at: nextExpireAt };
+      const granted = { ok: true, amount,
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + amount } };
+      const responsePayload = { ...responseBase, granted };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ('${scope}', $1, $2, $3, $4::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '点赞宝箱幂等状态冲突，请刷新后重试' };
+      }
+      room.likeChest = nextChest;
+      room.rewardRequests[requestKey] = clone(responsePayload);
+      const keys = Object.keys(room.rewardRequests);
+      if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(key => delete room.rewardRequests[key]);
+      await saveWallet(client, uid, nextWallet);
+      const txId = 'tx_' + hash(idempotencyKey);
+      const reference = `${idempotencyKey}:expirable`;
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'room_like_chest', 'room_economy', 'posted', to_timestamp($3 / 1000.0))
+         ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'expirable', $4, $5, $6::jsonb, to_timestamp($7 / 1000.0))
+         ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
+        ['wl_' + hash(reference), txId, uid, amount, reference,
+          JSON.stringify({ roomId, requestKey, amount, at }), at]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'room_like_chest_claimed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`room_like_chest:${roomId}:${requestKey}`,
+          JSON.stringify({ uid, publicId, roomId, requestKey, amount }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        roomChest: clone(nextChest), wallet: granted.wallet };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、订单、流水、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -2029,7 +2126,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

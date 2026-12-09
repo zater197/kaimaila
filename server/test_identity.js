@@ -65,7 +65,9 @@ function conn(port) {
   console.log('==== 身份凭证化单测 ====');
   PORT = PORT || await freePort();
   const srv = spawn(process.execPath, ['server.js'], { cwd: __dirname,
-    env: { ...process.env, PORT: String(PORT), KM_DATA_FILE: DATA, KM_STRICT_UID: '0', SOCIAL_BOTS: '0', KM_CLOUD: '0' },
+    // 该子进程验证“测试快照下的固定 uid 首次认领”；显式覆盖父进程的生产标记，
+    // 避免发布评分从生产启动 shell 继承 KM_PRODUCTION=1 后把环境问题误报成回归。
+    env: { ...process.env, PORT: String(PORT), KM_DATA_FILE: DATA, KM_STRICT_UID: '0', KM_PRODUCTION: '0', SOCIAL_BOTS: '0', KM_CLOUD: '0' },
     stdio: 'ignore' });
   try {
     if (!await waitHealth(PORT, srv)) throw new Error('身份测试服务器启动失败');
