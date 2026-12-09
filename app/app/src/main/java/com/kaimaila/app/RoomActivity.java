@@ -856,11 +856,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         btnQueueAction.setOnClickListener(v -> showQueue());
         btnMore.setOnClickListener(v -> {
             boolean show = roomMorePanel.getVisibility() != View.VISIBLE;
-            roomMorePanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            setBottomPanelVisible(roomMorePanel, show);
             if (show) {
                 setGiftPanelVisible(false);
-                tetrisBar.setVisibility(View.GONE);
-                screenBar.setVisibility(View.GONE);
+                setBottomPanelVisible(tetrisBar, false);
+                setBottomPanelVisible(screenBar, false);
             }
         });
         btnSpeaker.setOnClickListener(v -> {
@@ -932,8 +932,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         findViewById(R.id.vrArcade).setOnClickListener(v -> openOverlay(ArcadeActivity.class));
         // 屏幕共享：展开两个触屏大按钮（共享我的 / 看朋友的）
         findViewById(R.id.vrScreen).setOnClickListener(v -> {
-            screenBar.setVisibility(screenBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-            tetrisBar.setVisibility(View.GONE);
+            setBottomPanelVisible(screenBar, screenBar.getVisibility() != View.VISIBLE);
+            setBottomPanelVisible(tetrisBar, false);
             setGiftPanelVisible(false);
         });
         findViewById(R.id.svShareMine).setOnClickListener(v -> openScreenShare(true));
@@ -1225,7 +1225,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         android.content.Intent it = new android.content.Intent(this, TetrisLobbyActivity.class);
         it.putExtra("room", getIntent().getStringExtra("room"));
         startActivity(it);
-        tetrisBar.setVisibility(View.GONE);
+        setBottomPanelVisible(tetrisBar, false);
     }
 
     /** 保留：直接开局入口（仅内部兼容用，正常流程已走准备页） */
@@ -1233,7 +1233,40 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         JSONObject o = new JSONObject();
         try { o.put("t", "tr_start"); o.put("mode", mode); } catch (Exception ignored) { }
         Net.get().send(o);
-        tetrisBar.setVisibility(View.GONE);
+        setBottomPanelVisible(tetrisBar, false);
+    }
+
+    /**
+     * 根布局是纵向 LinearLayout，底部辅助面板若直接显示会被 actionBar 推出窗口。
+     * 将面板在自身测量完成后向上浮动，仍由现有布局负责测量，避免重做房间结构；
+     * 隐藏时恢复 translation，保证下一次展开位置稳定。
+     */
+    private void setBottomPanelVisible(View panel, boolean visible) {
+        if (panel == null) return;
+        if (!visible) {
+            panel.setTranslationY(0f);
+            panel.setVisibility(View.GONE);
+            return;
+        }
+        if (panel == roomMorePanel) {
+            // 纵向根布局在 actionBar 已占满剩余空间时会把 wrap_content
+            // 压成一条缝；显式给管理面板保留 56dp，按钮才能完整可点。
+            ViewGroup.LayoutParams lp = panel.getLayoutParams();
+            if (lp != null) {
+                lp.height = (int) (56f * getResources().getDisplayMetrics().density + 0.5f);
+                panel.setLayoutParams(lp);
+            }
+        }
+        panel.setVisibility(View.VISIBLE);
+        panel.post(() -> {
+            if (panel.getVisibility() != View.VISIBLE || panel.getHeight() <= 0) return;
+            // 面板在 actionBar 后面参与纵向测量，单纯上移自身高度仍会留在窗口外；
+            // 以底部操作栏的实际像素高度上移，正好覆盖操作栏区域。
+            int lift = roomActionBar != null && roomActionBar.getHeight() > 0
+                    ? roomActionBar.getHeight() : panel.getHeight();
+            panel.setTranslationY(-lift);
+            panel.bringToFront();
+        });
     }
 
     /** 触屏对象操作：空位=上麦，有人=打开这个人的对象菜单。 */
