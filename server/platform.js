@@ -1917,6 +1917,27 @@ function nobleOpen(id) {
   return { ok: true, diamonds: w.diamonds, signCards: p.sign.cards };
 }
 
+async function nobleOpenAsync(id, requestKey) {
+  if (persistence.remoteAuthoritative !== true || typeof persistence.atomicNobleOpen !== 'function') {
+    return nobleOpen(id);
+  }
+  const uid = String(id || ''), key = String(requestKey || '').trim();
+  if (!uid) return { err: '用户身份无效' };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的贵族开通请求号重试' };
+  const result = await persistence.atomicNobleOpen({
+    uid, publicId: PublicId.publicIdOf(store, uid), cost: NOBILITY.price, requestKey: key,
+  });
+  if (!result || !result.ok) return result || { err: '贵族开通失败' };
+  const p = profile(uid);
+  p.noble = !!result.noble;
+  p.nobleExp = Math.max(Number(p.nobleExp) || 0, Number(result.nobleExp) || 0);
+  p.sign.cards = Math.max(Number(p.sign.cards) || 0, Number(result.signCards) || 0);
+  if (result.wallet) syncWalletProjection(uid, result.wallet);
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, diamonds: Gift.view(uid).diamonds,
+    signCards: p.sign.cards, nobleExp: p.nobleExp };
+}
+
 module.exports = {
   // 配置/工具
   VIP_LEVELS, POP_LEVELS, GLORY_LEVELS, ROOM_LEVELS, INTIMACY_DEGREE, DEGREE_NAME,
@@ -1958,7 +1979,7 @@ module.exports = {
   // 称号
   titleWear, titleGrant,
   // 贵族
-  nobleOpen,
+  nobleOpen, nobleOpenAsync,
   attachActivityEngine,
   makeHandler,
 };
@@ -2432,8 +2453,15 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'noble_open': {
-        const r = nobleOpen(s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'noble_open_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => nobleOpenAsync(s.id, m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'noble_open_failed', msg: r.err } : { t: 'noble_open_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'noble_open_failed', msg: '贵族开通失败' }));
+          s.nobleOpenTail = (s.nobleOpenTail || Promise.resolve()).then(work);
+        } else {
+          const r = nobleOpen(s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'noble_open_ok', ...r });
+        }
         return true;
       }
       default: return false;

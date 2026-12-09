@@ -208,7 +208,10 @@ public final class PlatformManager {
     public void titleWear(String zone, String title) {
         try { send("title_wear", new JSONObject().put("zone", zone).put("title", title)); } catch (Exception ignored) {}
     }
-    public void nobleOpen() { send("noble_open", null); }
+    public void nobleOpen() {
+        try { send("noble_open", new JSONObject().put("clientOrderId", java.util.UUID.randomUUID().toString())); }
+        catch (Exception ignored) {}
+    }
     public void guardSet(String publicId, int days) {
         try { send("guard_set", new JSONObject().put("publicId", publicId).put("days", days)
                 .put("clientOrderId", java.util.UUID.randomUUID().toString())); } catch (Exception ignored) {}

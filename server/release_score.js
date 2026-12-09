@@ -31,6 +31,7 @@ const SUITES = [
   ['PostgreSQL 关系戒指事务', 'test_ring_assets_postgres.js'],
   ['PostgreSQL 关系拍卖资金事务', 'test_auction_postgres.js'],
   ['PostgreSQL 守护关系事务', 'test_guard_postgres.js'],
+  ['PostgreSQL 贵族首开事务', 'test_noble_postgres.js'],
   ['权威快照单实例锁', 'test_process_lock.js'],
   ['生产部署安全闸门', 'test_deployment_guard.js'],
   ['账户登录与会话', 'test_account.js'],
