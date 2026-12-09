@@ -40,7 +40,7 @@ function unavailable(reason) {
     loadState: reject, saveState: reject, loadOrderKeys: reject,
     atomicGift: reject, atomicFreeGiftClaim: reject, atomicRingBuy: reject,
     atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
-    getRechargeOrder: reject, drainOutbox: reject,
+    getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, drainOutbox: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -488,6 +488,167 @@ function create(pool, options = {}) {
     });
   }
 
+  async function lockedAppProjection(client) {
+    await client.query(
+      `INSERT INTO km_state_projections (projection_key, version, payload, updated_at)
+       VALUES ('app_state', 0, '{}'::jsonb, now()) ON CONFLICT (projection_key) DO NOTHING`);
+    const found = await client.query(
+      `SELECT payload, version FROM km_state_projections
+        WHERE projection_key = 'app_state' FOR UPDATE`);
+    let payload = found.rows && found.rows[0] ? clone(found.rows[0].payload) : {};
+    if (!payload || typeof payload !== 'object') payload = {};
+    if (!payload.platform || typeof payload.platform !== 'object') payload.platform = {};
+    return payload;
+  }
+
+  async function saveLockedAppProjection(client, payload) {
+    await client.query(
+      `UPDATE km_state_projections SET version = version + 1,
+          payload = $1::jsonb, updated_at = now()
+        WHERE projection_key = 'app_state'`, [JSON.stringify(payload)]);
+  }
+
+  function pairKey(a, b) { return [String(a), String(b)].sort().join('|'); }
+
+  async function atomicRingBind(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const partnerUid = text(source.partnerUid, 128);
+    const publicId = text(source.publicId, 128);
+    const ringId = text(source.ringId, 160);
+    const requestKey = text(source.requestKey, 96);
+    const relationKey = pairKey(uid, partnerUid);
+    if (!uid || !partnerUid || uid === partnerUid || !ringId || !requestKey) {
+      return { ok: false, err: 'ring bind input invalid' };
+    }
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId || uid);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.bonds || typeof platform.bonds !== 'object') platform.bonds = {};
+      if (!platform.ringInventories || typeof platform.ringInventories !== 'object') platform.ringInventories = {};
+      const bond = platform.bonds[relationKey];
+      const inventory = platform.ringInventories[uid];
+      const ring = inventory && Array.isArray(inventory.items)
+        ? inventory.items.find(item => item && String(item.id) === ringId) : null;
+      if (!bond || bond.status !== 'active' || (bond.expiresAt && Number(bond.expiresAt) <= Date.now())) {
+        return { ok: false, err: '需要先拥有有效关系' };
+      }
+      if (!ring) return { ok: false, err: '戒指不在你的库存中' };
+      if (Number(ring.expiresAt) <= Date.now()) return { ok: false, err: '这枚戒指已过期' };
+      if (ring.boundTo && String(ring.boundTo) !== relationKey) return { ok: false, err: '一枚戒指只能绑定一段关系' };
+      if (bond.ringId && String(bond.ringId) !== ringId) {
+        return { ok: false, err: '这段关系已经展示另一枚戒指' };
+      }
+      const idempotencyKey = `ring_bind:${requestKey}`;
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('ring_bind', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(relationKey + ':' + ringId, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, ring: clone(ring), bond: clone(bond) };
+      }
+      ring.boundTo = relationKey;
+      bond.ringId = ring.id;
+      bond.ringOwner = uid;
+      if (!platform.profiles || typeof platform.profiles !== 'object') platform.profiles = {};
+      for (const id of [uid, partnerUid]) {
+        if (!platform.profiles[id] || typeof platform.profiles[id] !== 'object') platform.profiles[id] = {};
+        if (!platform.profiles[id].assets || typeof platform.profiles[id].assets !== 'object') {
+          platform.profiles[id].assets = {};
+        }
+        platform.profiles[id].assets.ring = String(ring.name || '关系戒指');
+      }
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'ring_bound', 'pending', $2::jsonb, 0, now(), now())`,
+        ['ring_bind:' + uid + ':' + requestKey,
+          JSON.stringify({ uid, partnerUid, relationKey, ringId })]);
+      return { ok: true, duplicate: false, ring: clone(ring), bond: clone(bond) };
+    });
+  }
+
+  async function atomicRingUpgrade(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const partnerUid = text(source.partnerUid, 128);
+    const publicId = text(source.publicId, 128);
+    const ringId = text(source.ringId, 160);
+    const requestKey = text(source.requestKey, 96);
+    const relationKey = pairKey(uid, partnerUid);
+    const grades = ['C', 'B', 'A', 'S', 'SS', 'SSS'];
+    const costs = [10, 30, 90, 270, 810];
+    if (!uid || !partnerUid || uid === partnerUid || !ringId || !requestKey) {
+      return { ok: false, err: 'ring upgrade input invalid' };
+    }
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId || uid);
+      const payload = await lockedAppProjection(client);
+      const platform = payload.platform;
+      if (!platform.bonds || typeof platform.bonds !== 'object') platform.bonds = {};
+      if (!platform.ringInventories || typeof platform.ringInventories !== 'object') platform.ringInventories = {};
+      const bond = platform.bonds[relationKey];
+      const inventory = platform.ringInventories[uid];
+      const ring = inventory && Array.isArray(inventory.items)
+        ? inventory.items.find(item => item && String(item.id) === ringId) : null;
+      if (!bond || bond.status !== 'active' || (bond.expiresAt && Number(bond.expiresAt) <= Date.now())) {
+        return { ok: false, err: '需要先拥有有效关系' };
+      }
+      if (!ring) return { ok: false, err: '戒指不在你的库存中' };
+      if (ring.boundTo !== relationKey || String(bond.ringId || '') !== ringId) {
+        return { ok: false, err: '只能升级已绑定这段关系的戒指' };
+      }
+      const idempotencyKey = `ring_upgrade:${requestKey}`;
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'ring_upgrade' AND actor_user_id = $1 AND request_key = $2`, [uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, ring: clone(ring), bond: clone(bond),
+          fragments: Math.max(0, integer(inventory.fragments)) };
+      }
+      const idx = Math.max(0, grades.indexOf(String(ring.grade || 'C')));
+      if (idx >= grades.length - 1) return { ok: false, err: '戒指已经达到最高级' };
+      const cost = costs[idx];
+      const fragments = Math.max(0, integer(inventory.fragments));
+      if (fragments < cost) return { ok: false, err: `碎片不足，还需要${cost}枚` };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('ring_upgrade', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, requestKey, hash(relationKey + ':' + ringId + ':' + cost, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: true, duplicate: true, ring: clone(ring), bond: clone(bond),
+          fragments: Math.max(0, integer(inventory.fragments)) };
+      }
+      inventory.fragments = fragments - cost;
+      ring.grade = grades[idx + 1];
+      ring.level = idx + 1;
+      const reference = `ringupgrade:${uid}:${requestKey}`;
+      const txId = 'tx_' + hash(reference);
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'ring_upgrade', 'service', 'posted', now())`, [txId, idempotencyKey]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'ring_fragment', $4, $5, $6::jsonb, now())`,
+        ['wl_' + hash(reference), txId, uid, -cost, reference,
+          JSON.stringify({ ringId, relationKey, fromGrade: grades[idx], toGrade: grades[idx + 1], cost })]);
+      await saveLockedAppProjection(client, payload);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'ring_upgraded', 'pending', $2::jsonb, 0, now(), now())`,
+        ['ring_upgrade:' + uid + ':' + requestKey,
+          JSON.stringify({ uid, partnerUid, relationKey, ringId, cost, grade: ring.grade })]);
+      return { ok: true, duplicate: false, ring: clone(ring), bond: clone(bond), fragments: inventory.fragments };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、流水、订单、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -809,7 +970,7 @@ function create(pool, options = {}) {
     const rawBucket = text(source.bucket, 48) || 'diamonds';
     const bucket = rawBucket === 'wallet' ? 'diamonds' : rawBucket;
     const delta = integer(source.delta);
-    if (!uid || !reference || !['diamonds', 'expirable', 'gold', 'free_gift_ticket'].includes(bucket)
+    if (!uid || !reference || !['diamonds', 'expirable', 'gold', 'free_gift_ticket', 'ring_fragment'].includes(bucket)
       || !delta) return { ok: false, err: 'wallet ledger entry invalid' };
     const metadata = clone(source.meta && typeof source.meta === 'object' ? source.meta : {}) || {};
     const entryId = 'wl_' + crypto.randomBytes(12).toString('hex');
@@ -909,6 +1070,7 @@ function create(pool, options = {}) {
     loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
     atomicGift, atomicFreeGiftClaim, atomicRingBuy,
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
+    atomicRingBind, atomicRingUpgrade,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

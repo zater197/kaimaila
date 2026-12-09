@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS km_wallet_entries (
   entry_id TEXT PRIMARY KEY,
   tx_id TEXT NOT NULL REFERENCES km_wallet_transactions(tx_id),
   user_id TEXT NOT NULL REFERENCES km_users(user_id),
-  bucket TEXT NOT NULL CHECK (bucket IN ('diamonds', 'expirable', 'gold', 'free_gift_ticket')),
+  bucket TEXT NOT NULL CHECK (bucket IN ('diamonds', 'expirable', 'gold', 'free_gift_ticket', 'ring_fragment')),
   delta BIGINT NOT NULL CHECK (delta <> 0),
   reference TEXT NOT NULL,
   counterpart_user_id TEXT REFERENCES km_users(user_id),
@@ -149,6 +149,11 @@ ALTER TABLE km_event_outbox
 ALTER TABLE km_event_outbox
   ADD CONSTRAINT km_event_outbox_status_check
   CHECK (status IN ('pending', 'processing', 'done', 'retry', 'uncertain'));
+ALTER TABLE km_wallet_entries
+  DROP CONSTRAINT IF EXISTS km_wallet_entries_bucket_check;
+ALTER TABLE km_wallet_entries
+  ADD CONSTRAINT km_wallet_entries_bucket_check
+  CHECK (bucket IN ('diamonds', 'expirable', 'gold', 'free_gift_ticket', 'ring_fragment'));
 
 CREATE INDEX IF NOT EXISTS km_wallet_entries_user_time
   ON km_wallet_entries (user_id, occurred_at DESC);

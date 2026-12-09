@@ -29,6 +29,7 @@ try {
     insertOrder() {}, listWalletLedger() {}, loadState() {}, saveState() {},
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
     atomicRechargeCreate() {}, atomicRechargeCredit() {}, atomicRechargeRefund() {}, getRechargeOrder() {},
+    atomicRingBind() {}, atomicRingUpgrade() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);

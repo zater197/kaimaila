@@ -35,6 +35,8 @@ const REQUIRED_METHODS = [
   'atomicRechargeCredit',
   'atomicRechargeRefund',
   'getRechargeOrder',
+  'atomicRingBind',
+  'atomicRingUpgrade',
   'drainOutbox',
 ];
 

@@ -38,6 +38,8 @@ function atomicRechargeCreate() { return Promise.resolve({ ok: false, err: 'loca
 function atomicRechargeCredit() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database recharge flow' }); }
 function atomicRechargeRefund() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database refund flow' }); }
 function getRechargeOrder() { return Promise.resolve(null); }
+function atomicRingBind() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database ring binding flow' }); }
+function atomicRingUpgrade() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database ring upgrade flow' }); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
@@ -138,7 +140,8 @@ const localAdapter = {
   transactional: false, outboxAtomic: false, accountLocks: false,
   uniqueIdempotency: false, applicationAtomicFlows: false,
   hydrate, flush, loadState, saveState, loadOrderKeys, atomicGift, atomicFreeGiftClaim, atomicRingBuy,
-  atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder, drainOutbox,
+  atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
+  atomicRingBind, atomicRingUpgrade, drainOutbox,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };

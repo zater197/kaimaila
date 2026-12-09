@@ -342,6 +342,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                 }
                 else {
                     o.put("t", "ring_bind"); o.put("ringId", id);
+                    o.put("clientOrderId", "ring_bind_" + UUID.randomUUID().toString().replace("-", ""));
                     if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);
                 }
                 Net.get().send(o);

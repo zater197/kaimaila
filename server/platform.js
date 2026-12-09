@@ -749,6 +749,50 @@ async function ringBuyRemote(uid, skuId, requestKey) {
   store.saveSoon();
   return { ok: true, duplicate: !!result.duplicate, ring: ringView(ring), wallet: Gift.view(uid) };
 }
+
+async function ringBindRemote(uid, ringId, partner, requestKey) {
+  const a = String(uid || ''), b = String(partner || ''), key = String(requestKey || '').trim();
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的绑定请求号重试' };
+  const result = await persistence.atomicRingBind({
+    uid: a, publicId: PublicId.publicIdOf(store, a), partnerUid: b,
+    ringId: String(ringId || ''), requestKey: key,
+  });
+  if (!result || !result.ok) return result || { err: '戒指绑定失败' };
+  const inv = inventoryOf(a);
+  let ring = inv.items.find(item => item && item.id === result.ring.id);
+  if (!ring) { inv.items.push(result.ring); ring = result.ring; }
+  else Object.assign(ring, result.ring);
+  const relationKey = key2(a, b);
+  if (result.bond) P().bonds[relationKey] = result.bond;
+  profile(a).assets.ring = String(ring.name || '关系戒指');
+  profile(b).assets.ring = String(ring.name || '关系戒指');
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, view: relationshipView(a, b) };
+}
+
+async function ringUpgradeRemote(uid, ringId, partner, requestKey) {
+  const a = String(uid || ''), b = String(partner || ''), key = String(requestKey || '').trim();
+  const ageGate = AgePolicy.relationshipGate(store, a, b);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的升级请求号重试' };
+  const result = await persistence.atomicRingUpgrade({
+    uid: a, publicId: PublicId.publicIdOf(store, a), partnerUid: b,
+    ringId: String(ringId || ''), requestKey: key,
+  });
+  if (!result || !result.ok) return result || { err: '戒指升级失败' };
+  const inv = inventoryOf(a);
+  let ring = inv.items.find(item => item && item.id === result.ring.id);
+  if (!ring) { inv.items.push(result.ring); ring = result.ring; }
+  else Object.assign(ring, result.ring);
+  inv.fragments = Math.max(0, Number(result.fragments) || 0);
+  const relationKey = key2(a, b);
+  if (result.bond) P().bonds[relationKey] = result.bond;
+  store.saveSoon();
+  return { ok: true, duplicate: !!result.duplicate, ring: ringView(ring),
+    fragments: inv.fragments, view: relationshipView(a, b) };
+}
 function ringBind(uid, ringId, partner) {
   const a = String(uid || ''), b = String(partner || ''), k = key2(a, b);
   const ageGate = AgePolicy.relationshipGate(store, a, b);
@@ -2096,13 +2140,29 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'ring_bind': {
+        if (persistence.remoteAuthoritative === true) {
+          const requestKey = String(m.clientOrderId || m.requestId || '');
+          ringBindRemote(s.id, m.ringId, targetUser(), requestKey).then(r => {
+            send(r.err ? { t: 'err', code: 'ring_bind_failed', msg: r.err } : { t: 'ring_bind_ok', ...r });
+          }).catch(error => {
+            console.error('[platform] remote ring bind failed:', error.message);
+            send({ t: 'err', code: 'ring_bind_failed', msg: '戒指绑定失败，请稍后重试' });
+          });
+          return true;
+        }
         const r = ringBind(s.id, m.ringId, targetUser());
         send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_bind_ok', ...r });
         return true;
       }
       case 'ring_upgrade': {
         if (persistence.remoteAuthoritative === true) {
-          send({ t: 'err', code: 'ring_upgrade_pending', msg: '关系资产升级正在切换服务端事务，请稍后再试' });
+          const requestKey = String(m.clientOrderId || m.requestId || '');
+          ringUpgradeRemote(s.id, m.ringId, targetUser(), requestKey).then(r => {
+            send(r.err ? { t: 'err', code: 'ring_upgrade_failed', msg: r.err } : { t: 'ring_upgrade_ok', ...r });
+          }).catch(error => {
+            console.error('[platform] remote ring upgrade failed:', error.message);
+            send({ t: 'err', code: 'ring_upgrade_failed', msg: '戒指升级失败，请稍后重试' });
+          });
           return true;
         }
         const r = ringUpgrade(s.id, m.ringId, targetUser());
