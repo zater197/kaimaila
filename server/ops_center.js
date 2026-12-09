@@ -271,6 +271,12 @@ class OpsCenter {
     return result;
   }
 
+  captureCaseEvidence(actor, caseId, input) {
+    const result = this.cases.addEvidence(actor, caseId, input);
+    this.persist();
+    return result;
+  }
+
   openAppeal(input) {
     const result = this.appeals.create(input);
     if (!result.duplicate && this.store && typeof this.store.notify === 'function') {

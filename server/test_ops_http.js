@@ -37,6 +37,7 @@ const ops = {
   updateCase(actor, caseId, patch) { return { actor: actor.adminId, caseId, status: patch.status }; },
   listCaseLinks(actor, caseId) { return [{ actor: actor.adminId, caseId, kind: 'evidence' }]; },
   addCaseLink(actor, caseId, input) { return { actor: actor.adminId, caseId, kind: input.kind, status: input.status }; },
+  captureCaseEvidence(actor, caseId, input) { return { actor: actor.adminId, caseId, kind: 'evidence', digest: input.evidenceDigest, status: 'ATTACHED' }; },
   listAppeals(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
   claimAppeal(actor, appealId) { return { actor: actor.adminId, appealId, status: 'IN_REVIEW' }; },
   reviewAppeal(actor, appealId, decision) { return { actor: actor.adminId, appealId, status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' }; },
@@ -141,6 +142,12 @@ function request(port, path, token, options = {}) {
     });
     assert.strictEqual(linkedCase.status, 200);
     assert.strictEqual(linkedCase.json.data.status, 'ATTACHED');
+    const capturedEvidence = await request(port, '/ops/cases/evidence', 'mod-secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caseId: 'case-1', refType: 'report', refId: 'r-1', evidenceDigest: 'a'.repeat(64), contentType: 'metadata' }),
+    });
+    assert.strictEqual(capturedEvidence.status, 200);
+    assert.strictEqual(capturedEvidence.json.data.kind, 'evidence');
     const appeals = await request(port, '/ops/appeals', 'cs-secret');
     assert.strictEqual(appeals.status, 200);
     assert.strictEqual(appeals.json.data[0].status, 'OPEN');

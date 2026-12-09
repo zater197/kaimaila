@@ -81,6 +81,8 @@ Invoke-RestMethod http://127.0.0.1:3000/ops/overview -Headers @{ Authorization =
 
 用户申诉入口已接入 Android“联系客服 → 申诉复核”：仅已登录账号可提交 `appeal_create`，服务端按目标类型/受控 ID 校验，按账号维度在服务端快照中执行 60 秒限流，同一用户对同一目标存在开放申诉时幂等返回；申诉只能从 `OPEN/IN_REVIEW` 单向进入 `APPROVED/REJECTED`，结案后不能重复领取或裁决。创建和最终复核结果通过通知中心回传用户，通知只含目标摘要和状态，不含内部 UID、申诉原文或复核备注。申诉会进入 `platform.ops.appeals`，并由案件同步进入统一案件队列。后台接口为 `GET /ops/appeals`、`POST /ops/appeals/claim`、`POST /ops/appeals/review`；客服可领取，内容审核员可接管并裁决。完整证据裁决、复核升级和法律合规仍需后续接入。
 
+案件证据登记使用 `POST /ops/cases/evidence`：内容审核员或超级管理员必须提供受控 `refType/refId`、64 位 SHA-256 `evidenceDigest`、内容类型；服务端补齐采集时间和默认 90 天留存期，也支持 `legalHold=true`。同一案件/来源的普通引用可以被正式清单一次性封存升级，摘要不一致会拒绝覆盖；客服没有 `case.evidence.write`。此接口只登记证据清单，不接收原文、附件 URL、token、联系方式或支付凭证，原始证据存储和访问控制仍需后续接入。
+
 账号隐私已接入独立闭环：用户在 Android 账号页提交注销申请后进入 7 天冷静期，冷静期内可以撤回；后台 `privacy_operator` 负责审核，冷静期结束后才允许执行匿名化。执行会撤销登录会话、清除个人资料和第三方绑定，钱包、订单和审计流水不删除，只保留不可识别的合规账务链。客服拥有隐私请求只读权限，不能直接执行。
 
 手机号登录已接入服务端验证码状态机：客户端只提交手机号、一次性 deliveryId 和验证码，服务端负责发送、冷却、过期、错误次数锁定、一次性消费和会话签发；快照只保存手机号摘要和验证码摘要。生产环境必须实现 `sendCode` 短信适配器并设置合规供应商配置，未配置时会明确返回 `sms_not_configured`，不会伪造登录成功。本机隔离调试可显式设置 `KM_SMS_MODE=console`、`KM_SMS_DEV_MODE=1`、`KM_PRODUCTION=0`，验证码只打印在服务端控制台，不会回包给 App：

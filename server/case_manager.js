@@ -22,6 +22,8 @@ const LINK_STATUSES = new Set(['ATTACHED', 'REQUESTED', 'EXECUTED', 'FAILED', 'O
 const LINK_REF_TYPES = new Set(['report', 'ticket', 'security_alert', 'content', 'user', 'room', 'audit', 'appeal', 'review']);
 const MODERATION_ACTIONS = new Set(['WARN', 'MUTE', 'BLOCK', 'REMOVE_CONTENT', 'RESTORE_CONTENT']);
 const ACTION_CODES = new Set([...MODERATION_ACTIONS, 'MANUAL_REVIEW', 'ESCALATE', 'REQUEST_REVIEW']);
+const EVIDENCE_CONTENT_TYPES = new Set(['image', 'video', 'audio', 'text', 'metadata', 'other']);
+const EVIDENCE_DEFAULT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const SLA_MS = Object.freeze({
   [PRIORITY.LOW]: 24 * 60 * 60 * 1000,
   [PRIORITY.NORMAL]: 4 * 60 * 60 * 1000,
@@ -124,17 +126,44 @@ function normalizedLinkInput(input = {}) {
   }
   const targetType = text(input.targetType, 32).toLowerCase();
   const targetId = text(input.targetId, 192);
+  const evidenceDigest = text(input.evidenceDigest || input.digest, 64).toLowerCase();
+  const capturedAt = Number(input.capturedAt) || 0;
+  const retentionUntil = Number(input.retentionUntil) || 0;
+  const contentType = text(input.contentType, 32).toLowerCase();
+  const hasEvidenceFields = Boolean(evidenceDigest || capturedAt || retentionUntil || contentType
+    || Object.prototype.hasOwnProperty.call(input, 'legalHold'));
+  if (kind !== 'evidence' && hasEvidenceFields) {
+    throw Object.assign(new Error('只有证据关联可以带证据清单字段'), { code: 'CASE_LINK_EVIDENCE_FIELDS_INVALID' });
+  }
+  if (kind === 'evidence' && evidenceDigest && !/^[a-f0-9]{64}$/.test(evidenceDigest)) {
+    throw Object.assign(new Error('证据清单必须提供 64 位 SHA-256 摘要'), { code: 'CASE_EVIDENCE_DIGEST_INVALID' });
+  }
+  if (kind === 'evidence' && contentType && !EVIDENCE_CONTENT_TYPES.has(contentType)) {
+    throw Object.assign(new Error('证据内容类型无效'), { code: 'CASE_EVIDENCE_CONTENT_TYPE_INVALID' });
+  }
+  if (kind === 'evidence' && (capturedAt < 0 || retentionUntil < 0 ||
+    (retentionUntil && capturedAt && retentionUntil < capturedAt))) {
+    throw Object.assign(new Error('证据留存时间无效'), { code: 'CASE_EVIDENCE_RETENTION_INVALID' });
+  }
   if (targetType && !/^[a-z0-9_:-]{1,32}$/.test(targetType)) {
     throw Object.assign(new Error('处置目标类型无效'), { code: 'CASE_LINK_TARGET_INVALID' });
   }
   if (targetId && !/^[A-Za-z0-9:_-]{1,192}$/.test(targetId)) {
     throw Object.assign(new Error('处置目标只能引用受控记录编号'), { code: 'CASE_LINK_TARGET_INVALID' });
   }
-  return {
+  const output = {
     kind, refType, refId, actionCode,
     targetType, targetId,
     status, note: text(input.note, 240),
   };
+  if (kind === 'evidence' && hasEvidenceFields) {
+    output.evidenceDigest = evidenceDigest;
+    output.capturedAt = capturedAt;
+    output.retentionUntil = retentionUntil;
+    output.contentType = contentType || 'other';
+    output.legalHold = input.legalHold === true;
+  }
+  return output;
 }
 
 class CaseManager {
@@ -291,6 +320,59 @@ class CaseManager {
     return clone(record);
   }
 
+  /**
+   * 登记受控证据清单：只保存来源引用、SHA-256 摘要、类型和留存策略，
+   * 不接收原文、附件 URL、token 或联系方式。原始证据由受保护的证据服务保存。
+   */
+  addEvidence(actor, id, input = {}) {
+    const row = this._find(id);
+    if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
+    if (!canSee(actor, row)) throw Object.assign(new Error('案件不属于当前工作人员可见范围'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    this._must(actor, RBAC.PERMISSIONS.EVIDENCE_WRITE, row);
+    this._must(actor, RBAC.PERMISSIONS.CASE_WRITE, row);
+    if (!actor.global && row.assignedTo && row.assignedTo !== actor.adminId) {
+      throw Object.assign(new Error('案件不属于当前工作人员'), { code: 'CASE_SCOPE_FORBIDDEN' });
+    }
+    const evidenceDigest = text(input.evidenceDigest || input.digest, 64).toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(evidenceDigest)) {
+      throw Object.assign(new Error('登记证据必须提供 64 位 SHA-256 摘要'), { code: 'CASE_EVIDENCE_DIGEST_REQUIRED' });
+    }
+    const capturedAt = Number(input.capturedAt) || this.clock();
+    const retentionUntil = Number(input.retentionUntil) || capturedAt + EVIDENCE_DEFAULT_RETENTION_MS;
+    if (!Number.isSafeInteger(capturedAt) || !Number.isSafeInteger(retentionUntil)
+      || retentionUntil < capturedAt) {
+      throw Object.assign(new Error('证据留存时间无效'), { code: 'CASE_EVIDENCE_RETENTION_INVALID' });
+    }
+    const normalized = normalizedLinkInput({
+      ...input, kind: 'evidence', status: input.status || 'ATTACHED',
+      evidenceDigest, capturedAt, retentionUntil,
+      contentType: input.contentType || 'other', legalHold: input.legalHold === true,
+    });
+    const existing = (Array.isArray(row.links) ? row.links : []).find(item => item
+      && item.kind === 'evidence' && item.refType === normalized.refType && item.refId === normalized.refId);
+    if (existing) {
+      if (existing.evidenceDigest && existing.evidenceDigest !== normalized.evidenceDigest) {
+        throw Object.assign(new Error('同一证据来源的摘要不一致，拒绝覆盖'), { code: 'CASE_EVIDENCE_DIGEST_CONFLICT' });
+      }
+      if (existing.evidenceDigest) return { ...clone(existing), duplicate: true };
+      Object.assign(existing, {
+        evidenceDigest: normalized.evidenceDigest, capturedAt: normalized.capturedAt,
+        retentionUntil: normalized.retentionUntil, contentType: normalized.contentType,
+        legalHold: normalized.legalHold, sealedAt: this.clock(),
+      });
+      if (normalized.note) existing.note = normalized.note;
+      row.updatedAt = existing.sealedAt;
+      if (!Array.isArray(row.events)) row.events = [];
+      row.events.push(eventRow('evidence_sealed', actor, '受控证据清单已封存', existing.sealedAt));
+      if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
+      this._audit('case.evidence.sealed', actor, row, {
+        linkId: existing.linkId, refType: existing.refType, status: existing.status,
+      });
+      return clone(existing);
+    }
+    return this.addLink(actor, id, normalized);
+  }
+
   claim(actor, id) {
     const row = this._find(id);
     if (!row) throw Object.assign(new Error('案件不存在'), { code: 'CASE_NOT_FOUND' });
@@ -347,4 +429,5 @@ class CaseManager {
 }
 
 module.exports = { STATUS, PRIORITY, SLA_STATE, SLA_MS, SOURCES, LINK_KINDS, LINK_STATUSES,
-  LINK_REF_TYPES, CaseManager, ensureState, caseId, slaState, linkId };
+  LINK_REF_TYPES, EVIDENCE_CONTENT_TYPES, EVIDENCE_DEFAULT_RETENTION_MS,
+  CaseManager, ensureState, caseId, slaState, linkId };

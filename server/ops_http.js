@@ -165,6 +165,10 @@ function createHandler({ ops, roomList, roomSnapshot }) {
         const body = await readBody(req);
         return send(res, 200, { ok: true, data: ops.addCaseLink(actor, body.caseId, body) });
       }
+      if (method === 'POST' && pathname === '/ops/cases/evidence') {
+        const body = await readBody(req);
+        return send(res, 200, { ok: true, data: ops.captureCaseEvidence(actor, body.caseId, body) });
+      }
       if (method === 'GET' && pathname === '/ops/appeals') {
         const query = new URL(req.url, 'http://localhost').searchParams;
         return send(res, 200, { ok: true, data: ops.listAppeals(actor, { status: query.get('status') || '' }) });

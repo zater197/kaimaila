@@ -54,7 +54,31 @@ assert.throws(() => manager.addLink(cs, reportCaseId, {
 }), error => error && error.code === 'FORBIDDEN');
 ok(true, '客服不能越权记录内容处罚动作');
 manager.claim(mod, alertCase.caseId);
+const evidenceManifest = manager.addEvidence(mod, alertCase.caseId, {
+  refType: 'security_alert', refId: 'a1', evidenceDigest: 'a'.repeat(64),
+  contentType: 'metadata', capturedAt: now, retentionUntil: now + 86400000,
+  legalHold: true, note: '仅登记摘要，不保存原文',
+});
+ok(evidenceManifest.evidenceDigest === 'a'.repeat(64) && evidenceManifest.legalHold === true,
+  '受控证据只登记摘要、类型和留存策略');
+const duplicateManifest = manager.addEvidence(mod, alertCase.caseId, {
+  refType: 'security_alert', refId: 'a1', evidenceDigest: 'a'.repeat(64),
+  contentType: 'metadata', capturedAt: now, retentionUntil: now + 86400000, legalHold: true,
+});
+ok(duplicateManifest.duplicate === true, '受控证据清单重复登记幂等');
+assert.throws(() => manager.addEvidence(mod, alertCase.caseId, {
+  refType: 'security_alert', refId: 'a1', evidenceDigest: 'b'.repeat(64), contentType: 'metadata',
+}), error => error && error.code === 'CASE_EVIDENCE_DIGEST_CONFLICT');
+ok(true, '同一来源摘要不一致时拒绝覆盖');
+assert.throws(() => manager.addEvidence(mod, alertCase.caseId, {
+  refType: 'security_alert', refId: 'a1', evidenceDigest: 'not-a-digest', contentType: 'metadata',
+}), error => error && error.code === 'CASE_EVIDENCE_DIGEST_REQUIRED');
+ok(true, '受控证据拒绝无效摘要');
+assert.throws(() => manager.addEvidence(cs, reportCaseId, {
+  refType: 'report', refId: 'r1', evidenceDigest: 'b'.repeat(64), contentType: 'metadata',
+}), error => error && error.code === 'FORBIDDEN');
+ok(true, '客服不能登记正式证据');
 const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
 ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
 ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
-console.log(`\n结果: ${pass}/12`);
+console.log(`\n结果: ${pass}/17`);
