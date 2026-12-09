@@ -1,0 +1,40 @@
+/*
+ * 生产持久化适配器能力契约。
+ *
+ * deployment_guard 不能只相信 KM_PERSISTENCE_ADAPTER 的字符串；
+ * 生产账务至少需要数据库事务、账户锁、唯一幂等和同事务 outbox。
+ * 本模块只做能力检查，不连接数据库，也不改变本机 JSON 运行链路。
+ */
+'use strict';
+
+const REQUIRED_FLAGS = [
+  'available',
+  'transactional',
+  'outboxAtomic',
+  'accountLocks',
+  'uniqueIdempotency',
+];
+
+const REQUIRED_METHODS = [
+  'hydrate',
+  'flush',
+  'transaction',
+  'appendWalletLedger',
+  'insertOrder',
+  'listWalletLedger',
+];
+
+function inspect(adapter) {
+  const source = adapter && typeof adapter === 'object' ? adapter : {};
+  const missingFlags = REQUIRED_FLAGS.filter(key => source[key] !== true);
+  const missingMethods = REQUIRED_METHODS.filter(key => typeof source[key] !== 'function');
+  const local = source.local === true;
+  return {
+    ok: !local && missingFlags.length === 0 && missingMethods.length === 0,
+    local,
+    missingFlags,
+    missingMethods,
+  };
+}
+
+module.exports = { REQUIRED_FLAGS, REQUIRED_METHODS, inspect };

@@ -8,13 +8,16 @@
 'use strict';
 
 const persistence = require('./persistence');
+const PersistenceContract = require('./persistence_contract');
 
-function isProduction() {
+function isProduction(explicit) {
+  if (typeof explicit === 'boolean') return explicit;
   return String(process.env.KM_PRODUCTION || '0') === '1';
 }
 
-function check() {
-  if (!isProduction()) {
+function check(options = {}) {
+  const production = isProduction(options.production);
+  if (!production) {
     return {
       ok: true,
       mode: 'local',
@@ -23,16 +26,16 @@ function check() {
     };
   }
   const adapter = String(process.env.KM_PERSISTENCE_ADAPTER || '').trim().toLowerCase();
-  const ready = adapter && adapter !== 'local_json'
-    && persistence && persistence.available === true && persistence.local !== true;
+  const contract = PersistenceContract.inspect(persistence);
+  const ready = !!adapter && adapter !== 'local_json' && contract.ok;
   return {
     ok: !!ready,
     mode: 'production',
     adapter: adapter || 'unset',
     code: ready ? '' : 'production_persistence_unavailable',
     detail: ready
-      ? '生产持久化适配器已声明且可用'
-      : '当前仍是本机 JSON 持久化；生产必须先接入事务数据库与同事务 outbox',
+      ? '生产持久化适配器已声明且满足事务/锁/幂等/outbox 能力契约'
+      : `生产持久化能力不足：缺少 ${[...contract.missingFlags, ...contract.missingMethods].join('、') || '有效适配器'}；生产必须先接入事务数据库与同事务 outbox`,
   };
 }
 

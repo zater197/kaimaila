@@ -69,7 +69,9 @@ loadDotEnv();
 
 add('运行模式', 'OK', production ? 'production：缺配置将阻断启动' : 'local：未接入能力只警告');
 
-const persistenceGate = DeploymentGuard.check();
+// 预检命令行的 --production 必须直接传给闸门，不能只依赖外部环境变量；
+// 否则手工执行预检时可能把本机 JSON 误显示成生产可用。
+const persistenceGate = DeploymentGuard.check({ production });
 add('生产持久化适配器', persistenceGate.ok ? 'OK' : production ? 'FAIL' : 'WARN',
   persistenceGate.ok
     ? persistenceGate.detail

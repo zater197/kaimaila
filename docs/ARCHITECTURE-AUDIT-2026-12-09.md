@@ -1,5 +1,7 @@
 # 开麦啦架构与计划体检结论（2026-12-09）
 
+> **生产持久化能力契约增量**：新增 `server/persistence_contract.js`，生产适配器必须同时具备事务、同事务 outbox、账户锁、唯一幂等和账务方法集；`deployment_guard` 不再接受只声明 `available=true` 的空壳适配器。新增 `server/postgres_schema.sql` 与迁移契约文档，当前只固定生产目标，不自动切换本机 JSON。手工 `preflight.js --production` 已验证明确 FAIL；完整发布回归 `988/988`、P0 `34/34`，物理真机仍未验收，评分如实 `85/100`。
+
 > **年龄预览一致性修复**：客户端资料页现在使用与服务端 `age_policy.js` 一致的中国时区年月日算法，修复生日当天/跨闰年可能少一岁的展示偏差；服务端仍是唯一年龄分层与资产权限裁决者。全量清理后构建成功，x86_64 Debug APK SHA256 `050CDA74A55DB1C05BBB7A2860A3AFE790A3857B18033F233D8F11818964F286`，模拟器实测 `2008-12-09` 显示 18 岁。
 
 > **本机服务连接与标准房闭环复核**：Android 已修复旧安装残留 `ws://127.0.0.1:3100` 的迁移缺口，统一迁移到本机服务 `ws://127.0.0.1:3000`。x86_64 Debug APK SHA256 `222C57CC76D4B2EFC915ED09E28C14088E1CD83FFAA4A514619FE97DEF5604FF`；在 `emulator-5554` 上通过 `adb reverse tcp:3000 tcp:3000` 走通资料保存→服务端 `profile_ok`/`room_list`→首页创建真实房间→`RoomActivity`，并收到 `room_joined`/`room_seats`/`room_activity`。UIAutomator 树确认标准房为房主+9 个真实麦位、房间等级/点赞/公屏/麦位管理提示，无中心凑数圆圈和底部游戏链接。模拟器证据不替代 1220×2700 物理真机，发布评分仍为 `85/100`，不可写成 95+。
