@@ -2097,6 +2097,62 @@ function mentorComplete(mentorId, apprenticeId) {
   store.saveSoon();
   return { ok: true, exp: mm.exp, level: mentorLevel(mm.exp) };
 }
+
+function mentorCompleteRequestKey(mentorId, apprenticeId) {
+  return 'mc_' + crypto.createHash('sha256')
+    .update(`${String(mentorId)}|${String(apprenticeId)}`).digest('hex').slice(0, 40);
+}
+
+function mentorCompletePlan(mentorId, apprenticeId, requestKey, at = Date.now()) {
+  const mid = String(mentorId || ''), aid = String(apprenticeId || ''), key = String(requestKey || '');
+  const platform = P();
+  const replay = platform.mentorCompleteRequests && platform.mentorCompleteRequests[key];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const mm = platform.mentors[mid];
+  if (!mm || !Array.isArray(mm.apprentices) || !mm.apprentices.includes(aid)) return { err: '没有这个徒弟' };
+  if (!mm.accepted || !mm.accepted[aid]) return { err: '徒弟还未同意拜师' };
+  if (mentorGraduates()[aid]) return { err: '该徒弟已出师，不能重复领取奖励' };
+  const since = (mm.since && mm.since[aid]) || 0;
+  if (at - since < MENTOR_MIN_MS) return { err: '师徒关系需满6小时才能出师' };
+  const apprentice = profile(aid);
+  if (levelOf(GLORY_LEVELS, apprentice.gloryExp) < 1 || apprentice.gloryExp < MENTOR_MIN_GLORY)
+    return { err: '徒弟活跃度不足，暂不能出师' };
+  const expectedMentor = cloneValue(mm), nextMentor = cloneValue(mm);
+  nextMentor.apprentices = nextMentor.apprentices.filter(x => x !== aid);
+  if (!Array.isArray(nextMentor.graduated)) nextMentor.graduated = [];
+  nextMentor.graduated.push(aid);
+  nextMentor.exp = (Number(nextMentor.exp) || 0) + 50;
+  return { ok: true, expectedMentor, nextMentor, expectedGraduated: false,
+    nextGraduated: true, amount: 100,
+    response: { ok: true, exp: nextMentor.exp, level: mentorLevel(nextMentor.exp),
+      rewardDiamonds: 100, requestId: key } };
+}
+
+async function mentorCompleteRemote(mentorId, apprenticeId, requestId) {
+  const mid = String(mentorId || ''), aid = String(apprenticeId || '');
+  const key = String(requestId || '').trim() || mentorCompleteRequestKey(mid, aid);
+  const plan = mentorCompletePlan(mid, aid, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '师徒出师失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  const result = await persistence.atomicMentorComplete({
+    uid: mid, publicId: PublicId.publicIdOf(store, mid), mentorId: mid, apprenticeId: aid,
+    apprenticePublicId: PublicId.publicIdOf(store, aid), requestKey: key,
+    expectedMentor: plan.expectedMentor, nextMentor: plan.nextMentor,
+    expectedGraduated: plan.expectedGraduated, nextGraduated: plan.nextGraduated,
+    amount: plan.amount, response: plan.response, at: Date.now(),
+  });
+  if (!result || !result.ok) return result || { err: '师徒出师失败' };
+  if (result.mentor) P().mentors[mid] = cloneValue(result.mentor);
+  if (result.graduated) mentorGraduates()[aid] = true;
+  if (!P().mentorCompleteRequests || typeof P().mentorCompleteRequests !== 'object') P().mentorCompleteRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().mentorCompleteRequests[key] = cloneValue(base);
+  if (result.wallet && typeof Gift.syncWalletBalance === 'function') Gift.syncWalletBalance(mid, result.wallet);
+  syncWalletProjection(mid, result.wallet, { persist: false });
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate, wallet: result.wallet || Gift.view(mid) };
+}
 function mentorLevel(exp) { return levelOf([0, 100, 300, 700, 1500], exp); }
 
 // ---------------------------------------------------------------- 家族车队
@@ -2946,8 +3002,16 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'mentor_complete': {
-        const r = mentorComplete(s.id, targetUser());
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_complete_ok', ...r });
+        const apprenticeId = targetUser();
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicMentorComplete === 'function') {
+          const work = () => mentorCompleteRemote(s.id, apprenticeId, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'mentor_complete_failed', msg: r.err } : { t: 'mentor_complete_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'mentor_complete_failed', msg: '师徒出师失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = mentorComplete(s.id, apprenticeId);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'mentor_complete_ok', ...r });
+        }
         return true;
       }
       case 'family_create': {

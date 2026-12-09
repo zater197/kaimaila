@@ -54,6 +54,7 @@ function atomicDailyReward() { return Promise.resolve({ ok: false, err: 'local a
 function atomicCompanionReward() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database companion reward flow' }); }
 function atomicRoomLikeChestClaim() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database room chest flow' }); }
 function atomicRedPacketOpen() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database red packet flow' }); }
+function atomicMentorComplete() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database mentor flow' }); }
 function drainOutbox() { return Promise.resolve({ ok: true, local: true, processed: 0 }); }
 
 function upsertWallet(uid, wallet) {
@@ -168,6 +169,7 @@ const localAdapter = {
   atomicCompanionReward,
   atomicRoomLikeChestClaim,
   atomicRedPacketOpen,
+  atomicMentorComplete,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };

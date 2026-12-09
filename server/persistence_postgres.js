@@ -52,6 +52,7 @@ function unavailable(reason) {
     atomicCompanionReward: reject,
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
+    atomicMentorComplete: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
     upsertMoment: reject, upsertWallet: reject, upsertPlatform: reject,
@@ -1822,6 +1823,122 @@ function create(pool, options = {}) {
     });
   }
 
+  // 师徒出师：师徒状态、一次性毕业标记、限时钻、幂等、流水和 outbox 一次提交。
+  async function atomicMentorComplete(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const mentorId = text(source.mentorId || uid, 128);
+    const apprenticeId = text(source.apprenticeId, 128);
+    const apprenticePublicId = text(source.apprenticePublicId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedMentor = source.expectedMentor && typeof source.expectedMentor === 'object'
+      ? source.expectedMentor : null;
+    const nextMentor = source.nextMentor && typeof source.nextMentor === 'object'
+      ? clone(source.nextMentor) : null;
+    const expectedGraduated = source.expectedGraduated === true;
+    const nextGraduated = source.nextGraduated === true;
+    const amount = integer(source.amount, 0);
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !mentorId || uid !== mentorId || !apprenticeId || !requestKey
+      || !apprenticePublicId || !expectedMentor || !nextMentor || !nextGraduated
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey) || amount !== 100) {
+      return { ok: false, err: '师徒出师事务参数无效' };
+    }
+    const scope = 'mentor_complete';
+    const idempotencyKey = `${scope}:${mentorId}:${apprenticeId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.mentors || typeof payload.platform.mentors !== 'object') payload.platform.mentors = {};
+      if (!payload.platform.mentorGraduates || typeof payload.platform.mentorGraduates !== 'object') {
+        payload.platform.mentorGraduates = {};
+      }
+      if (!payload.platform.mentorCompleteRequests || typeof payload.platform.mentorCompleteRequests !== 'object') {
+        payload.platform.mentorCompleteRequests = {};
+      }
+      const currentMentor = payload.platform.mentors[mentorId]
+        && typeof payload.platform.mentors[mentorId] === 'object'
+        ? payload.platform.mentors[mentorId] : null;
+      const currentGraduated = !!payload.platform.mentorGraduates[apprenticeId];
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      const wallet = await lockedWallet(client, uid);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          mentor: clone(currentMentor), graduated: currentGraduated, wallet: walletViewRow(wallet) };
+      }
+      if (!currentMentor || digest(currentMentor) !== digest(expectedMentor)
+        || currentGraduated !== expectedGraduated) {
+        return { ok: false, err: '师徒状态已变化，请刷新后重试' };
+      }
+      const currentApprentices = Array.isArray(currentMentor.apprentices) ? currentMentor.apprentices : [];
+      const nextApprentices = Array.isArray(nextMentor.apprentices) ? nextMentor.apprentices : [];
+      const nextGraduatedList = Array.isArray(nextMentor.graduated) ? nextMentor.graduated : [];
+      if (!currentApprentices.includes(apprenticeId) || nextApprentices.includes(apprenticeId)
+        || !nextGraduatedList.includes(apprenticeId)
+        || integer(nextMentor.exp) !== integer(currentMentor.exp) + 50) {
+        return { ok: false, err: '师徒出师计划已失效，请刷新后重试' };
+      }
+      const current = walletViewRow(wallet);
+      const nextExpireAt = current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000;
+      const nextWallet = { ...wallet, diamonds: current.diamonds,
+        expirable_diamonds: current.expirable + amount, expire_at: nextExpireAt };
+      const responsePayload = { ...responseBase, ok: true, rewardDiamonds: amount,
+        expirable: amount, expireAt: nextExpireAt,
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + amount } };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '师徒出师幂等状态冲突，请稍后重试' };
+      }
+      payload.platform.mentors[mentorId] = nextMentor;
+      payload.platform.mentorGraduates[apprenticeId] = true;
+      payload.platform.mentorCompleteRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.mentorCompleteRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.mentorCompleteRequests[key]);
+      await saveWallet(client, uid, nextWallet);
+      const txId = 'tx_' + hash(idempotencyKey);
+      const reference = `${idempotencyKey}:expirable`;
+      await client.query(
+        `INSERT INTO km_wallet_transactions
+           (tx_id, idempotency_key, kind, source, status, occurred_at)
+         VALUES ($1, $2, 'mentor_complete', 'mentorship', 'posted', to_timestamp($3 / 1000.0))
+         ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
+      await client.query(
+        `INSERT INTO km_wallet_entries
+           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+         VALUES ($1, $2, $3, 'expirable', $4, $5, $6::jsonb, to_timestamp($7 / 1000.0))
+         ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
+        ['wl_' + hash(reference), txId, uid, amount, reference,
+          JSON.stringify({ mentorPublicId: publicId, apprenticePublicId, amount, at }), at]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'mentor_completed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`mentor_complete:${mentorId}:${apprenticeId}:${requestKey}`,
+          JSON.stringify({ mentorPublicId: publicId, apprenticePublicId, requestKey, rewardDiamonds: amount }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        mentor: clone(nextMentor), graduated: true,
+        wallet: { ...walletViewRow(nextWallet), available: current.diamonds + current.expirable + amount } };
+    });
+  }
+
   /**
    * 付费/免费礼物的应用级原子流程：余额、订单、流水、outbox 一次提交。
    * 这里只接受服务端已解析的 SKU/目标，客户端价格和收礼分成不会进入 SQL 决策。
@@ -2245,7 +2362,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
