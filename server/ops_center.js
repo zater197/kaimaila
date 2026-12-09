@@ -217,6 +217,14 @@ class OpsCenter {
     const ticketRows = RBAC.hasPermission(actor, RBAC.PERMISSIONS.SUPPORT_TICKET_READ, ticketScope)
       ? this.tickets.list(actor) : [];
     const caseStats = this.caseStats(actor);
+    const outbox = this.store.state.platform && this.store.state.platform.eventOutbox || {};
+    const outboxCounts = Object.values(outbox).reduce((result, row) => {
+      const status = text(row && row.status, 32);
+      if (status) result[status] = (result[status] || 0) + 1;
+      return result;
+    }, {});
+    const canAuditOutbox = RBAC.hasPermission(actor, RBAC.PERMISSIONS.AUDIT_READ,
+      { orgId: actorOrg(actor), type: 'event_outbox' });
     return {
       rooms: Array.isArray(rooms) ? rooms.length : 0,
       activeRooms: Array.isArray(rooms) ? rooms.filter((room) => room && room.playing).length : 0,
@@ -240,6 +248,8 @@ class OpsCenter {
       privacyOpen: RBAC.hasPermission(actor, RBAC.PERMISSIONS.PRIVACY_REQUEST_READ,
         { tenantId: actor.tenantId || '', orgId: actorOrg(actor), type: 'privacy_queue' })
         ? Privacy.list(actor, this.store).filter((item) => ['PENDING', 'APPROVED'].includes(item.status)).length : 0,
+      eventOutboxRetry: canAuditOutbox ? Number(outboxCounts.retry) || 0 : 0,
+      eventOutboxUncertain: canAuditOutbox ? Number(outboxCounts.uncertain) || 0 : 0,
       auditEvents: this.audit.count(),
     };
   }

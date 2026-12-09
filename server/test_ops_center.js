@@ -26,6 +26,8 @@ assert.strictEqual(outboxView.counts.uncertain, 1);
 assert.strictEqual(outboxView.rows.length, 1);
 assert.strictEqual(outboxView.rows[0].eventRefHash, 'hash-pending');
 assert.ok(ops.auditQuery(root, { action: 'audit.event_outbox_query' }).length >= 1);
+assert.strictEqual(ops.overview(root, []).eventOutboxUncertain, 1);
+assert.strictEqual(ops.overview({ adminId: 'cs-ops', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] }, []).eventOutboxUncertain, 0);
 Security.record('case_sla_breached', 'critical', null, { caseId: 'case_alert_1', sourceType: 'report', priority: 'HIGH' });
 const securityAlert = ops.securityAlerts(root).alerts.find(row => row.type === 'case_sla_breached');
 assert.ok(securityAlert && securityAlert.id);
