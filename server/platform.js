@@ -2225,7 +2225,8 @@ function familyCreatePlan(hostId, name, requestId, at = Date.now()) {
   if (familyOf(uid)) return { err: '你已经加入联盟，不能重复创建' };
   if (!profile(uid).noble) return { err: '需要开通贵族才能创建家族' };
   const requestKey = familyMembershipRequestKey('create', uid, '', nm, requestId);
-  const id = 'f' + crypto.createHash('sha256').update(`family_create:${requestKey}`).digest('hex').slice(0, 24);
+  // 把服务端 uid 纳入编号派生，避免不同用户使用相同 requestId 时互相制造编号冲突。
+  const id = 'f' + crypto.createHash('sha256').update(`family_create:${uid}:${requestKey}`).digest('hex').slice(0, 24);
   return {
     ok: true, uid, requestKey, familyId: id, name: nm, at,
     response: { ok: true, id, name: nm },

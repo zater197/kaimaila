@@ -2088,7 +2088,9 @@ function create(pool, options = {}) {
       const members = Array.isArray(nextFamily.members) ? nextFamily.members : [];
       if (nextFamily.id !== familyId || nextFamily.name !== family.name || nextFamily.host !== family.host
         || members.length !== family.members.length + 1 || members[members.length - 1] !== uid
-        || new Set(members).size !== members.length || members.some(member => !family.members.includes(member) && member !== uid)) {
+        || new Set(members).size !== members.length
+        || family.members.some((member, index) => members[index] !== member)
+        || members.some(member => !family.members.includes(member) && member !== uid)) {
         return { ok: false, err: '加入联盟计划已失效，请刷新后重试' };
       }
       const responsePayload = { ...responseBase, ok: true, id: familyId, name: family.name, members: members.length };

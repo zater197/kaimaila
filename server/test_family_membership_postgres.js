@@ -60,6 +60,8 @@ const pool = {
     && outbox[0].payload.publicId === '510001' && !outbox[0].payload.uid, '创建 outbox 只发公开身份引用');
   const replay = await adapter.atomicFamilyCreate(createInput);
   ok(replay.ok && replay.duplicate && Object.keys(state.platform.families).length === 2, '创建请求重放不重复建联盟');
+  const sameRequestOtherUser = await adapter.atomicFamilyCreate({ ...createInput, uid: 'u_cross', publicId: '510003' });
+  ok(!sameRequestOtherUser.ok && /资格已变化/.test(sameRequestOtherUser.err), '不同用户复用请求号不会越权复用联盟编号');
 
   const expectedFamily = clone(state.platform.families.f_join_12345678);
   const nextFamily = clone(expectedFamily); nextFamily.members.push('u_join');
