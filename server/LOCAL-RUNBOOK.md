@@ -83,6 +83,8 @@ Invoke-RestMethod http://127.0.0.1:3000/ops/overview -Headers @{ Authorization =
 
 案件证据登记使用 `POST /ops/cases/evidence`：内容审核员或超级管理员必须提供受控 `refType/refId`、64 位 SHA-256 `evidenceDigest`、内容类型；服务端补齐采集时间和默认 90 天留存期，也支持 `legalHold=true`。同一案件/来源的普通引用可以被正式清单一次性封存升级，摘要不一致会拒绝覆盖；客服没有 `case.evidence.write`。此接口只登记证据清单，不接收原文、附件 URL、token、联系方式或支付凭证，原始证据存储和访问控制仍需后续接入。
 
+案件 SLA 会在总览、案件列表和统计读取路径上由服务端扫描；未关闭案件首次逾期会追加 `sla_breached` 事件并触发 `case_sla_breached` 安全告警，复用 `KM_ALERT_WEBHOOK_URL/KM_ALERT_WEBHOOK_SECRET` 的签名异步投递。告警不会替工作人员自动解决案件，重复读取不会重复触发；正式部署仍需把 webhook 接到值班系统并配置二级升级。
+
 账号隐私已接入独立闭环：用户在 Android 账号页提交注销申请后进入 7 天冷静期，冷静期内可以撤回；后台 `privacy_operator` 负责审核，冷静期结束后才允许执行匿名化。执行会撤销登录会话、清除个人资料和第三方绑定，钱包、订单和审计流水不删除，只保留不可识别的合规账务链。客服拥有隐私请求只读权限，不能直接执行。
 
 手机号登录已接入服务端验证码状态机：客户端只提交手机号、一次性 deliveryId 和验证码，服务端负责发送、冷却、过期、错误次数锁定、一次性消费和会话签发；快照只保存手机号摘要和验证码摘要。生产环境必须实现 `sendCode` 短信适配器并设置合规供应商配置，未配置时会明确返回 `sms_not_configured`，不会伪造登录成功。本机隔离调试可显式设置 `KM_SMS_MODE=console`、`KM_SMS_DEV_MODE=1`、`KM_PRODUCTION=0`，验证码只打印在服务端控制台，不会回包给 App：

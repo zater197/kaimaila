@@ -6,8 +6,10 @@ const { CaseManager, caseId } = require('./case_manager');
 
 const state = { platform: { ops: { cases: [] } } };
 const auditRows = [];
+const breachRows = [];
 let now = 1000000;
-const manager = new CaseManager({ state, audit: { append(row) { auditRows.push(row); } }, clock: () => now });
+const manager = new CaseManager({ state, audit: { append(row) { auditRows.push(row); } }, clock: () => now,
+  onSlaBreach(row) { breachRows.push(row); } });
 const cs = { adminId: 'cs-1', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
 const cs2 = { adminId: 'cs-2', roles: ['customer_service'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
 const mod = { adminId: 'mod-1', roles: ['content_moderator'], tenantId: 'kaimaila', orgIds: ['kaimaila'] };
@@ -26,6 +28,9 @@ const csCases = manager.list(cs);
 ok(csCases.length === 2 && csCases.every(row => row.sourceType !== 'security_alert'), '客服看不到安全告警案件，只看组织内业务队列');
 const csStats = manager.stats(cs);
 ok(csStats.open === 2 && csStats.urgent === 1 && csStats.breached === 1, '案件总览统计开放、紧急和逾期 SLA');
+const swept = manager.sweep(now);
+ok(swept.breached === 2 && breachRows.length === 2 && manager.list(mod).some(row => row.slaBreachedAt === now),
+  '首次发现 SLA 逾期会写事件链并触发值班告警');
 const reportCaseId = caseId('report', 'r1');
 manager.claim(cs, reportCaseId);
 ok(manager.list(cs).find(row => row.caseId === reportCaseId).status === 'IN_PROGRESS', '案件领取后进入处理中');
@@ -81,4 +86,4 @@ ok(true, '客服不能登记正式证据');
 const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
 ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
 ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
-console.log(`\n结果: ${pass}/17`);
+console.log(`\n结果: ${pass}/18`);

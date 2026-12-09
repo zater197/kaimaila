@@ -39,6 +39,7 @@ const ALERT_RULES = Object.freeze({
   snapshot_recovered: { threshold: 1, severity: 'critical' },
   snapshot_recovery_failed: { threshold: 1, severity: 'critical' },
   wallet_ledger_inconsistent: { threshold: 1, severity: 'critical' },
+  case_sla_breached: { threshold: 1, severity: 'critical' },
 });
 
 function loadPersistedAlerts() {

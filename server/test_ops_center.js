@@ -1,6 +1,14 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const securityLog = path.join(os.tmpdir(), 'kaimaila-ops-center-security-' + process.pid + '.jsonl');
+const alertLog = path.join(os.tmpdir(), 'kaimaila-ops-center-alerts-' + process.pid + '.jsonl');
+process.env.KM_SECURITY_LOG = securityLog;
+process.env.KM_ALERT_LOG = alertLog;
+process.on('exit', () => { try { fs.unlinkSync(securityLog); } catch (_) {} try { fs.unlinkSync(alertLog); } catch (_) {} });
 const { OpsCenter } = require('./ops_center');
 const PublicId = require('./public_id');
 
@@ -12,7 +20,7 @@ const ops = new OpsCenter(store);
 const u2PublicId = PublicId.ensure(store, 'u2', 1);
 
 const appeal = ops.openAppeal({ userId: 'u2', targetType: 'report', targetId: 'r_ops_1',
-  reason: '请人工复核这条举报处理', requestId: 'appeal_ops_1', now: 10 });
+  reason: '请人工复核这条举报处理', requestId: 'appeal_ops_1', now: Date.now() });
 assert.strictEqual(appeal.status, 'OPEN');
 const appealView = ops.listAppeals(root).find(row => row.appealId === appeal.appealId);
 assert.strictEqual(appealView.userPublicId, u2PublicId);

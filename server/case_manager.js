@@ -171,6 +171,7 @@ class CaseManager {
     this.rows = ensureState(options.state || {});
     this.audit = options.audit && typeof options.audit.append === 'function' ? options.audit : null;
     this.clock = typeof options.clock === 'function' ? options.clock : () => Date.now();
+    this.onSlaBreach = typeof options.onSlaBreach === 'function' ? options.onSlaBreach : null;
   }
 
   _must(actor, permission, row) { return RBAC.assertPermission(actor, permission, resource(row)); }
@@ -250,6 +251,32 @@ class CaseManager {
     });
     if (this.rows.length > 5000) this.rows.splice(0, this.rows.length - 5000);
     return { created, total: this.rows.length };
+  }
+
+  /**
+   * 由服务端请求路径触发的 SLA 扫描。只在第一次发现逾期时落事件和告警，
+   * 不自动替工作人员改变案件结论；这样既能及时报警，也不绕过人工处置权限。
+   */
+  sweep(now = this.clock()) {
+    const at = Number(now) || this.clock();
+    let breached = 0;
+    for (const row of this.rows) {
+      if (!row || [STATUS.RESOLVED, STATUS.CLOSED].includes(row.status)
+        || Number(row.slaBreachedAt) || !Number(row.slaDueAt) || at < Number(row.slaDueAt)) continue;
+      row.slaBreachedAt = at;
+      row.updatedAt = Math.max(Number(row.updatedAt) || 0, at);
+      if (!Array.isArray(row.events)) row.events = [];
+      row.events.push(eventRow('sla_breached', { adminId: 'system' }, '案件 SLA 已逾期', at));
+      if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
+      this._audit('case.sla_breached', { adminId: 'system', roles: ['system'] }, row, {
+        sourceType: row.sourceType, priority: row.priority, slaDueAt: row.slaDueAt,
+      });
+      breached += 1;
+      if (this.onSlaBreach) {
+        try { this.onSlaBreach(clone(row)); } catch (_) { /* 告警故障不能阻断案件读取 */ }
+      }
+    }
+    return { breached };
   }
 
   list(actor, filter = {}) {

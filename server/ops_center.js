@@ -88,7 +88,10 @@ class OpsCenter {
     this.approvals = Approval.makeApprovalEngine(this.state.approvals);
     this.commission = makeCommission(this.state.commissions);
     this.tickets = new SupportTickets({ state: store.state, audit: this.audit });
-    this.cases = new CaseManager({ state: store.state, audit: this.audit });
+    this.cases = new CaseManager({ state: store.state, audit: this.audit,
+      onSlaBreach: row => Security.record('case_sla_breached', 'critical', null, {
+        caseId: row.caseId, sourceType: row.sourceType, priority: row.priority,
+      }) });
     this.appeals = new AppealManager({ state: store.state, audit: this.audit });
   }
 
@@ -232,10 +235,17 @@ class OpsCenter {
     });
   }
 
+  _sweepCases() {
+    const result = this.cases.sweep();
+    if (result.breached) this.persist();
+    return result;
+  }
+
   listCases(actor, filter = {}) {
     this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'case_queue' });
     const synced = this._syncCases();
     if (synced.created) this.persist();
+    this._sweepCases();
     return this.cases.list(actor, filter);
   }
 
@@ -246,6 +256,7 @@ class OpsCenter {
     }
     const synced = this._syncCases();
     if (synced.created) this.persist();
+    this._sweepCases();
     return this.cases.stats(actor);
   }
 
