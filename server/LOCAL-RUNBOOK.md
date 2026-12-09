@@ -8,6 +8,8 @@
 
 房间点赞宝箱在远端模式下走 `atomicRoomLikeChestClaim`：服务端校验参与者、宝箱版本和领取状态，锁定房间投影与钱包，把限时钻、请求回放、流水和 `room_like_chest_claimed` outbox 一次提交；只有事务成功后才向客户端确认领取。专项 `9/9`，不代表真实 PostgreSQL 已连接。
 
+火箭红包领取在远端模式下走 `atomicRedPacketOpen`：服务端锁定红包投影与领取用户钱包，重新计算份额，提交限时钻、请求回放、流水和 `red_packet_opened` outbox；客户端不提交或计算金额。专项 `9/9`，不代表真实 PostgreSQL 已连接。
+
 `start-local.ps1` 默认以 `local` 模式启动，但仍保持 `KM_STRICT_UID=1`：可读 UID 不能首次抢注，
 只有服务端签发的 token / deviceToken 能恢复账号。本机模式把身份摘要密钥和后台令牌写入 Git 忽略的
 `server/data/.local-identity-pepper`、`server/data/.local-admin-token`，不会写入 APK、快照或日志；
