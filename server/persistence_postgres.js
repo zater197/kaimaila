@@ -56,6 +56,10 @@ const FAMILY_TASK_RULES = Object.freeze({
   gift: Object.freeze({ target: 1, coins: 5 }),
   companion: Object.freeze({ target: 1, coins: 5 }),
 });
+const RELATION_BOND_RULES = Object.freeze({
+  cp: Object.freeze({ minScore: 520 }),
+  brother: Object.freeze({ minScore: 199 }),
+});
 
 function unavailable(reason) {
   const err = String(reason || 'postgres adapter unavailable').slice(0, 240);
@@ -86,6 +90,7 @@ function unavailable(reason) {
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
     atomicFamilyMemberAction: reject,
+    atomicRelationshipAction: reject,
     atomicFamilySign: reject,
     atomicFamilyTaskTick: reject,
     atomicFamilyChatSend: reject,
@@ -2214,6 +2219,121 @@ function create(pool, options = {}) {
   }
 
   // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
+  // 关系申请/接受/拒绝：关系投影、幂等和 outbox 一次提交。
+  async function atomicRelationshipAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const targetUid = text(source.targetUid, 128);
+    const targetPublicId = text(source.targetPublicId, 128);
+    const action = text(source.action, 16);
+    const type = text(source.type, 32);
+    const bondKey = text(source.bondKey, 256);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedBondsDigest = text(source.expectedBondsDigest, 128);
+    const expectedBond = Object.prototype.hasOwnProperty.call(source, 'expectedBond')
+      && source.expectedBond && typeof source.expectedBond === 'object' ? source.expectedBond : null;
+    const nextBond = Object.prototype.hasOwnProperty.call(source, 'nextBond')
+      && source.nextBond && typeof source.nextBond === 'object' ? clone(source.nextBond) : null;
+    const responseBase = source.response && typeof source.response === 'object' ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !targetUid || !targetPublicId || !action || !bondKey || !requestKey
+      || !expectedBondsDigest || !['apply', 'accept', 'reject'].includes(action)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { ok: false, err: '关系事务参数无效' };
+    const scope = 'relationship_action';
+    const idempotencyKey = `${scope}:${bondKey}:${action}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.bonds || typeof payload.platform.bonds !== 'object') payload.platform.bonds = {};
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored), type,
+          bond: clone(payload.platform.bonds[bondKey] || null) };
+      }
+      const actorKnownPublicId = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const targetKnownPublicId = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[targetUid], 128) : '';
+      const actorProfile = payload.platform.profiles && payload.platform.profiles[uid];
+      const targetProfile = payload.platform.profiles && payload.platform.profiles[targetUid];
+      const actorProfilePublicId = actorProfile && typeof actorProfile === 'object' ? text(actorProfile.publicId, 128) : '';
+      const targetProfilePublicId = targetProfile && typeof targetProfile === 'object' ? text(targetProfile.publicId, 128) : '';
+      if ((actorKnownPublicId && actorKnownPublicId !== publicId)
+        || (actorProfilePublicId && actorProfilePublicId !== publicId)
+        || (targetKnownPublicId && targetKnownPublicId !== targetPublicId)
+        || (targetProfilePublicId && targetProfilePublicId !== targetPublicId)) {
+        return { ok: false, err: '关系身份映射已变化，请刷新后重试' };
+      }
+      const bonds = payload.platform.bonds;
+      const currentBond = bonds[bondKey] && typeof bonds[bondKey] === 'object' ? bonds[bondKey] : null;
+      if (digest(bonds) !== expectedBondsDigest || digest(currentBond) !== digest(expectedBond)) {
+        return { ok: false, err: '关系状态已变化，请刷新后重试' };
+      }
+      const follows = payload.follows && typeof payload.follows === 'object' ? payload.follows : {};
+      const blocks = payload.blocks && typeof payload.blocks === 'object' ? payload.blocks : {};
+      const following = id => Array.isArray(follows[id]) && follows[id].map(String).includes(targetUid);
+      const follower = id => Array.isArray(follows[targetUid]) && follows[targetUid].map(String).includes(id);
+      const blocked = (from, to) => Array.isArray(blocks[from]) && blocks[from].map(String).includes(to);
+      const hasActiveCp = id => Object.values(bonds).some(row => row && row.status === 'active'
+        && row.type === 'cp' && (!row.expiresAt || Number(row.expiresAt) > at)
+        && (String(row.requester) === id || String(row.target) === id));
+      let computed = null;
+      let actualType = type;
+      if (action === 'apply') {
+        const rule = RELATION_BOND_RULES[type];
+        const relation = payload.platform.relations && payload.platform.relations[bondKey];
+        const score = Number(relation && relation.score) || 0;
+        if (!rule || uid === targetUid || blocked(uid, targetUid) || blocked(targetUid, uid)
+          || !following(uid) || !follower(uid) || score < rule.minScore) {
+          return { ok: false, err: '关系申请条件已变化，请刷新后重试' };
+        }
+        if (currentBond && currentBond.status === 'active' && (!currentBond.expiresAt || Number(currentBond.expiresAt) > at)) {
+          return { ok: false, err: '你们已经有确认关系' };
+        }
+        if (currentBond && currentBond.status === 'pending') return { ok: false, err: '这段关系已经在等待确认' };
+        if (type === 'cp' && (hasActiveCp(uid) || hasActiveCp(targetUid))) return { ok: false, err: '每人只能有一段CP关系' };
+        computed = { key: bondKey, requester: uid, target: targetUid, type, status: 'pending', createdAt: at, expiresAt: 0 };
+      } else {
+        if (!currentBond || currentBond.status !== 'pending' || String(currentBond.target) !== uid
+          || String(currentBond.requester) !== targetUid) return { ok: false, err: '没有收到这段关系邀请' };
+        actualType = String(currentBond.type || '');
+        if (action === 'accept') {
+          if (blocked(uid, targetUid) || blocked(targetUid, uid)) return { ok: false, err: '该用户暂时不可操作' };
+          if (actualType === 'cp' && (hasActiveCp(uid) || hasActiveCp(targetUid))) return { ok: false, err: '每人只能有一段CP关系' };
+          computed = { ...clone(currentBond), status: 'active', acceptedAt: at, expiresAt: at + 30 * 86400000 };
+        }
+      }
+      if (digest(computed) !== digest(nextBond)) return { ok: false, err: '关系操作计划已失效，请刷新后重试' };
+      const responsePayload = { ...responseBase, ok: true, action, type: actualType, targetPublicId };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64), JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '关系操作幂等状态冲突，请稍后重试' };
+      if (computed) bonds[bondKey] = computed;
+      else delete bonds[bondKey];
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'relationship_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`relationship:${action}:${bondKey}:${requestKey}`,
+          JSON.stringify({ publicId, targetPublicId, action, type: actualType }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload, type: actualType, bond: clone(computed) };
+    });
+  }
+
+  // 联盟签到：签到、联盟任务币、个人任务/活跃度、幂等和 outbox 一次提交。
   async function atomicFamilySign(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
     const uid = text(source.uid, 128);
@@ -3069,7 +3189,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留

@@ -296,6 +296,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                 if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);
                 o.put("type", type);
             }
+            o.put("requestId", "rel_" + UUID.randomUUID().toString().replace("-", ""));
             Net.get().send(o);
         } catch (Exception ignored) { }
     }

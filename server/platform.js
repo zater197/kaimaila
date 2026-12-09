@@ -729,6 +729,81 @@ function relationshipApplication(from, to, type) {
   store.saveSoon();
   return { ok: true, view: relationshipView(a, b) };
 }
+function relationshipActionKey(actor, target, action, type, requestKey) {
+  const provided = String(requestKey || '').trim();
+  if (provided) return provided;
+  return 'rel_' + crypto.createHash('sha256')
+    .update(`${String(action || '')}|${String(actor || '')}|${String(target || '')}|${String(type || '')}`)
+    .digest('hex').slice(0, 32);
+}
+
+/**
+ * 关系申请/接受/拒绝的服务端计划。
+ * 远端模式先由平台层按当前投影生成计划，再由 PostgreSQL 在锁内校验
+ * 整个 bonds 摘要；客户端不能直接提交 nextBond 绕过互关、亲密值或一人一段 CP。
+ */
+function relationshipActionPlan(actor, target, action, type, requestKey, at = Date.now()) {
+  const a = String(actor || ''), b = String(target || ''), operation = String(action || '');
+  const providedType = String(type || ''), key = relationshipActionKey(a, b, operation, providedType, requestKey);
+  if (!a || !b || a === b || !['apply', 'accept', 'reject'].includes(operation)
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { err: '关系操作参数无效' };
+  const bondKey = key2(a, b);
+  const currentBond = bondOf(a, b);
+  let kind = providedType;
+  let nextBond = null;
+  if (operation === 'apply') {
+    const rule = BOND_TYPES[kind];
+    if (!rule) return { err: '关系类型或对象无效' };
+    const ageGate = AgePolicy.relationshipGate(store, a, b);
+    if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+    if (store.isBlocked(a, b) || store.isBlocked(b, a)) return { err: '该用户暂时不可操作' };
+    if (!store.isFollowing(a, b) || !store.isFollowing(b, a)) return { err: '需要先互相关注' };
+    if (relationView(a, b).score < rule.minScore) return { err: `${rule.name}需要亲密值达到${rule.minScore}` };
+    if (currentBond && currentBond.status === 'active' && (!currentBond.expiresAt || currentBond.expiresAt > Date.now())) {
+      return { err: '你们已经有确认关系' };
+    }
+    if (currentBond && currentBond.status === 'pending') return { err: '这段关系已经在等待确认' };
+    if (kind === 'cp' && (activeBondFor(a, 'cp') || activeBondFor(b, 'cp'))) return { err: '每人只能有一段CP关系' };
+    nextBond = { key: bondKey, requester: a, target: b, type: kind, status: 'pending', createdAt: Number(at), expiresAt: 0 };
+  } else {
+    if (!currentBond || currentBond.status !== 'pending' || currentBond.target !== a || currentBond.requester !== b) {
+      return { err: '没有收到这段关系邀请' };
+    }
+    kind = String(currentBond.type || '');
+    const ageGate = AgePolicy.relationshipGate(store, a, b);
+    if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+    if (store.isBlocked(a, b) || store.isBlocked(b, a)) return { err: '该用户暂时不可操作' };
+    if (operation === 'accept') {
+      if (kind === 'cp' && (activeBondFor(a, 'cp') || activeBondFor(b, 'cp'))) return { err: '每人只能有一段CP关系' };
+      nextBond = { ...cloneValue(currentBond), status: 'active', acceptedAt: Number(at), expiresAt: Number(at) + 30 * 86400000 };
+    }
+  }
+  const bonds = P().bonds && typeof P().bonds === 'object' ? P().bonds : {};
+  return {
+    ok: true, action: operation, type: kind, actorUid: a, targetUid: b, targetPublicId: PublicId.publicIdOf(store, b),
+    requestKey: key, bondKey, expectedBondsDigest: crypto.createHash('sha256')
+      .update(JSON.stringify(cloneValue(bonds) || {})).digest('hex'),
+    expectedBond: cloneValue(currentBond || null), nextBond: cloneValue(nextBond), at: Number(at),
+  };
+}
+
+async function relationshipActionRemote(actor, target, action, type, requestKey) {
+  const plan = relationshipActionPlan(actor, target, action, type, requestKey, Date.now());
+  if (!plan.ok) return plan;
+  const result = await persistence.atomicRelationshipAction({
+    uid: plan.actorUid, publicId: PublicId.publicIdOf(store, plan.actorUid), targetUid: plan.targetUid,
+    targetPublicId: plan.targetPublicId, action: plan.action, type: plan.type, requestKey: plan.requestKey,
+    bondKey: plan.bondKey, expectedBondsDigest: plan.expectedBondsDigest, expectedBond: plan.expectedBond,
+    nextBond: plan.nextBond, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '关系操作失败' };
+  ensureStores();
+  if (result.bond) P().bonds[plan.bondKey] = cloneValue(result.bond);
+  else delete P().bonds[plan.bondKey];
+  store.saveSoon();
+  return { ...result, type: plan.type, publicId: plan.targetPublicId, view: relationshipView(actor, target) };
+}
+
 function relationshipAccept(target, requester) {
   const a = String(target || ''), b = String(requester || ''), k = key2(a, b);
   const bond = bondOf(a, b);
@@ -2807,7 +2882,7 @@ module.exports = {
   profile, viewProfile, publicProfile, touchActivity, exchange, exchangeAsync,
   // 亲密
   intimacy, addIntimacy, relationView, relationshipView, relationshipLinks, signinRoom,
-  relationshipApplication, relationshipAccept, relationshipReject,
+  relationshipApplication, relationshipAccept, relationshipReject, relationshipActionPlan, relationshipActionRemote,
   weddingCreate, weddingInvite, weddingRespond, weddingStart, weddingForUser,
   // 关系资产
   ringCatalogView, ringBuy, ringBind, ringUpgrade, ringInventoryView, giftRingDrop, relationshipSummary,
@@ -2970,23 +3045,42 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'relationship_apply': {
-        const uid = targetUser(), type = String(m.type || '');
-        const r = relationshipApplication(s.id, uid, type);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_apply_ok', publicId: PublicId.publicIdOf(store, uid), type, ...r });
-        if (r.ok) store.notify(uid, 'relationship_apply', {
-          fromPublicId: PublicId.publicIdOf(store, s.id), type, at: Date.now() });
+        const uid = targetUser(), type = String(m.type || ''), requestKey = m.requestId || m.clientOrderId;
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_apply_ok', publicId: PublicId.publicIdOf(store, uid), type, ...r });
+          if (r.ok) store.notify(uid, 'relationship_apply', { fromPublicId: PublicId.publicIdOf(store, s.id), type, at: Date.now() });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {
+          const work = () => relationshipActionRemote(s.id, uid, 'apply', type, requestKey).then(finish)
+            .catch(() => finish({ err: '关系申请失败，请稍后重试' }));
+          s.relationshipActionTail = (s.relationshipActionTail || Promise.resolve()).then(work);
+        } else finish(relationshipApplication(s.id, uid, type));
         return true;
       }
       case 'relationship_accept': {
-        const uid = targetUser();
-        const r = relationshipAccept(s.id, uid);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_accept_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+        const uid = targetUser(), requestKey = m.requestId || m.clientOrderId;
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_accept_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+          if (r.ok) store.notify(uid, 'relationship_accept', { fromPublicId: PublicId.publicIdOf(store, s.id), type: r.type, at: Date.now() });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {
+          const work = () => relationshipActionRemote(s.id, uid, 'accept', '', requestKey).then(finish)
+            .catch(() => finish({ err: '关系确认失败，请稍后重试' }));
+          s.relationshipActionTail = (s.relationshipActionTail || Promise.resolve()).then(work);
+        } else finish(relationshipAccept(s.id, uid));
         return true;
       }
       case 'relationship_reject': {
-        const uid = targetUser();
-        const r = relationshipReject(s.id, uid);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_reject_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+        const uid = targetUser(), requestKey = m.requestId || m.clientOrderId;
+        const finish = r => {
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_reject_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+          if (r.ok) store.notify(uid, 'relationship_reject', { fromPublicId: PublicId.publicIdOf(store, s.id), type: r.type, at: Date.now() });
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {
+          const work = () => relationshipActionRemote(s.id, uid, 'reject', '', requestKey).then(finish)
+            .catch(() => finish({ err: '关系拒绝失败，请稍后重试' }));
+          s.relationshipActionTail = (s.relationshipActionTail || Promise.resolve()).then(work);
+        } else finish(relationshipReject(s.id, uid));
         return true;
       }
       case 'auction_list': {

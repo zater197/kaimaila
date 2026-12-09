@@ -55,6 +55,7 @@ const REQUIRED_METHODS = [
   'atomicFamilyCreate',
   'atomicFamilyJoin',
   'atomicFamilyMemberAction',
+  'atomicRelationshipAction',
   'atomicFamilySign',
   'atomicFamilyTaskTick',
   'atomicFamilyChatSend',

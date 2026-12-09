@@ -21,9 +21,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const originalCreate = persistence.atomicFamilyCreate;
   const originalJoin = persistence.atomicFamilyJoin;
   const originalMemberAction = persistence.atomicFamilyMemberAction;
+  const originalRelationshipAction = persistence.atomicRelationshipAction;
   let signInput = null, taskInput = null, chatInput = null;
   let createInput = null, joinInput = null;
   let memberActionInput = null;
+  let relationshipInput = null;
   try {
     persistence.remoteAuthoritative = true;
     persistence.atomicFamilySign = async input => {
@@ -54,6 +56,10 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     persistence.atomicFamilyMemberAction = async input => {
       memberActionInput = input;
       return { ok: true, duplicate: false, responsePayload: input.response, family: input.nextFamily };
+    };
+    persistence.atomicRelationshipAction = async input => {
+      relationshipInput = input;
+      return { ok: true, duplicate: false, responsePayload: { ok: true }, type: input.type, bond: input.nextBond };
     };
     const uid = 'familyRemoteHost';
     store.touchUser(uid, '远端联盟房主');
@@ -115,7 +121,27 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.ok(messages.some(x => x.t === 'family_chat_send_ok'), '群聊协议进入远端原子入口并回包');
     assert.ok(chatInput && chatInput.requestKey === 'family_chat_remote_001'
       && chatInput.message.from === uid, '群聊请求号和服务端发送者计划交给事务');
-    console.log('结果: 14/14');
+    const relationA = 'familyRemoteRelationA';
+    const relationB = 'familyRemoteRelationB';
+    store.touchUser(relationA, '远端关系甲'); store.touchUser(relationB, '远端关系乙');
+    Platform.profile(relationA); Platform.profile(relationB);
+    store.follow(relationA, relationB); store.follow(relationB, relationA);
+    Platform.addIntimacy(relationA, relationB, 520, 'gift');
+    session.id = relationA; session.name = '远端关系甲';
+    const relationBPublicId = PublicId.publicIdOf(store, relationB);
+    handler(ws, session, { t: 'relationship_apply', publicId: relationBPublicId, type: 'cp', requestId: 'relationship_remote_001' });
+    await sleep(30);
+    assert.ok(messages.some(x => x.t === 'relationship_apply_ok'), '关系申请协议进入远端原子入口并回包');
+    assert.ok(relationshipInput && relationshipInput.requestKey === 'relationship_remote_001'
+      && relationshipInput.targetPublicId === relationBPublicId, '关系事务只接收公开目标编号和服务端计划');
+    session.id = relationB; session.name = '远端关系乙';
+    const relationAPublicId = PublicId.publicIdOf(store, relationA);
+    handler(ws, session, { t: 'relationship_accept', publicId: relationAPublicId, requestId: 'relationship_remote_002' });
+    await sleep(30);
+    assert.ok(messages.some(x => x.t === 'relationship_accept_ok'), '关系接受协议进入远端原子入口并回包');
+    assert.ok(Platform.relationshipView(relationA, relationB).bond
+      && Platform.relationshipView(relationA, relationB).bond.status === 'active', '关系事务结果回写当前读模型');
+    console.log('结果: 18/18');
   } finally {
     persistence.remoteAuthoritative = originalRemote;
     persistence.atomicFamilySign = originalSign;
@@ -124,5 +150,6 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     persistence.atomicFamilyCreate = originalCreate;
     persistence.atomicFamilyJoin = originalJoin;
     persistence.atomicFamilyMemberAction = originalMemberAction;
+    persistence.atomicRelationshipAction = originalRelationshipAction;
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
