@@ -1,6 +1,6 @@
 /*
  * 轻量持久化：用户资料 / 头像 / 关注关系 / 朋友圈动态。
- * 目标：上线测试版本重启服务后数据不丢；不引入数据库依赖。
+ * 目标：本机测试版本重启服务后数据不丢；生产模式由 persistence 适配器接管远端投影。
  * 写入采用「临时文件 + 原子改名 + 防抖」，避免并发写坏文件。
  */
 'use strict';
@@ -91,6 +91,12 @@ function restoreFromBackup() {
 }
 
 function load() {
+  // 生产候选模式不读取本机 JSON；先以空内存状态启动，再由 persistence.hydrate
+  // 从远端投影和规范化账务表恢复。这样不会把开发机快照偷偷当成生产权威。
+  if (persistence.remoteAuthoritative === true) {
+    console.log('[store] remote authoritative mode; local JSON is not read');
+    return JSON.parse(JSON.stringify(DEFAULT));
+  }
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     return normalise(raw);
@@ -148,6 +154,11 @@ function save() {
           comments: m.comments, moderation: m.moderation || null,
         })),
       };
+      if (persistence.remoteAuthoritative === true) {
+        const result = await persistence.saveState(snapshot);
+        if (result && result.ok === false) throw new Error(result.err || 'remote state projection failed');
+        return;
+      }
       const tmp = FILE + '.tmp';
       await fs.promises.writeFile(tmp, JSON.stringify(snapshot), 'utf8');
       await fs.promises.rename(tmp, FILE);

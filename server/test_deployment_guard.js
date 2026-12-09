@@ -24,15 +24,16 @@ try {
 
   const fakeReady = {
     available: true, local: false, transactional: true, outboxAtomic: true,
-    accountLocks: true, uniqueIdempotency: true,
+    accountLocks: true, uniqueIdempotency: true, applicationAtomicFlows: true,
     hydrate() {}, flush() {}, transaction() {}, appendWalletLedger() {},
-    insertOrder() {}, listWalletLedger() {},
+    insertOrder() {}, listWalletLedger() {}, loadState() {}, saveState() {},
   };
   const accepted = Contract.inspect(fakeReady);
   assert.strictEqual(accepted.ok, true);
   const missing = Contract.inspect({ available: true, local: false });
   assert.strictEqual(missing.ok, false);
   assert.ok(missing.missingFlags.includes('outboxAtomic'));
+  assert.ok(missing.missingFlags.includes('applicationAtomicFlows'));
   console.log('结果: 8/8');
 } finally {
   if (previous == null) delete process.env.KM_PRODUCTION;

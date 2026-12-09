@@ -12,6 +12,8 @@ const path = require('path');
 const PhoneOtp = require('./phone_otp');
 const Provider = require('./provider_adapter');
 const DeploymentGuard = require('./deployment_guard');
+const persistence = require('./persistence');
+const { spawnSync } = require('child_process');
 
 const ROOT = __dirname;
 const args = new Set(process.argv.slice(2));
@@ -78,6 +80,14 @@ add('生产持久化适配器', persistenceGate.ok ? 'OK' : production ? 'FAIL' 
     : production
       ? persistenceGate.detail
       : '本机模式使用 JSON 快照；接入自有事务数据库前不得切换 production', production);
+
+if (production && persistenceGate.ok && typeof persistence.ping === 'function') {
+  const probe = spawnSync(process.execPath, ['-e',
+    `const p=require('./persistence'); Promise.resolve().then(()=>p.ping()).then(()=>process.exit(0)).catch(()=>process.exit(1)).finally(()=>p.close&&p.close())`,
+  ], { cwd: ROOT, env: process.env, encoding: 'utf8', timeout: 12000 });
+  if (probe.status === 0) add('生产数据库连接', 'OK', 'PostgreSQL 在预检时可达', true);
+  else add('生产数据库连接', 'FAIL', 'PostgreSQL 连接失败或超时；不会把配置存在误判为数据库可用', true);
+}
 
 const pepperMin = production ? 32 : 16;
 if (validSecret(process.env.KM_IDENTITY_PEPPER, pepperMin)) {

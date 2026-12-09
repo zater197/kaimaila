@@ -13,6 +13,8 @@ const REQUIRED_FLAGS = [
   'outboxAtomic',
   'accountLocks',
   'uniqueIdempotency',
+  // 数据库有事务不等于业务已经使用事务；应用级流程完成前仍必须拒绝生产启动。
+  'applicationAtomicFlows',
 ];
 
 const REQUIRED_METHODS = [
@@ -22,6 +24,8 @@ const REQUIRED_METHODS = [
   'appendWalletLedger',
   'insertOrder',
   'listWalletLedger',
+  'loadState',
+  'saveState',
 ];
 
 function inspect(adapter) {

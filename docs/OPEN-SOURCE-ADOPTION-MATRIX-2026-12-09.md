@@ -18,6 +18,7 @@
 | 优先级 | 项目 | 许可证（截至核查日） | 适用位置 | 决策与边界 |
 |---|---|---|---|---|
 | P0 | [LiveKit Android SDK](https://github.com/livekit/client-sdk-android) / [LiveKit Server](https://github.com/livekit/livekit) | Apache-2.0 | 语音房、断线重连、音频轨道 | **候选替换**当前 ZEGO；先做本机双人房延迟/重连/权限 PoC，业务关系、房间角色、礼物和账本不能交给 LiveKit。未完成 PoC 前不替换现有链路。 |
+| P0 | [node-postgres](https://github.com/brianc/node-postgres) | MIT | 自有服务器 PostgreSQL 连接池与事务 | 已锁定为服务端可选依赖 `8.23.1`；只在 `KM_PERSISTENCE_ADAPTER=postgres` 时加载。连接串、账本、用户隐私和 outbox 不下发 Android；真实迁移与应用级原子流程完成前，生产闸门保持阻断。 |
 | P0 | [Lottie Android](https://github.com/airbnb/lottie-android) | Apache-2.0 | 礼物绽放、进场横幅、头像框/座驾动效 | 可作为动效渲染库；只加载仓库内经过审计的自有 JSON，禁止从网络动态下载未知动画，素材版权单独登记。若当前 Canvas 足够流畅，不为“好看”盲目增加包体。 |
 | P1 | [Glide](https://github.com/bumptech/glide) | BSD/ MIT/Apache 组件组合 | 头像、头像框、动态图片缓存 | 只有远程媒体数量明显增大才接入；必须按其 LICENSE/NOTICE 做依赖清单和缓存大小上限。当前 `Avatar` 自绘方案更轻，暂不替换。 |
 | P1 | [Colyseus](https://github.com/colyseus/colyseus) | MIT | 俄罗斯方块/小游戏的权威状态同步与匹配参考 | **只借鉴或隔离 PoC**。现有 Node 服务端已经是权威模型，不把 Colyseus 房间状态直接混进钱包/关系/运营状态；若接入，游戏服务通过事件契约回传结果，服务端再次校验奖励。 |

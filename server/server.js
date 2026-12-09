@@ -368,7 +368,12 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
     } catch (e) { console.error('[recovery] event outbox recovery failed:', e.message); }
     return null;
   })
-  .catch(e => { console.error('[persistence] restore failed:', e.message); return null; });
+  .catch(e => {
+    console.error('[persistence] restore failed:', e.message);
+    // 生产模式不能在远端恢复失败时继续接受写请求；本机模式保留原有可验收行为。
+    if (DeploymentGuard.isProduction()) throw e;
+    return null;
+  });
 const PERSISTENCE_WRITE_TYPES = new Set([
   'hello', 'avatar_set', 'profile_set', 'profile_update', 'moment_post', 'moment_like', 'moment_comment',
   'moment_report', 'report', 'room_report',
@@ -2263,5 +2268,11 @@ process.on('exit', stopBotFills);
 process.on('SIGTERM', () => gracefulExit(0));
 process.on('SIGINT', () => gracefulExit(0));
 
-// 本机默认监听 0.0.0.0；正式迁移时可通过 HOST 收窄到反向代理或内网接口。
-server.listen(PORT, HOST, () => console.log('kaimaila server on', HOST + ':' + PORT));
+// 先完成权威状态恢复再监听；生产远端恢复失败时不开放半初始化服务。
+persistenceReady.then(() => {
+  // 本机默认监听 0.0.0.0；正式迁移时可通过 HOST 收窄到反向代理或内网接口。
+  server.listen(PORT, HOST, () => console.log('kaimaila server on', HOST + ':' + PORT));
+}).catch(error => {
+  console.error('[deployment] authoritative persistence unavailable:', error.message);
+  process.exitCode = 1;
+});

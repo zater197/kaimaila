@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS km_wallet_entries (
   entry_id TEXT PRIMARY KEY,
   tx_id TEXT NOT NULL REFERENCES km_wallet_transactions(tx_id),
   user_id TEXT NOT NULL REFERENCES km_users(user_id),
-  bucket TEXT NOT NULL CHECK (bucket IN ('diamonds', 'expirable', 'gold')),
+  bucket TEXT NOT NULL CHECK (bucket IN ('diamonds', 'expirable', 'gold', 'free_gift_ticket')),
   delta BIGINT NOT NULL CHECK (delta <> 0),
   reference TEXT NOT NULL,
   counterpart_user_id TEXT REFERENCES km_users(user_id),
@@ -79,11 +79,12 @@ CREATE TABLE IF NOT EXISTS km_gift_orders (
   order_id TEXT PRIMARY KEY,
   client_order_id TEXT NOT NULL,
   sender_user_id TEXT NOT NULL REFERENCES km_users(user_id),
-  receiver_user_id TEXT NOT NULL REFERENCES km_users(user_id),
+  receiver_user_id TEXT REFERENCES km_users(user_id),
   room_id TEXT,
   gift_id TEXT NOT NULL,
   gift_count BIGINT NOT NULL CHECK (gift_count > 0),
   total_cost BIGINT NOT NULL CHECK (total_cost > 0),
+  receiver_income_diamonds BIGINT NOT NULL DEFAULT 0 CHECK (receiver_income_diamonds >= 0),
   status TEXT NOT NULL CHECK (status IN ('posted', 'reversed')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (sender_user_id, client_order_id)
@@ -107,6 +108,15 @@ CREATE TABLE IF NOT EXISTS km_idempotency_keys (
   response_digest TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (scope, actor_user_id, request_key)
+);
+
+-- 关系、动态、运营和其它非账务状态的服务端投影。
+-- 钱包余额/流水/订单仍以规范化表为准，adapter 会从 JSON 投影中剔除这些派生桶。
+CREATE TABLE IF NOT EXISTS km_state_projections (
+  projection_key TEXT PRIMARY KEY,
+  version BIGINT NOT NULL DEFAULT 0,
+  payload JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS km_wallet_entries_user_time

@@ -1,7 +1,8 @@
 /*
  * 开麦啦本机权威持久化层。
  * 所有钱包、关系、资料、订单和平台状态最终由 server/data/store.json 保存。
- * 本模块不连接任何第三方云服务；未来迁移自有服务器时只需迁移 server/data。
+ * 本模块默认不连接任何数据库；显式选择 postgres 时才加载可选 PostgreSQL 适配器。
+ * 本机 JSON 与生产远端投影不会在同一模式下并存为两个权威源。
  */
 'use strict';
 
@@ -28,6 +29,8 @@ function hydrate(store, walletHydrate) {
 function flush() { return Promise.resolve(); }
 function noop() {}
 function upsertPlatform() {}
+function loadState() { return Promise.resolve(null); }
+function saveState() { return Promise.resolve({ ok: true, local: true }); }
 
 function upsertWallet(uid, wallet) {
   if (!uid || !wallet) return;
@@ -122,8 +125,20 @@ function loadOrderKeys() {
     .map(o => ({ key: String(o.order_id), at: Number(o.created_at) || Date.now() }));
 }
 
-module.exports = {
-  available: false, local: true, hydrate, flush, loadOrderKeys,
+const localAdapter = {
+  available: false, local: true, remoteAuthoritative: false,
+  transactional: false, outboxAtomic: false, accountLocks: false,
+  uniqueIdempotency: false, applicationAtomicFlows: false,
+  hydrate, flush, loadState, saveState, loadOrderKeys,
   upsertUser: noop, upsertFollow: noop, deleteFollow: noop, upsertMoment: noop,
   upsertWallet, insertOrder, appendWalletLedger, listWalletLedger, upsertPlatform,
 };
+
+// 只有显式选择 postgres 才加载可选 pg 依赖；本机默认路径保持零数据库依赖。
+const requested = String(process.env.KM_PERSISTENCE_ADAPTER || '').trim().toLowerCase();
+if (requested === 'postgres' || requested === 'postgresql') {
+  try { module.exports = require('./persistence_postgres').fromEnv(process.env); }
+  catch (error) { module.exports = require('./persistence_postgres').unavailable(error.message); }
+} else {
+  module.exports = localAdapter;
+}
