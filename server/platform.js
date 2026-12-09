@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'mentors', 'mentorCompleteRequests', 'families', 'familyChatRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2233,18 +2233,34 @@ function familyChatHistory(familyId, uid) {
     messages: f.messages.slice(-80).map(familyMessageView), family: familyView(f.id, user) };
 }
 
-function familyChatSend(uid, rawText, clientMessageId) {
+function familyChatRequestKey(uid, familyId, clientMessageId, at, text) {
+  const raw = String(clientMessageId || '').trim().slice(0, 80);
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'fcm_' + crypto.createHash('sha256')
+    .update(`${String(uid)}|${String(familyId)}|${String(at)}|${String(text)}`).digest('hex').slice(0, 40);
+}
+
+function familyChatPlan(uid, rawText, clientMessageId, at = Date.now()) {
   const user = String(uid || ''), f = familyOf(user);
   if (!f) return { err: '请先加入联盟' };
   const text = String(rawText || '').trim().slice(0, 200);
   if (!text) return { err: '消息不能为空' };
-  const now = Date.now();
-  const recent = (familyChatHits.get(user) || []).filter(x => now - x < 10000);
+  if (!Array.isArray(f.messages)) f.messages = [];
+  const key = String(clientMessageId || '').trim().slice(0, 80);
+  const requestKey = familyChatRequestKey(user, f.id, key, at, text);
+  const saved = P().familyChatRequests && P().familyChatRequests[requestKey];
+  if (saved && typeof saved === 'object') return { ok: true, replay: true, response: cloneValue(saved) };
+  if (key) {
+    const old = f.messages.find(x => x && x.from === user && x.clientMessageId === key);
+    if (old) return { ok: true, replay: true, response: { ok: true, familyId: f.id, message: familyMessageView(old) } };
+    if (f.messages.some(x => x && x.clientMessageId === key && x.from !== user)) return { err: '消息编号已被占用' };
+  }
+  const recent = (familyChatHits.get(user) || []).filter(x => at - x < 10000);
   if (recent.length >= 10) {
     familyChatHits.set(user, recent);
     return { err: '发送太快了，请稍后再试', code: 'rate_limited' };
   }
-  recent.push(now); familyChatHits.set(user, recent);
+  recent.push(at); familyChatHits.set(user, recent);
   const checked = ContentPolicy.evaluate(text);
   if (checked.action !== 'allow') {
     const risk = checked.action === 'block' ? 'high' : 'review';
@@ -2259,21 +2275,43 @@ function familyChatSend(uid, rawText, clientMessageId) {
     });
     return { err: checked.userMessage, code: checked.action === 'block' ? 'content_blocked' : 'content_review' };
   }
-  if (!Array.isArray(f.messages)) f.messages = [];
-  const key = String(clientMessageId || '').trim().slice(0, 80);
-  if (key) {
-    const old = f.messages.find(x => x && x.from === user && x.clientMessageId === key);
-    if (old) return { ok: true, duplicate: true, familyId: f.id, message: familyMessageView(old) };
-    if (f.messages.some(x => x && x.clientMessageId === key && x.from !== user)) return { err: '消息编号已被占用' };
-  }
   const message = {
-    messageId: 'fc_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex'),
-    clientMessageId: key, from: user, text: checked.displayText, at: now,
+    messageId: 'fc_' + Number(at).toString(36) + '_' + crypto.randomBytes(4).toString('hex'),
+    clientMessageId: key, from: user, text: checked.displayText, at: Number(at) || Date.now(),
   };
-  f.messages.push(message);
-  if (f.messages.length > 200) f.messages.splice(0, f.messages.length - 200);
+  const expectedFamily = cloneValue(f), nextFamily = cloneValue(f);
+  nextFamily.messages = Array.isArray(nextFamily.messages) ? nextFamily.messages : [];
+  nextFamily.messages.push(message);
+  if (nextFamily.messages.length > 200) nextFamily.messages.splice(0, nextFamily.messages.length - 200);
+  return { ok: true, familyId: f.id, requestKey, expectedFamily, nextFamily, message,
+    response: { ok: true, familyId: f.id, message: familyMessageView(message) } };
+}
+
+function familyChatSend(uid, rawText, clientMessageId) {
+  const plan = familyChatPlan(uid, rawText, clientMessageId, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '群聊发送失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  P().families[String(plan.familyId)] = plan.nextFamily;
   store.saveSoon();
-  return { ok: true, familyId: f.id, message: familyMessageView(message) };
+  return { ...plan.response, message: familyMessageView(plan.message) };
+}
+
+async function familyChatSendRemote(uid, rawText, clientMessageId) {
+  const plan = familyChatPlan(uid, rawText, clientMessageId, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '群聊发送失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  const result = await persistence.atomicFamilyChatSend({
+    uid: String(uid), publicId: PublicId.publicIdOf(store, uid), familyId: plan.familyId,
+    requestKey: plan.requestKey, expectedFamily: plan.expectedFamily, nextFamily: plan.nextFamily,
+    message: plan.message, response: plan.response, at: plan.message.at,
+  });
+  if (!result || !result.ok) return result || { err: '群聊发送失败' };
+  if (result.family) P().families[plan.familyId] = cloneValue(result.family);
+  if (!P().familyChatRequests || typeof P().familyChatRequests !== 'object') P().familyChatRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().familyChatRequests[plan.requestKey] = cloneValue(base);
+  return { ...base, duplicate: !!result.duplicate };
 }
 
 function familyOf(uid) {
@@ -2634,7 +2672,7 @@ module.exports = {
   mentorApply, mentorComplete, mentorLevel,
   // 家族
   familyCreate, familyJoin, familyOf, familyHome, familySign, familySpin,
-  familyChatHistory, familyChatSend,
+  familyChatHistory, familyChatSend, familyChatSendRemote,
   familyTaskTick, FAMILY_TASKS, FAMILY_SPIN_REWARDS,
   grantActivityReward,
   // 守护
@@ -3150,11 +3188,19 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'family_chat_send': {
-        const r = familyChatSend(s.id, m.text, m.clientMessageId);
-        if (r.err) send({ t: 'err', code: r.code || 'family_chat_failed', msg: r.err });
-        else {
-          send({ t: 'family_chat_send_ok', familyId: r.familyId, messageId: r.message.messageId, duplicate: !!r.duplicate });
-          broadcastFamilyMessage(r.familyId, r.message);
+        const finish = r => {
+          if (r.err) send({ t: 'err', code: r.code || 'family_chat_failed', msg: r.err });
+          else {
+            send({ t: 'family_chat_send_ok', familyId: r.familyId, messageId: r.message.messageId, duplicate: !!r.duplicate });
+            broadcastFamilyMessage(r.familyId, r.message);
+          }
+        };
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFamilyChatSend === 'function') {
+          enqueueActivityMutation(s.id, () => familyChatSendRemote(s.id, m.text, m.clientMessageId)
+            .then(finish)
+            .catch(() => finish({ err: '群聊发送失败，请稍后重试' })));
+        } else {
+          finish(familyChatSend(s.id, m.text, m.clientMessageId));
         }
         return true;
       }

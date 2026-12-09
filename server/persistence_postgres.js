@@ -80,6 +80,7 @@ function unavailable(reason) {
     atomicMentorComplete: reject,
     atomicFamilySign: reject,
     atomicFamilyTaskTick: reject,
+    atomicFamilyChatSend: reject,
     atomicFamilySpin: reject,
     ping: reject, close: async () => {},
     upsertUser: reject, upsertFollow: reject, deleteFollow: reject,
@@ -2160,6 +2161,95 @@ function create(pool, options = {}) {
     });
   }
 
+  // 联盟群聊：成员资格、消息幂等、消息窗口和 outbox 一次提交；正文已在平台层过内容安全闸门。
+  async function atomicFamilyChatSend(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const familyId = text(source.familyId, 128);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const expectedFamily = source.expectedFamily && typeof source.expectedFamily === 'object'
+      ? source.expectedFamily : null;
+    const nextFamily = source.nextFamily && typeof source.nextFamily === 'object'
+      ? clone(source.nextFamily) : null;
+    const message = source.message && typeof source.message === 'object' ? source.message : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    const messageText = message ? text(message.text, 200) : '';
+    if (!uid || !publicId || !familyId || !requestKey || !expectedFamily || !nextFamily || !message
+      || !text(message.messageId, 96) || message.from !== uid || !messageText
+      || Number(message.at) !== at || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '联盟群聊事务参数无效' };
+    }
+    const scope = 'family_chat';
+    const idempotencyKey = `${scope}:${familyId}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.families || typeof payload.platform.families !== 'object') payload.platform.families = {};
+      if (!payload.platform.familyChatRequests || typeof payload.platform.familyChatRequests !== 'object') {
+        payload.platform.familyChatRequests = {};
+      }
+      const family = payload.platform.families[familyId];
+      const currentFamily = family && typeof family === 'object' ? family : null;
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored), family: clone(currentFamily) };
+      }
+      if (!currentFamily || !Array.isArray(currentFamily.members) || !currentFamily.members.includes(uid)
+        || digest(currentFamily) !== digest(expectedFamily)) {
+        return { ok: false, err: '联盟群聊状态已变化，请刷新后重试' };
+      }
+      const currentMessages = Array.isArray(currentFamily.messages) ? currentFamily.messages : [];
+      const nextMessages = Array.isArray(nextFamily.messages) ? nextFamily.messages : [];
+      if (nextFamily.id !== currentFamily.id || nextMessages.length < 1
+        || nextMessages[nextMessages.length - 1].messageId !== message.messageId
+        || nextMessages[nextMessages.length - 1].from !== uid
+        || text(nextMessages[nextMessages.length - 1].text, 200) !== messageText
+        || nextMessages.length > 200) {
+        return { ok: false, err: '联盟群聊计划已失效，请刷新后重试' };
+      }
+      const clientMessageId = text(message.clientMessageId, 80);
+      if (clientMessageId && currentMessages.some(row => row && row.clientMessageId === clientMessageId
+        && row.from !== uid)) {
+        return { ok: false, err: '消息编号已被占用' };
+      }
+      const responsePayload = { ...responseBase, ok: true };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) {
+        return { ok: false, err: '联盟群聊幂等状态冲突，请稍后重试' };
+      }
+      payload.platform.families[familyId] = nextFamily;
+      payload.platform.familyChatRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.familyChatRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.familyChatRequests[key]);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'family_chat_sent', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`family_chat:${familyId}:${requestKey}`,
+          JSON.stringify({ publicId, familyId, requestKey, messageId: text(message.messageId, 96) }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        family: clone(nextFamily) };
+    });
+  }
+
   // 联盟扭蛋：联盟币、随机奖品投影、钱包/礼物券、幂等、流水和 outbox 一次提交。
   async function atomicFamilySpin(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -2734,7 +2824,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySign, atomicFamilyTaskTick, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorComplete, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
