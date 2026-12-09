@@ -77,7 +77,7 @@ Invoke-RestMethod http://127.0.0.1:3000/ops/overview -Headers @{ Authorization =
 
 目前已接入：举报查询与处理、实时房间巡检、真人客服领取队列、房间审核员禁麦/请出/冻结房间、房间/活动概览、礼物/头像框/横幅/座驾/戒指等商品目录，审核与灰度发布，活动任务与抽奖，销售归因、退款冻结期和提成账本，钱包流水财务只读对账、礼物订单与资产流水交叉审计，以及审计查询。所有写操作先经过 RBAC，状态变化写入服务端快照和审计事件。客服只读房间，`room_moderator` 或 `content_moderator` 才能执行房间处置；`finance_operator` 只能读取 `/ops/finance/wallet-ledger`，不能直接修改余额。
 
-事件 outbox 只读审计入口为 `GET /ops/audit/event-outbox?status=uncertain&limit=100`，仅授予 `auditor`/审计权限，返回事件摘要、状态和次数，不返回原始 payload、内部 UID 或客户端订单号。`uncertain` 事件必须结合订单审计人工处理，后台没有自动重放按钮。
+事件 outbox 只读审计入口为 `GET /ops/audit/event-outbox?status=uncertain&limit=100`，运营工作台“审计”页已提供同一视图；仅授予 `auditor`/审计权限，返回事件摘要、状态和次数，不返回原始 payload、内部 UID 或客户端订单号。`uncertain` 事件必须结合订单审计人工处理，后台没有自动重放按钮。
 
 统一安全案件入口为运营工作台的“安全案件”页，也可直接调用 `GET /ops/cases`。它会把举报、客服工单和安全告警按来源引用同步成一个服务端案件，工作人员按角色和组织范围领取；领取后进入处理中，必要时升级为紧急处置，解决/关闭必须填写解决码，所有状态变更写入事件链和审计。案件按优先级计算 SLA：紧急 15 分钟、高 1 小时、普通 4 小时、低 24 小时；后台展示正常、将到期和已逾期状态，总览提供开放/逾期统计。案件还支持 append-only 的 `evidence / action / appeal / review` 关联，关联只接受受控记录 ID、状态、动作码和短摘要，重复提交幂等；`BLOCK/MUTE/REMOVE_CONTENT` 等动作仍需内容处置权限，不能靠案件关联绕过原有审核服务。案件不复制动态正文、私聊、语音或支付凭证；客服/房管看不到不属于自己的已领取案件，也不能直接领取安全告警，内容审核员/审计角色按权限处理。接口为 `GET /ops/cases/links`、`POST /ops/cases/link`，以及原有的领取/更新接口；正式部署前仍应接入真实证据服务、用户申诉入口、复核人和升级值班策略。
 
