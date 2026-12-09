@@ -45,7 +45,7 @@ function cloneValue(value) {
 function ensureStores() {
   const p = P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
-    'fans', 'mentors', 'mentorCompleteRequests', 'mentorActionRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
+    'fans', 'fanActionRequests', 'mentors', 'mentorCompleteRequests', 'mentorActionRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
   }
   return p;
@@ -2287,6 +2287,77 @@ function fansSign(roomId, uid) {
   touchActivity(uid, 2);
   return { ok: true, points: f.points };
 }
+function fanRecord(roomId, uid) {
+  const room = P().fans[String(roomId)] || {};
+  const current = room[String(uid)];
+  if (!current || typeof current !== 'object') return null;
+  return {
+    points: Math.max(0, Math.trunc(Number(current.points) || 0)),
+    label: String(current.label || '').slice(0, MAX_LABEL_LEN),
+    joinedAt: Math.max(0, Number(current.joinedAt) || 0),
+    signed: String(current.signed || '').slice(0, 16),
+  };
+}
+function fanActionRequestKey(action, roomId, uid, rawRequest) {
+  const raw = String(rawRequest || '').trim();
+  if (/^[A-Za-z0-9:_-]{8,96}$/.test(raw)) return raw;
+  return 'fan_' + crypto.createHash('sha256')
+    .update(`${String(action)}|${String(roomId)}|${String(uid)}|${action === 'sign' ? dayKey() : 'join'}`)
+    .digest('hex').slice(0, 40);
+}
+function fanActionPlan(action, roomId, uid, name, requestKey, at = Date.now()) {
+  ensureStores();
+  const rid = String(roomId || ''), user = String(uid || ''), key = String(requestKey || '');
+  if (!rid || !user || !['join', 'sign'].includes(action) || !key) return { err: '粉丝团对象无效' };
+  const replay = P().fanActionRequests && P().fanActionRequests[key];
+  if (replay && typeof replay === 'object') return { ok: true, replay: true, response: cloneValue(replay) };
+  const expectedFan = fanRecord(rid, user);
+  if (action === 'join') {
+    const nextFan = expectedFan || {
+      points: 0, label: String(name || '粉丝').slice(0, MAX_LABEL_LEN), joinedAt: at, signed: ''
+    };
+    return { ok: true, action, roomId: rid, uid: user, requestKey: key, at,
+      expectedFan, nextFan, day: dayKey(), activityDay: dayKey(),
+      response: { ok: true, requestId: key } };
+  }
+  if (!expectedFan) return { err: '还未加入粉丝团' };
+  const day = dayKey();
+  if (expectedFan.signed === day) return { err: '今天已签到' };
+  const nextFan = cloneValue(expectedFan);
+  nextFan.points = Math.min(999999999, nextFan.points + 10);
+  nextFan.signed = day;
+  const expectedProfile = cloneValue(profile(user));
+  const nextProfile = cloneValue(expectedProfile);
+  touchActivityProfile(nextProfile, 2);
+  return { ok: true, action, roomId: rid, uid: user, requestKey: key, at,
+    expectedFan, nextFan, expectedProfile, nextProfile, day, activityDay: day,
+    response: { ok: true, requestId: key } };
+}
+async function fanActionRemote(action, roomId, uid, name, rawRequest) {
+  const rid = String(roomId || ''), user = String(uid || '');
+  const key = fanActionRequestKey(action, rid, user, rawRequest);
+  const plan = fanActionPlan(action, rid, user, name, key, Date.now());
+  if (!plan || !plan.ok) return plan || { err: '粉丝团操作失败' };
+  if (plan.replay) return { ...plan.response, duplicate: true };
+  const result = await persistence.atomicFanAction({
+    uid: user, publicId: PublicId.publicIdOf(store, user), roomId: rid,
+    action, requestKey: key, expectedFan: plan.expectedFan, nextFan: plan.nextFan,
+    expectedProfile: plan.expectedProfile, nextProfile: plan.nextProfile,
+    day: plan.day, activityDay: plan.activityDay, response: plan.response, at: plan.at,
+  });
+  if (!result || !result.ok) return result || { err: '粉丝团操作失败' };
+  if (!P().fans[rid] || typeof P().fans[rid] !== 'object') P().fans[rid] = {};
+  if (result.fan) P().fans[rid][user] = cloneValue(result.fan);
+  if (action === 'sign' && result.profile) P().profiles[user] = cloneValue(result.profile);
+  if (!P().fanActionRequests || typeof P().fanActionRequests !== 'object') P().fanActionRequests = {};
+  const base = result.responsePayload && typeof result.responsePayload === 'object'
+    ? result.responsePayload : plan.response;
+  P().fanActionRequests[key] = cloneValue(base);
+  const keys = Object.keys(P().fanActionRequests);
+  if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(item => delete P().fanActionRequests[item]);
+  store.saveSoon();
+  return { ...base, duplicate: !!result.duplicate };
+}
 function fansRank(roomId) {
   const f = P().fans[String(roomId)] || {};
   return Object.entries(f).map(([uid, v]) => {
@@ -3689,13 +3760,31 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'fans_join': {
-        const r = fansJoin(s.roomId || String(m.roomId || ''), s.id, s.name);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'fans_join_ok', ...r });
+        const roomId = s.roomId || String(m.roomId || '');
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFanAction === 'function') {
+          const work = () => fanActionRemote('join', roomId, s.id, s.name, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'fans_join_failed', msg: r.err }
+              : { t: 'fans_join_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'fans_join_failed', msg: '加入粉丝团失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = fansJoin(roomId, s.id, s.name);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'fans_join_ok', ...r });
+        }
         return true;
       }
       case 'fans_sign': {
-        const r = fansSign(s.roomId || String(m.roomId || ''), s.id);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'fans_sign_ok', ...r });
+        const roomId = s.roomId || String(m.roomId || '');
+        if (persistence.remoteAuthoritative === true && typeof persistence.atomicFanAction === 'function') {
+          const work = () => fanActionRemote('sign', roomId, s.id, s.name, m.requestId || m.clientOrderId)
+            .then(r => send(r.err ? { t: 'err', code: 'fans_sign_failed', msg: r.err }
+              : { t: 'fans_sign_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'fans_sign_failed', msg: '粉丝团签到失败，请稍后重试' }));
+          enqueueActivityMutation(s.id, work);
+        } else {
+          const r = fansSign(roomId, s.id);
+          send(r.err ? { t: 'err', msg: r.err } : { t: 'fans_sign_ok', ...r });
+        }
         return true;
       }
       case 'fans_rank': {

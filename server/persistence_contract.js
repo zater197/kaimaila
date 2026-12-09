@@ -53,6 +53,7 @@ const REQUIRED_METHODS = [
   'atomicRoomLikeChestClaim',
   'atomicRedPacketOpen',
   'atomicMentorAction',
+  'atomicFanAction',
   'atomicMentorComplete',
   'atomicFamilyCreate',
   'atomicFamilyJoin',

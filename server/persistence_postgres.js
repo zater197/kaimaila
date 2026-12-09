@@ -96,6 +96,7 @@ function unavailable(reason) {
     atomicRoomLikeChestClaim: reject,
     atomicRedPacketOpen: reject,
     atomicMentorAction: reject,
+    atomicFanAction: reject,
     atomicMentorComplete: reject,
     atomicFamilyCreate: reject,
     atomicFamilyJoin: reject,
@@ -1780,6 +1781,152 @@ function create(pool, options = {}) {
       await saveLockedAppProjection(client, payload);
       return { ok: true, duplicate: false, responsePayload,
         roomStats: clone(nextRoom), roomLevel: clone(nextRoomLevel) };
+    });
+  }
+
+  // 粉丝团加入/签到：团员状态、签到积分、活跃度、幂等和 outbox 一次提交。
+  // 粉丝积分会影响团榜与用户成长，不能在远端模式下先改本机 JSON。
+  async function atomicFanAction(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const roomId = text(source.roomId, 128);
+    const action = text(source.action, 16);
+    const requestKey = text(source.requestKey || source.requestId, 96);
+    const day = text(source.day, 16);
+    const activityDay = text(source.activityDay || day, 16);
+    const expectedFan = Object.prototype.hasOwnProperty.call(source, 'expectedFan')
+      && source.expectedFan && typeof source.expectedFan === 'object' ? source.expectedFan : null;
+    const nextFan = source.nextFan && typeof source.nextFan === 'object' ? clone(source.nextFan) : null;
+    const expectedProfile = source.expectedProfile && typeof source.expectedProfile === 'object'
+      ? source.expectedProfile : null;
+    const nextProfile = source.nextProfile && typeof source.nextProfile === 'object'
+      ? clone(source.nextProfile) : null;
+    const responseBase = source.response && typeof source.response === 'object'
+      ? clone(source.response) : { ok: true };
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !publicId || !roomId || !requestKey || !['join', 'sign'].includes(action)
+      || !nextFan || (action === 'sign' && (!expectedProfile || !nextProfile))
+      || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)
+      || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+      || !/^\d{4}-\d{2}-\d{2}$/.test(activityDay)) {
+      return { ok: false, err: '粉丝团事务参数无效' };
+    }
+    const scope = 'fan_action';
+    const idempotencyKey = `${scope}:${roomId}:${action}:${requestKey}`;
+    const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
+    const normalizeFan = value => {
+      if (!value || typeof value !== 'object') return null;
+      return {
+        points: Math.max(0, integer(value.points, 0)),
+        label: text(value.label, 32),
+        joinedAt: Math.max(0, Number(value.joinedAt) || 0),
+        signed: text(value.signed, 16),
+      };
+    };
+    const activityNext = current => {
+      const out = clone(current) || {};
+      if (String(out.activityDay || '') !== activityDay) {
+        out.activityDay = activityDay;
+        out.activity = 0;
+      }
+      const delta = 2;
+      out.activity = Math.min(9999, (Number(out.activity) || 0) + delta);
+      out.activityPoints = Math.min(999999999, (Number(out.activityPoints) || 0) + delta);
+      out.gloryExp = Math.min(999999999999, (Number(out.gloryExp) || 0) + delta);
+      const chestTiers = [20, 50, 100, 200];
+      let tier = 0;
+      for (let index = 0; index < chestTiers.length; index++) {
+        if (Number(out.activity) >= chestTiers[index]) tier = index + 1;
+      }
+      out.chestTier = Math.max(Number(out.chestTier) || 0, tier);
+      return out;
+    };
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId);
+      const payload = await lockedAppProjection(client);
+      if (!payload.platform.fans || typeof payload.platform.fans !== 'object') payload.platform.fans = {};
+      if (!payload.platform.profiles || typeof payload.platform.profiles !== 'object') payload.platform.profiles = {};
+      if (!payload.platform.fanActionRequests || typeof payload.platform.fanActionRequests !== 'object') {
+        payload.platform.fanActionRequests = {};
+      }
+      const roomFans = payload.platform.fans[roomId] && typeof payload.platform.fans[roomId] === 'object'
+        ? payload.platform.fans[roomId] : (payload.platform.fans[roomId] = {});
+      const currentFan = roomFans[uid] && typeof roomFans[uid] === 'object' ? roomFans[uid] : null;
+      const currentProfile = payload.platform.profiles[uid] && typeof payload.platform.profiles[uid] === 'object'
+        ? payload.platform.profiles[uid] : (payload.platform.profiles[uid] = {});
+      const already = await client.query(
+        `SELECT response_payload FROM km_idempotency_keys
+          WHERE scope = $1 AND actor_user_id = $2 AND request_key = $3
+          FOR UPDATE`, [scope, uid, requestKey]);
+      if (already.rows && already.rows[0]) {
+        const stored = already.rows[0].response_payload && typeof already.rows[0].response_payload === 'object'
+          ? already.rows[0].response_payload : responseBase;
+        return { ok: true, duplicate: true, responsePayload: clone(stored),
+          fan: clone(currentFan), profile: action === 'sign' ? clone(currentProfile) : null };
+      }
+      const knownActor = payload.platform.publicIds && payload.platform.publicIds.byUid
+        ? text(payload.platform.publicIds.byUid[uid], 128) : '';
+      const actorProfile = currentProfile;
+      const actorProfilePublicId = actorProfile && typeof actorProfile === 'object'
+        ? text(actorProfile.publicId, 128) : '';
+      if ((knownActor && knownActor !== publicId) || (actorProfilePublicId && actorProfilePublicId !== publicId)) {
+        return { ok: false, err: '粉丝团身份映射已变化，请刷新后重试' };
+      }
+      if (digest(currentFan ? normalizeFan(currentFan) : null) !== digest(expectedFan ? normalizeFan(expectedFan) : null)) {
+        return { ok: false, err: '粉丝团状态已变化，请刷新后重试' };
+      }
+      let calculatedFan;
+      let calculatedProfile = null;
+      if (action === 'join') {
+        calculatedFan = currentFan ? normalizeFan(currentFan) : normalizeFan(nextFan);
+        if (!calculatedFan || calculatedFan.points < 0 || !calculatedFan.joinedAt) {
+          return { ok: false, err: '加入粉丝团计划无效，请刷新后重试' };
+        }
+        if (digest(calculatedFan) !== digest(normalizeFan(nextFan))) {
+          return { ok: false, err: '加入粉丝团计划已失效，请刷新后重试' };
+        }
+      } else {
+        if (!currentFan) return { ok: false, err: '还未加入粉丝团' };
+        if (normalizeFan(currentFan).signed === day) return { ok: false, err: '今天已签到' };
+        if (digest(currentProfile) !== digest(expectedProfile)) {
+          return { ok: false, err: '用户成长状态已变化，请刷新后重试' };
+        }
+        calculatedFan = normalizeFan(currentFan);
+        calculatedFan.points = Math.min(999999999, calculatedFan.points + 10);
+        calculatedFan.signed = day;
+        calculatedProfile = activityNext(currentProfile);
+        if (digest(calculatedFan) !== digest(normalizeFan(nextFan))
+          || digest(calculatedProfile) !== digest(nextProfile)) {
+          return { ok: false, err: '粉丝签到计划已失效，请刷新后重试' };
+        }
+      }
+      const responsePayload = { ...responseBase, ok: true,
+        points: calculatedFan.points, label: calculatedFan.label, requestId: requestKey };
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys
+           (scope, actor_user_id, request_key, response_digest, response_payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [scope, uid, requestKey, hash(uid + ':' + idempotencyKey, 64),
+          JSON.stringify(responsePayload)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '粉丝团请求幂等状态冲突，请稍后重试' };
+      roomFans[uid] = clone(calculatedFan);
+      payload.platform.fanActionRequests[requestKey] = clone(responsePayload);
+      const requestKeys = Object.keys(payload.platform.fanActionRequests);
+      if (requestKeys.length > 200) requestKeys.slice(0, requestKeys.length - 200)
+        .forEach(key => delete payload.platform.fanActionRequests[key]);
+      if (action === 'sign') payload.platform.profiles[uid] = clone(calculatedProfile);
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'fan_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`fan:${action}:${roomId}:${uid}:${requestKey}`,
+          JSON.stringify({ action, publicId, roomId, requestKey, points: calculatedFan.points }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, responsePayload,
+        fan: clone(calculatedFan), profile: action === 'sign' ? clone(calculatedProfile) : null };
     });
   }
 
@@ -3602,7 +3749,7 @@ function create(pool, options = {}) {
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
     atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
-    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
+    atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),
     // 关系/动态/平台状态统一通过 saveState 的单行投影保存；这些钩子只保留
