@@ -1226,10 +1226,6 @@ function handle(ws, s, m) {
         break;
       }
       const now = Date.now();
-      if (now - Number(s.lastAppealAt || 0) < 60000) {
-        ws.send(JSON.stringify({ t: 'err', code: 'appeal_rate_limited', msg: '申诉提交太频繁，请稍后再试' }));
-        break;
-      }
       try {
         const appeal = opsCenter.openAppeal({
           userId: s.id,
@@ -1241,7 +1237,6 @@ function handle(ws, s, m) {
           requestId: m.requestId,
           now,
         });
-        s.lastAppealAt = now;
         ws.send(JSON.stringify({ t: 'appeal_create_ok', appealId: appeal.appealId,
           targetType: appeal.targetType, targetId: appeal.targetId,
           status: appeal.status, duplicate: !!appeal.duplicate, msg: '申诉已提交，平台会进行复核' }));

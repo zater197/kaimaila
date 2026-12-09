@@ -22,6 +22,9 @@ ok(created.appealId && created.status === 'OPEN' && !created.reason, '用户回�
 const duplicate = manager.create({ userId: 'u1', targetType: 'report', targetId: 'r_1',
   reason: '重复提交', requestId: 'appeal_req_2', now });
 ok(duplicate.duplicate === true && duplicate.appealId === created.appealId, '同一目标的开放申诉幂等');
+assert.throws(() => manager.create({ userId: 'u1', targetType: 'room', targetId: 'room_2',
+  reason: '我还要申诉另一个目标', requestId: 'appeal_req_3', now }), error => error && error.code === 'APPEAL_RATE_LIMITED');
+ok(true, '跨连接仍按账号维度限流');
 const rows = manager.list(cs, {}, () => '4016');
 ok(rows.length === 1 && rows[0].userPublicId === '4016' && rows[0].reason.includes('人工复核'), '客服按组织读取受控申诉摘要');
 manager.claim(cs, created.appealId);
@@ -33,4 +36,4 @@ const reviewed = manager.review(mod, created.appealId, 'APPROVE', 'CONTENT_REVIE
 ok(reviewed.status === 'APPROVED' && reviewed.reviewerId === 'mod-1', '内容审核员可以接管并裁决申诉');
 ok(manager.list(other).length === 0, '跨组织申诉不可见');
 ok(audits.some(row => row.action === 'appeal.created') && audits.some(row => row.action === 'appeal.reviewed'), '申诉创建和裁决写入审计');
-console.log(`\n结果: ${pass}/8`);
+console.log(`\n结果: ${pass}/9`);

@@ -13,6 +13,7 @@ const RBAC = require('./admin_rbac');
 const STATUS = Object.freeze({ OPEN: 'OPEN', IN_REVIEW: 'IN_REVIEW', APPROVED: 'APPROVED', REJECTED: 'REJECTED' });
 const TARGET_TYPES = new Set(['report', 'content', 'room', 'account', 'ticket']);
 const DECISIONS = new Set(['APPROVE', 'REJECT']);
+const RATE_LIMIT_MS = 60 * 1000;
 
 function text(value, max = 256) {
   return String(value == null ? '' : value).trim().slice(0, max);
@@ -84,6 +85,7 @@ class AppealManager {
     const targetType = text(input.targetType, 32).toLowerCase();
     const targetId = safeId(input.targetId);
     const reason = text(input.reason, 2000);
+    const now = Number(input.now) || this.clock();
     const reqId = requestId(input.requestId);
     if (!userId || !TARGET_TYPES.has(targetType) || !targetId || reason.length < 4) {
       throw Object.assign(new Error('申诉信息不完整'), { code: 'APPEAL_INVALID' });
@@ -96,7 +98,11 @@ class AppealManager {
       && row.targetType === targetType && row.targetId === targetId
       && [STATUS.OPEN, STATUS.IN_REVIEW].includes(row.status));
     if (active) return { ...this.summary(active), duplicate: true };
-    const now = Number(input.now) || this.clock();
+    const recent = this.rows.find(row => row && row.userId === userId
+      && Number(row.createdAt) >= now - RATE_LIMIT_MS && Number(row.createdAt) <= now);
+    if (recent) {
+      throw Object.assign(new Error('申诉提交太频繁，请稍后再试'), { code: 'APPEAL_RATE_LIMITED' });
+    }
     const appealId = 'appeal_' + Date.now().toString(36) + '_' + crypto.randomBytes(5).toString('hex');
     const row = {
       appealId, tenantId: text(input.tenantId, 128) || 'kaimaila',
