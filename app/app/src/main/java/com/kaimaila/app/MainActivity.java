@@ -12,6 +12,7 @@ import android.view.LayoutInflater;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -295,11 +296,6 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         click(R.id.btnSortGifts, () -> setHomeSort(2));
         click(R.id.btnTask, this::openGrowth);
         click(R.id.btnSearch, this::showSearchDialog);
-        click(R.id.btnDoSearch, () -> {
-            EditText edt = findViewById(R.id.roomSearch);
-            doSearch(edt != null ? edt.getText().toString().trim() : "");
-        });
-
         // 首页推广位由服务端投放；没有投放时不占首屏空间。
         View promo = findViewById(R.id.homePromoBanner);
         if (promo != null) promo.setVisibility(View.GONE);
@@ -428,12 +424,56 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                     joinRoom(rooms.get(pos).optString("id")));
         }
         click(R.id.btnReserve, this::showCreateRoomPicker);
-        click(R.id.btnEmptyCreate, this::showCreateRoomPicker);
         click(R.id.catHot, () -> setRoomKind("all"));
         click(R.id.catFriend, () -> setRoomKind("chat"));
         click(R.id.catCompanion, () -> setRoomKind("companion"));
         click(R.id.catGame, () -> setRoomKind("game"));
         click(R.id.catMusic, () -> setRoomKind("music"));
+        updateRoomCategorySelection();
+
+        EditText search = findViewById(R.id.roomSearch);
+        if (search != null) {
+            search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            search.setOnEditorActionListener((view, actionId, event) -> {
+                boolean enter = event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == android.view.KeyEvent.ACTION_DOWN;
+                if (actionId != EditorInfo.IME_ACTION_SEARCH && !enter) return false;
+                doSearch(view.getText().toString().trim());
+                android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (keyboard != null) keyboard.hideSoftInputFromWindow(view.getWindowToken(), 0);
+                view.clearFocus();
+                return true;
+            });
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+                @Override public void afterTextChanged(android.text.Editable value) {
+                    roomQuery = value == null ? "" : value.toString().trim();
+                    roomKind = "all";
+                    updateRoomCategorySelection();
+                    applyRoomFilter();
+                }
+            });
+        }
+        findViewById(R.id.btnEmptyCreate).setOnClickListener(v -> {
+            if (!roomQuery.trim().isEmpty()) {
+                EditText field = findViewById(R.id.roomSearch);
+                if (field != null) {
+                    field.setText("");
+                    field.clearFocus();
+                }
+                roomQuery = "";
+                roomKind = "all";
+                updateRoomCategorySelection();
+                applyRoomFilter();
+                android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (keyboard != null && field != null) keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
+            } else {
+                showCreateRoomPicker();
+            }
+        });
 
         click(R.id.gItemWolf, () -> createGameRoom("狼人杀局", "ww"));
         click(R.id.gItemTetris, () -> createGameRoom("俄罗斯方块局", "tr"));
@@ -1306,20 +1346,46 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void setRoomKind(String kind) {
-        roomKind = roomKind.equals(kind) ? "all" : kind;
         roomQuery = "";
+        EditText search = findViewById(R.id.roomSearch);
+        if (search != null && search.length() > 0) search.setText("");
+        roomKind = kind == null || kind.isEmpty() ? "all" : kind;
+        updateRoomCategorySelection();
         applyRoomFilter();
-        String kindLabel = "chat".equals(kind) ? "聊天房" : "game".equals(kind) ? "游戏对战"
-                : "music".equals(kind) ? "音乐语音" : "companion".equals(kind) ? "陪伴房"
-                : "party".equals(kind) ? "聚会房" : "狼人杀";
-        toast(roomKind.equals("all") ? "已显示全部房间" : "已筛选：" + kindLabel);
     }
 
     private void openHomeRoomCategory(String kind) {
-        roomKind = kind;
-        roomQuery = "";
-        applyRoomFilter();
+        setRoomKind(kind);
         showRoomsDirectory();
+    }
+
+    private boolean isGameRoomKind(String kind) {
+        return "game".equals(kind) || "ww".equals(kind) || "tr".equals(kind)
+                || "arcade".equals(kind) || "drawguess".equals(kind)
+                || "memory".equals(kind) || "snake".equals(kind);
+    }
+
+    private boolean matchesRoomKind(String actualKind) {
+        if ("all".equals(roomKind)) return true;
+        if ("game".equals(roomKind)) return isGameRoomKind(actualKind);
+        if ("music".equals(roomKind) || "party".equals(roomKind)) {
+            return "music".equals(actualKind) || "party".equals(actualKind);
+        }
+        return roomKind.equals(actualKind);
+    }
+
+    private void updateRoomCategorySelection() {
+        int[] ids = {R.id.catHot, R.id.catFriend, R.id.catCompanion, R.id.catGame, R.id.catMusic};
+        String[] filters = {"all", "chat", "companion", "game", "music"};
+        for (int i = 0; i < ids.length; i++) {
+            TextView chip = findViewById(ids[i]);
+            if (chip == null) continue;
+            boolean selected = roomKind.equals(filters[i])
+                    || ("game".equals(filters[i]) && isGameRoomKind(roomKind))
+                    || ("music".equals(filters[i]) && ("music".equals(roomKind) || "party".equals(roomKind)));
+            chip.setBackgroundResource(selected ? R.drawable.bg_cat_on : R.drawable.bg_cat_off);
+            chip.setTextColor(getResources().getColor(selected ? R.color.bg_page : R.color.txt2));
+        }
     }
 
     private void applyRoomFilter() {
@@ -1327,7 +1393,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         String q = roomQuery.trim().toLowerCase();
         for (JSONObject r : allRooms) {
             String kind = r.optString("kind", "chat");
-            if (!roomKind.equals("all") && !roomKind.equals(kind)) continue;
+            if (!matchesRoomKind(kind)) continue;
             if (!q.isEmpty()) {
                 String hay = (r.optString("id", "") + " " + r.optString("name", "")
                         + " " + r.optString("host", "")).toLowerCase();
@@ -1337,7 +1403,19 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         }
         roomAdapter.notifyDataSetChanged();
         View empty = findViewById(R.id.roomEmpty);
-        if (empty != null) empty.setVisibility(rooms.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean noRooms = rooms.isEmpty();
+        if (empty != null) empty.setVisibility(noRooms ? View.VISIBLE : View.GONE);
+        View createTop = findViewById(R.id.btnReserve);
+        if (createTop != null) createTop.setVisibility(noRooms ? View.GONE : View.VISIBLE);
+        TextView emptyTitle = findViewById(R.id.roomEmptyTitle);
+        TextView emptySubtitle = findViewById(R.id.roomEmptySubtitle);
+        TextView emptyAction = findViewById(R.id.btnEmptyCreate);
+        boolean searching = !roomQuery.trim().isEmpty();
+        if (emptyTitle != null) emptyTitle.setText(searching ? "没有找到相关房间"
+                : "all".equals(roomKind) ? "现在还没有开放房间" : "这个分类暂无房间");
+        if (emptySubtitle != null) emptySubtitle.setText(searching ? "试试房号、房主昵称或开麦号"
+                : "all".equals(roomKind) ? "开一间，邀请朋友来开麦" : "切换分类看看，或创建一间");
+        if (emptyAction != null) emptyAction.setText(searching ? "清除搜索" : "创建房间");
         refreshHomeParties();
         int playing = 0;
         for (JSONObject r : allRooms) if (!r.optString("playing", "").isEmpty()) playing++;
@@ -1728,9 +1806,9 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         }
         roomQuery = q;
         roomKind = "all";
+        updateRoomCategorySelection();
         applyRoomFilter();
         showRoomsDirectory();
-        toast("找到 " + rooms.size() + " 个相关房间");
     }
 
     /** 触屏：点＋展开广场页内的发布条 */
