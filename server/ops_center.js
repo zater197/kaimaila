@@ -506,26 +506,115 @@ class OpsCenter {
     return result;
   }
 
+  _reportPublicId(uid) {
+    const raw = text(uid, 128);
+    if (!raw) return '';
+    const platform = this.store.state.platform || {};
+    const byUid = platform.publicIds && platform.publicIds.byUid || {};
+    const publicId = PublicId.normalize(byUid[raw]);
+    if (!publicId) return '';
+    return PublicId.lookup(this.store, publicId) === raw ? publicId : '';
+  }
+
+  _reportView(row, index, actor) {
+    const reportId = text(row && row.reportId, 128) || 'legacy_' + index;
+    const rawTarget = text(row && row.to, 256);
+    let targetType = 'user', targetRef = '', targetPublicId = '';
+    if (rawTarget.startsWith('moment:')) {
+      targetType = 'moment';
+      targetRef = text(rawTarget.slice(7), 128);
+    } else if (rawTarget.startsWith('room:')) {
+      targetType = 'room';
+      targetRef = text(rawTarget.slice(5), 64);
+    } else if (rawTarget.startsWith('bot_')) {
+      targetType = 'bot';
+    } else if (rawTarget === 'platform') {
+      targetType = 'platform';
+    } else {
+      targetPublicId = this._reportPublicId(rawTarget);
+    }
+
+    const orgId = text(row && row.orgId, 128) || 'kaimaila';
+    const roomId = text(row && row.roomId, 64) || (targetType === 'room' ? targetRef : '');
+    const scope = { id: reportId, orgId, type: 'report' };
+    const canWriteReport = RBAC.hasPermission(actor, RBAC.PERMISSIONS.REPORT_WRITE,
+      { ...scope, assignedTo: text(actor && actor.adminId, 128) });
+    const availableActions = canWriteReport ? ['none', 'manual_review'] : [];
+    const canRequestApproval = !this._approvalRequired() || RBAC.hasPermission(actor,
+      RBAC.PERMISSIONS.APPROVAL_REQUEST, { id: reportId, orgId, type: 'approval' });
+    if (canWriteReport && canRequestApproval && targetType === 'moment' && targetRef
+      && RBAC.hasPermission(actor, RBAC.PERMISSIONS.MODERATION_ACTION,
+        { id: targetRef, orgId, type: 'content' })) {
+      availableActions.push('remove_content', 'restore_content');
+    }
+    if (canWriteReport && canRequestApproval && targetType === 'room' && roomId
+      && RBAC.hasPermission(actor, RBAC.PERMISSIONS.ROOM_MODERATE,
+        { id: roomId, orgId, type: 'room' })) {
+      availableActions.push('freeze_room');
+    }
+
+    const storedAction = text(row && row.action, 32).toLowerCase();
+    const legacyUnenforced = ['warn', 'mute', 'block'].includes(storedAction);
+    const assignedTo = text(row && row.assignedTo, 128);
+    const canClaimPermission = RBAC.hasPermission(actor, RBAC.PERMISSIONS.REPORT_CLAIM, scope);
+    const openForWork = ['open', 'escalated'].includes(String(row && row.status || 'open').toLowerCase());
+    const canTakeEscalated = openForWork && row && String(row.status || '').toLowerCase() === 'escalated'
+      && RBAC.hasPermission(actor, RBAC.PERMISSIONS.MODERATION_ACTION,
+        { id: reportId, orgId, type: 'content' });
+    return {
+      reportId,
+      reporterPublicId: this._reportPublicId(row && row.from),
+      targetType,
+      targetPublicId,
+      targetRef,
+      roomId,
+      categoryLabel: targetType === 'moment' ? '广场动态'
+        : targetType === 'room' ? '语音房'
+          : targetType === 'bot' ? 'AI账号'
+            : targetType === 'platform' ? '平台' : '用户',
+      reason: text(row && row.reason, 80),
+      risk: reportRisk(row),
+      status: text(row && row.status, 32) || 'open',
+      decision: text(row && row.decision, 32),
+      action: legacyUnenforced ? 'legacy_unenforced' : storedAction,
+      legacyUnenforced,
+      assigned: !!assignedTo,
+      assignedToMe: !!assignedTo && assignedTo === text(actor && actor.adminId, 128),
+      canClaim: !!openForWork && !!canClaimPermission && (!assignedTo || assignedTo === text(actor && actor.adminId, 128)
+        || (!!canTakeEscalated && assignedTo !== text(actor && actor.adminId, 128))),
+      canReview: !!openForWork && !!canWriteReport && (!!(actor && actor.global) || (!!assignedTo && assignedTo === text(actor && actor.adminId, 128))),
+      availableActions,
+      contextLabel: row && row.category === 'moment' ? '动态举报'
+        : row && row.category === 'room' ? '房间举报'
+          : row && row.category === 'user' ? '用户举报'
+            : '用户提交',
+      createdAt: Number(row && row.at) || 0,
+      claimedAt: Number(row && row.claimedAt) || 0,
+      reviewedAt: Number(row && row.reviewedAt) || 0,
+    };
+  }
+
   listReports(actor) {
     this._must(actor, RBAC.PERMISSIONS.REPORT_READ, {
       assignedTo: actor.adminId, orgId: actorOrg(actor), type: 'report',
     });
-    const source = Array.isArray(this.store.state.reports) ? this.store.state.reports.slice(-2000) : [];
-    const rows = source.map((row, index) => ({ ...row,
-      // 旧快照没有 reportId，提供稳定的只读兼容编号；新举报由 store 生成随机 ID。
-      reportId: row && row.reportId ? row.reportId : 'legacy_' + index,
+    const all = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+    const start = Math.max(0, all.length - 2000);
+    const source = all.slice(start);
+    const rows = source.map((row, index) => ({
+      row, index: start + index,
+      reportId: row && row.reportId ? row.reportId : 'legacy_' + (start + index),
       orgId: row && row.orgId || actorOrg(actor) || 'kaimaila',
-      risk: reportRisk(row),
     })).reverse();
-    // 客服只看本组织的未分派/本人队列；内容审核员看本组织全量。
+    let visible = rows;
     if (!actor.global && actor.roles.includes('customer_service')) {
-      return clone(rows.filter((row) => row && row.orgId === actorOrg(actor)
-        && (!row.assignedTo || row.assignedTo === actor.adminId)));
+      visible = rows.filter(item => item.row && item.orgId === actorOrg(actor)
+        && (!item.row.assignedTo || item.row.assignedTo === actor.adminId));
+    } else if (!actor.global && !actor.roles.includes('super_admin')) {
+      visible = rows.filter(item => item.row && item.orgId === actorOrg(actor));
     }
-    if (!actor.global && !actor.roles.includes('super_admin')) {
-      return clone(rows.filter((row) => row && row.orgId === actorOrg(actor)));
-    }
-    return clone(rows);
+    return clone(visible.map(item => this._reportView(
+      { ...item.row, reportId: item.reportId, orgId: item.orgId }, item.index, actor)));
   }
 
   reviewReport(actor, reportId, decision, action, note) {
@@ -538,71 +627,128 @@ class OpsCenter {
     }
     if (index < 0 || !rows[index]) throw new Error('举报记录不存在');
     const existing = rows[index];
+    const reportOrg = existing.orgId || actorOrg(actor) || 'kaimaila';
     this._must(actor, RBAC.PERMISSIONS.REPORT_WRITE, {
-      id: key, assignedTo: actor.adminId,
-      orgId: existing.orgId || actorOrg(actor) || 'kaimaila', type: 'report',
+      id: key, assignedTo: actor.adminId, orgId: reportOrg, type: 'report',
     });
-    const allowedDecision = new Set(['confirmed', 'dismissed', 'escalated', 'resolved']);
-    const allowedAction = new Set(['none', 'warn', 'mute', 'block', 'manual_review', 'remove_content', 'restore_content']);
+    if (!actor.global && existing.assignedTo !== actor.adminId) {
+      throw new Error(existing.assignedTo ? '举报已由其他工作人员领取' : '请先领取举报后再处理');
+    }
     const nextDecision = text(decision, 32).toLowerCase();
     const nextAction = text(action || 'none', 32).toLowerCase();
+    const noteText = text(note, 500);
+    const target = text(existing.to, 256);
+    const isMoment = target.startsWith('moment:');
+    const isRoom = target.startsWith('room:');
+    const roomId = isRoom ? text(target.slice(5), 64) : text(existing.roomId, 64);
+    const allowedDecision = new Set(['confirmed', 'dismissed', 'escalated', 'resolved']);
+    const allowedAction = new Set(['none', 'manual_review', 'remove_content', 'restore_content', 'freeze_room']);
+    if (['warn', 'mute', 'block'].includes(nextAction)) {
+      throw new Error('账号警告、禁言和封禁尚未接入可执行的服务端处置，不能结案');
+    }
+    if (!['open', 'escalated'].includes(String(existing.status || 'open').toLowerCase())) {
+      throw new Error('举报已结案，请通过案件或申诉流程复核');
+    }
     if (!allowedDecision.has(nextDecision)) throw new Error('举报处理结论无效');
     if (!allowedAction.has(nextAction)) throw new Error('举报处置动作无效');
+    if (noteText.length < 4) throw new Error('请填写至少 4 个字的处理说明');
+    if (nextAction === 'none' && nextDecision !== 'dismissed') {
+      throw new Error('无执行动作只能用于驳回举报');
+    }
+    if (nextAction === 'manual_review' && nextDecision !== 'escalated') {
+      throw new Error('转交复核时结论必须选择“升级审核”');
+    }
+    if (nextDecision === 'escalated' && nextAction !== 'manual_review') {
+      throw new Error('升级审核必须转交内容审核');
+    }
+    if (nextAction === 'remove_content' && (!isMoment || !['confirmed', 'resolved'].includes(nextDecision))) {
+      throw new Error('下架动态只能用于已确认的动态举报');
+    }
+    if (nextAction === 'restore_content' && (!isMoment || !['dismissed', 'resolved'].includes(nextDecision))) {
+      throw new Error('恢复动态只能用于驳回或复核通过的动态举报');
+    }
+    if (nextAction === 'freeze_room' && (!isRoom || !['confirmed', 'resolved'].includes(nextDecision))) {
+      throw new Error('冻结房间只能用于已确认的房间举报');
+    }
+
     if (nextAction === 'remove_content' || nextAction === 'restore_content') {
       this._must(actor, RBAC.PERMISSIONS.MODERATION_ACTION, {
-        id: key, orgId: existing.orgId || actorOrg(actor) || 'kaimaila', type: 'content',
+        id: target.slice('moment:'.length), orgId: reportOrg, type: 'content',
       });
-      const gate = this._approvalGate(actor, `report.${nextAction}`, key, {
-        reportId: key, target: existing.to, action: nextAction,
+      const gate = this._approvalGate(actor, 'report.' + nextAction, key, {
+        reportId: key, targetType: 'moment', action: nextAction,
       });
       if (gate) return gate;
       if (!this.contentAction) throw new Error('内容处置服务未连接');
       const contentResult = this.contentAction({
-        target: existing.to, action: nextAction, actor, report: existing, note,
+        target, action: nextAction, actor, report: existing, note: noteText,
       });
       if (!contentResult || contentResult.ok === false) {
         throw new Error(contentResult && contentResult.msg || '内容处置失败');
       }
+    } else if (nextAction === 'freeze_room') {
+      this._must(actor, RBAC.PERMISSIONS.ROOM_MODERATE, {
+        id: roomId, orgId: reportOrg, type: 'room',
+      });
+      const gate = this._approvalGate(actor, 'report.freeze_room', key, {
+        reportId: key, targetType: 'room', roomId, action: nextAction,
+      });
+      if (gate) return gate;
+      const roomResult = this.moderateRoom(actor, roomId, 'freeze', { reason: noteText });
+      if (!roomResult || roomResult.ok === false) {
+        throw new Error(roomResult && roomResult.msg || '房间冻结失败');
+      }
     }
+
     const row = rows[index];
     row.reportId = row.reportId || key;
     row.status = nextDecision;
     row.decision = nextDecision;
     row.action = nextAction;
-    row.note = text(note, 500);
+    row.note = noteText;
     row.reviewedAt = Date.now();
     row.reviewedBy = text(actor.adminId, 128);
     this.audit.append({ action: 'report.reviewed', actor,
       target: { type: 'report', id: row.reportId },
       metadata: { decision: nextDecision, action: nextAction } });
     this.persist();
-    return clone(row);
+    return this._reportView(row, index, actor);
   }
 
   claimReport(actor, reportId) {
     const rows = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
     const key = text(reportId, 128);
     let index = rows.findIndex((item) => item && item.reportId === key);
-    // 老快照没有 reportId，后台列表会给出 legacy_<数组下标> 兼容编号；
-    // 领取也必须支持这个编号，否则客服看到的历史举报无法进入本人队列。
     if (index < 0 && key.startsWith('legacy_')) {
       const legacyIndex = Number(key.slice('legacy_'.length));
       if (Number.isInteger(legacyIndex) && legacyIndex >= 0 && legacyIndex < rows.length) index = legacyIndex;
     }
     const row = index >= 0 ? rows[index] : null;
     if (!row) throw new Error('举报记录不存在');
+    if (!['open', 'escalated'].includes(String(row.status || 'open').toLowerCase())) {
+      throw new Error('举报已结案，不能再次领取');
+    }
     this._must(actor, RBAC.PERMISSIONS.REPORT_CLAIM, {
       id: key, orgId: row.orgId || actorOrg(actor) || 'kaimaila', type: 'report',
     });
-    if (row.assignedTo && row.assignedTo !== actor.adminId && !actor.global) {
+    const actorId = text(actor.adminId, 128);
+    const priorAssignee = text(row.assignedTo, 128);
+    const canTakeEscalated = String(row.status || '').toLowerCase() === 'escalated' && RBAC.hasPermission(actor,
+      RBAC.PERMISSIONS.MODERATION_ACTION, {
+        id: key, orgId: row.orgId || actorOrg(actor) || 'kaimaila', type: 'content',
+      });
+    if (priorAssignee && priorAssignee !== actorId && !actor.global && !canTakeEscalated) {
       throw new Error('该举报已被其他工作人员领取');
     }
-    row.assignedTo = text(actor.adminId, 128);
-    row.claimedAt = Date.now();
+    if (priorAssignee !== actorId) {
+      row.assignedTo = actorId;
+      row.claimedAt = Date.now();
+    }
     this.audit.append({ action: 'report.claimed', actor,
-      target: { type: 'report', id: key }, metadata: { orgId: row.orgId || 'kaimaila' } });
+      target: { type: 'report', id: key },
+      metadata: { orgId: row.orgId || 'kaimaila', handoff: !!priorAssignee && priorAssignee !== actorId } });
     this.persist();
-    return clone(row);
+    return this._reportView(row, index, actor);
   }
 
   listLiveRooms(actor, rooms = []) {
