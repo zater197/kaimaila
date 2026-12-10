@@ -2080,6 +2080,12 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         String text = message.optString("text", "");
         if (TextUtils.isEmpty(text)) return;
         String publicId = message.optString("fromPublicId", "");
+        // 服务端系统广播没有用户 publicId；保持系统消息的弱对比样式，
+        // 避免公告、管理动作和房间状态被伪装成普通用户发言。
+        if (TextUtils.isEmpty(publicId)) {
+            addChat(text);
+            return;
+        }
         String name = message.optString("fromName", message.optString("from", "玩家"));
         JSONObject row = new JSONObject();
         try {
