@@ -87,7 +87,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private View screenBar;
     private ScrollView dummyScroll;
 
-    private static final int[] NORMAL_NINE_SEAT_POSITIONS = {0, 0, 1, 0, 0, 0, 2, 3, 4, 5, 0, 6, 7, 8, 9};
+    // 标准九麦房用两排 5+4 的六列网格，避免第三排被房间公屏挤出屏幕。
+    // 同一映射交给 RelationStageView，关系连线仍落在真实麦位上。
+    private static final int[] NORMAL_NINE_SEAT_POSITIONS = {0, 1, 2, 3, 4, 5, 0, 6, 7, 8, 9, 0};
     private static final int MAX_SEATS = 17;
     private final String[] seatNames = new String[MAX_SEATS];
     private final String[] seatIds = new String[MAX_SEATS];
@@ -507,7 +509,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.VISIBLE);
             gridSeats.setNumColumns("companion".equals(roomKind) ? 2
-                    : usesCompactNineSeatLayout() ? 5 : 3);
+                    : usesCompactNineSeatLayout() ? 6 : 3);
             if (relationStage != null) {
                 relationStage.setNormalSeatPositions(usesCompactNineSeatLayout()
                         ? NORMAL_NINE_SEAT_POSITIONS : null);
