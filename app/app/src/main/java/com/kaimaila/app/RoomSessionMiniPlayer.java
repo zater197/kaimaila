@@ -39,6 +39,11 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
     private String roomPayload = "";
     private boolean active;
     private boolean exitPending;
+    private boolean customBubblePosition;
+    private int bubbleLeft, bubbleTop;
+    private float touchDownX, touchDownY;
+    private int touchStartLeft, touchStartTop;
+    private boolean bubbleDragging;
     private Runnable exitTimeout;
 
     private RoomSessionMiniPlayer(Application app) {
@@ -94,7 +99,7 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
         detachBubble();
 
         FrameLayout frame = new FrameLayout(activity);
-        frame.setContentDescription("返回房间 " + (roomName.isEmpty() ? "" : roomName));
+        frame.setContentDescription("拖动调整位置，点击返回房间 " + (roomName.isEmpty() ? "" : roomName));
         frame.setFocusable(true);
         frame.setClickable(true);
         frame.setElevation(dp(activity, 8));
@@ -143,10 +148,65 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
         frame.addView(close, closeLp);
 
         frame.setOnClickListener(v -> returnToRoom(activity));
+        int bubbleSize = dp(activity, SIZE_DP);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                dp(activity, SIZE_DP), dp(activity, SIZE_DP), Gravity.END | Gravity.BOTTOM);
-        lp.rightMargin = dp(activity, 14);
-        lp.bottomMargin = dp(activity, 112);
+                bubbleSize, bubbleSize, Gravity.END | Gravity.BOTTOM);
+        if (customBubblePosition) {
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            bubbleLeft = Math.max(0, Math.min(bubbleLeft, Math.max(0, root.getWidth() - bubbleSize)));
+            bubbleTop = Math.max(0, Math.min(bubbleTop, Math.max(0, root.getHeight() - bubbleSize)));
+            lp.leftMargin = bubbleLeft;
+            lp.topMargin = bubbleTop;
+        } else {
+            lp.rightMargin = dp(activity, 14);
+            lp.bottomMargin = dp(activity, 112);
+        }
+
+        frame.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    touchDownX = event.getRawX();
+                    touchDownY = event.getRawY();
+                    touchStartLeft = frame.getLeft();
+                    touchStartTop = frame.getTop();
+                    bubbleDragging = false;
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    int dx = Math.round(event.getRawX() - touchDownX);
+                    int dy = Math.round(event.getRawY() - touchDownY);
+                    int touchSlop = dp(activity, 8);
+                    if (!bubbleDragging && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                        bubbleDragging = true;
+                    }
+                    if (bubbleDragging) {
+                        bubbleLeft = Math.max(0, Math.min(root.getWidth() - frame.getWidth(), touchStartLeft + dx));
+                        bubbleTop = Math.max(0, Math.min(root.getHeight() - frame.getHeight(), touchStartTop + dy));
+                        FrameLayout.LayoutParams moved = (FrameLayout.LayoutParams) frame.getLayoutParams();
+                        moved.gravity = Gravity.TOP | Gravity.LEFT;
+                        moved.leftMargin = bubbleLeft;
+                        moved.topMargin = bubbleTop;
+                        moved.rightMargin = 0;
+                        moved.bottomMargin = 0;
+                        root.updateViewLayout(frame, moved);
+                    }
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                    if (bubbleDragging) {
+                        customBubblePosition = true;
+                    } else {
+                        returnToRoom(activity);
+                    }
+                    bubbleDragging = false;
+                    return true;
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (bubbleDragging) customBubblePosition = true;
+                    bubbleDragging = false;
+                    return true;
+                default:
+                    return true;
+            }
+        });
         root.addView(frame, lp);
         bubble = frame;
         hostRef = new WeakReference<>(activity);
