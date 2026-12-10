@@ -722,33 +722,60 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void showRoomRoster() {
-        ArrayList<String> rows = new ArrayList<>();
+        ArrayList<JSONObject> rows = new ArrayList<>();
         if (lastSeats != null) {
             for (int i = 0; i < lastSeats.length(); i++) {
                 JSONObject person = lastSeats.optJSONObject(i);
                 if (person == null) continue;
-                int seat = person.optInt("seat", i + 1);
-                String name = person.optString("name", "玩家");
-                if (TextUtils.isEmpty(name)) name = "玩家";
-                rows.add("🎙 " + seat + "号麦  ·  " + name);
+                addRoomRosterEntry(rows, person, person.optInt("seat", i + 1) + " 号麦");
             }
         }
         for (int i = 0; i < lastWaitingMembers.length(); i++) {
             JSONObject person = lastWaitingMembers.optJSONObject(i);
-            if (person == null) continue;
-            String name = person.optString("name", "玩家");
-            if (TextUtils.isEmpty(name)) name = "玩家";
-            rows.add("◦  " + name + "  ·  麦下");
+            if (person != null) addRoomRosterEntry(rows, person, "麦下");
         }
         if (rows.isEmpty()) {
             toast("房间成员信息正在同步");
             return;
         }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("房间成员 · " + rows.size() + "人")
-                .setItems(rows.toArray(new String[0]), null)
-                .setPositiveButton("关闭", null)
-                .show();
+
+        RoomRosterAdapter adapter = new RoomRosterAdapter(this, rows);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("房间成员 · " + rows.size())
+                .setAdapter(adapter, (d, which) -> {
+                    JSONObject person = adapter.getItem(which);
+                    String publicId = person.optString("publicId", "");
+                    if (TextUtils.isEmpty(publicId)) {
+                        toast("用户资料正在同步");
+                        return;
+                    }
+                    showRoomChatUserMenu(publicId, person.optString("name", "玩家"),
+                            person.optString("avatar", ""));
+                })
+                .setNegativeButton("关闭", null)
+                .create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
+    }
+
+    private void addRoomRosterEntry(ArrayList<JSONObject> rows, JSONObject member, String place) {
+        String publicId = member.optString("publicId", "");
+        String name = member.optString("name", "玩家");
+        if (TextUtils.isEmpty(name)) name = "玩家";
+        String avatar = member.optString("avatar", "");
+        if (TextUtils.isEmpty(avatar)) avatar = Avatar.of(publicId);
+        String role = publicId.equals(hostIdOfLast) ? "房主"
+                : adminIds.contains(publicId) ? "房管"
+                : vipIds.contains(publicId) ? "贵宾" : "";
+        JSONObject row = new JSONObject();
+        try {
+            row.put("publicId", publicId);
+            row.put("name", name);
+            row.put("avatar", avatar);
+            row.put("place", place);
+            row.put("role", role);
+            rows.add(row);
+        } catch (Exception ignored) { }
     }
 
     private void updateWaiting(JSONArray waiting) {
