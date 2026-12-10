@@ -25,6 +25,7 @@ const Screen = require('./screen');
 const WolfScore = require('./wolf_score');
 const Reddot = require('./reddot');
 const Account = require('./account');
+const UserModeration = require('./user_moderation');
 const PublicId = require('./public_id');
 const Leaderboard = require('./leaderboard');
 const ContentPolicy = require('./content_policy');
@@ -605,6 +606,24 @@ function ensureWeddingRoom(wedding) {
 const opsCenter = new OpsCenter(store, {
   roomAction: adminRoomAction,
   activityGrant: Platform.grantActivityReward,
+  userAction: persistence.remoteAuthoritative ? null : ({ targetUid, action, durationMs, actor, reportId }) => {
+    const result = UserModeration.apply(store, targetUid, action, { durationMs, actor, reportId });
+    if (!result.ok) return result;
+    const restriction = UserModeration.current(store, targetUid);
+    const notice = action === 'warn'
+      ? '平台已根据举报完成核查，请遵守社区规范'
+      : action === 'mute' ? `账号已被文字禁言至 ${new Date(result.until).toLocaleString()}`
+        : `账号已被临时限制至 ${new Date(result.until).toLocaleString()}，可提交申诉或联系客服`;
+    for (const session of sessions.values()) {
+      if (!session || session.id !== targetUid || !liveSession(session)) continue;
+      if (action === 'block') leaveRoom(session.ws);
+      session.ws.send(JSON.stringify({ t: 'err',
+        code: action === 'warn' ? 'moderation_warning'
+          : action === 'mute' ? 'user_text_muted' : 'account_suspended', msg: notice }));
+    }
+    return { ...result, active: action === 'warn' ? false
+      : action === 'mute' ? restriction.textMuted : restriction.accountSuspended };
+  },
   contentAction({ target, action, actor, note }) {
     const value = String(target || '');
     if (!value.startsWith('moment:')) return { ok: false, msg: '当前举报对象不是可处置动态' };
@@ -1107,7 +1126,21 @@ wss.on('connection', (ws) => {
       // 身份绑定必须先完成，否则房主、资产和房间关系会短暂使用游客临时 id。
       if (!identityMessage && !s.identityReadyDone) await s.identityReady;
       if (PERSISTENCE_WRITE_TYPES.has(m.t)) await persistenceReady;
+      const beforeIdentity = s.id;
+      const moderationGate = UserModeration.gateMessage(store, s.id, m.t);
+      if (!moderationGate.allowed) {
+        ws.send(JSON.stringify({ t: 'err', code: moderationGate.code, msg: moderationGate.msg }));
+        return;
+      }
       handle(ws, s, m);
+      // hello / account_login 会在 handle 内绑定服务端身份；身份变更后立即重查，
+      // 避免受限账号借助新 WebSocket 在首帧先拿到业务权限。
+      if (s.id !== beforeIdentity) {
+        const boundGate = UserModeration.gateMessage(store, s.id, m.t);
+        if (!boundGate.allowed) {
+          ws.send(JSON.stringify({ t: 'err', code: boundGate.code, msg: boundGate.msg }));
+        }
+      }
     }
     catch (e) {
       // 单条消息异常不能拖垮整个服务器（曾因变量笔误导致全服崩溃）

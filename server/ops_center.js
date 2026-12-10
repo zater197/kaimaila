@@ -95,6 +95,7 @@ class OpsCenter {
     this.store = store;
     this.roomAction = typeof options.roomAction === 'function' ? options.roomAction : null;
     this.contentAction = typeof options.contentAction === 'function' ? options.contentAction : null;
+    this.userAction = typeof options.userAction === 'function' ? options.userAction : null;
     this.state = ensureState(store);
     this.audit = Audit.create({ maxEntries: 5000 });
     for (const event of this.state.auditEvents.slice(-5000)) {
@@ -137,8 +138,8 @@ class OpsCenter {
     return process.env.KM_REQUIRE_DUAL_APPROVAL === '1';
   }
 
-  _approvalGate(actor, actionType, target, summary) {
-    if (!this._approvalRequired()) return null;
+  _approvalGate(actor, actionType, target, summary, force = false) {
+    if (!this._approvalRequired() && !force) return null;
     this._must(actor, RBAC.PERMISSIONS.APPROVAL_REQUEST, { orgId: actorOrg(actor), type: 'approval', id: target });
     this.approvals.expire();
     const rows = Object.values(this.approvals.state.requests || {}).filter(item => item
@@ -552,9 +553,15 @@ class OpsCenter {
         { id: roomId, orgId, type: 'room' })) {
       availableActions.push('freeze_room');
     }
+    if (this.userAction && canWriteReport && canRequestApproval && targetType === 'user' && targetPublicId
+      && RBAC.hasPermission(actor, RBAC.PERMISSIONS.USER_MODERATE,
+        { id: rawTarget, orgId, type: 'user' })) {
+      availableActions.push('warn', 'mute', 'block');
+    }
 
     const storedAction = text(row && row.action, 32).toLowerCase();
-    const legacyUnenforced = ['warn', 'mute', 'block'].includes(storedAction);
+    const actionExecutedAt = Number(row && row.actionExecutedAt) || 0;
+    const legacyUnenforced = ['warn', 'mute', 'block'].includes(storedAction) && !actionExecutedAt;
     const assignedTo = text(row && row.assignedTo, 128);
     const canClaimPermission = RBAC.hasPermission(actor, RBAC.PERMISSIONS.REPORT_CLAIM, scope);
     const openForWork = ['open', 'escalated'].includes(String(row && row.status || 'open').toLowerCase());
@@ -578,6 +585,9 @@ class OpsCenter {
       decision: text(row && row.decision, 32),
       action: legacyUnenforced ? 'legacy_unenforced' : storedAction,
       legacyUnenforced,
+      actionExecutedAt,
+      durationMs: Math.max(0, Number(row && row.durationMs) || 0),
+      actionExpiresAt: Number(row && row.actionExpiresAt) || 0,
       assigned: !!assignedTo,
       assignedToMe: !!assignedTo && assignedTo === text(actor && actor.adminId, 128),
       canClaim: !!openForWork && !!canClaimPermission && (!assignedTo || assignedTo === text(actor && actor.adminId, 128)
@@ -617,7 +627,7 @@ class OpsCenter {
       { ...item.row, reportId: item.reportId, orgId: item.orgId }, item.index, actor)));
   }
 
-  reviewReport(actor, reportId, decision, action, note) {
+  reviewReport(actor, reportId, decision, action, note, durationMs = 0) {
     const rows = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
     const key = text(reportId, 128);
     let index = rows.findIndex(row => row && row.reportId === key);
@@ -642,10 +652,10 @@ class OpsCenter {
     const isRoom = target.startsWith('room:');
     const roomId = isRoom ? text(target.slice(5), 64) : text(existing.roomId, 64);
     const allowedDecision = new Set(['confirmed', 'dismissed', 'escalated', 'resolved']);
-    const allowedAction = new Set(['none', 'manual_review', 'remove_content', 'restore_content', 'freeze_room']);
-    if (['warn', 'mute', 'block'].includes(nextAction)) {
-      throw new Error('账号警告、禁言和封禁尚未接入可执行的服务端处置，不能结案');
-    }
+    const allowedAction = new Set(['none', 'manual_review', 'remove_content', 'restore_content',
+      'freeze_room', 'warn', 'mute', 'block']);
+    let executedDurationMs = 0;
+    let executedUntil = 0;
     if (!['open', 'escalated'].includes(String(existing.status || 'open').toLowerCase())) {
       throw new Error('举报已结案，请通过案件或申诉流程复核');
     }
@@ -669,6 +679,22 @@ class OpsCenter {
     }
     if (nextAction === 'freeze_room' && (!isRoom || !['confirmed', 'resolved'].includes(nextDecision))) {
       throw new Error('冻结房间只能用于已确认的房间举报');
+    }
+    const isUser = !isMoment && !isRoom && !target.startsWith('bot_') && target !== 'platform';
+    if (['warn', 'mute', 'block'].includes(nextAction)) {
+      if (!isUser || !['confirmed', 'resolved'].includes(nextDecision)
+          || !this._reportPublicId(target)) {
+        throw new Error('用户处罚只能用于已确认且身份有效的用户举报');
+      }
+      this._must(actor, RBAC.PERMISSIONS.USER_MODERATE,
+        { id: target, orgId: reportOrg, type: 'user' });
+      if (!this.userAction) throw new Error('用户处置服务未连接');
+      if (nextAction === 'block') {
+        const gate = this._approvalGate(actor, 'report.user.block', key, {
+          reportId: key, targetType: 'user', action: nextAction,
+        }, true);
+        if (gate) return gate;
+      }
     }
 
     if (nextAction === 'remove_content' || nextAction === 'restore_content') {
@@ -698,6 +724,14 @@ class OpsCenter {
       if (!roomResult || roomResult.ok === false) {
         throw new Error(roomResult && roomResult.msg || '房间冻结失败');
       }
+    } else if (['warn', 'mute', 'block'].includes(nextAction)) {
+      const result = this.userAction({ targetUid: target, action: nextAction,
+        durationMs: Number(durationMs) || 0, actor, reportId: key, note: noteText });
+      if (!result || result.ok === false) {
+        throw new Error(result && result.msg || '用户处置失败');
+      }
+      executedDurationMs = Math.max(0, Number(result.durationMs) || 0);
+      executedUntil = Math.max(0, Number(result.until) || 0);
     }
 
     const row = rows[index];
@@ -705,6 +739,9 @@ class OpsCenter {
     row.status = nextDecision;
     row.decision = nextDecision;
     row.action = nextAction;
+    row.actionExecutedAt = ['warn', 'mute', 'block'].includes(nextAction) ? Date.now() : 0;
+    row.durationMs = ['mute', 'block'].includes(nextAction) ? executedDurationMs : 0;
+    row.actionExpiresAt = ['mute', 'block'].includes(nextAction) ? executedUntil : 0;
     row.note = noteText;
     row.reviewedAt = Date.now();
     row.reviewedBy = text(actor.adminId, 128);

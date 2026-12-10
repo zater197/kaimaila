@@ -212,7 +212,7 @@ function createHandler({ ops, roomList, roomSnapshot }) {
       if (method === 'POST' && pathname === '/ops/reports/review') {
         const body = await readBody(req);
         return send(res, 200, { ok: true, data: ops.reviewReport(actor, body.reportId,
-          body.decision, body.action, body.note) });
+          body.decision, body.action, body.note, body.durationMs) });
       }
       if (method === 'GET' && pathname === '/ops/catalog') return send(res, 200, { ok: true, data: ops.listCatalog(actor) });
       if (method === 'GET' && pathname === '/ops/catalog/visible') return send(res, 200, { ok: true, data: ops.visibleCatalog(actor) });
