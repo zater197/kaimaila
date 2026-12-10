@@ -121,8 +121,14 @@
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
             android:layout_marginTop="8dp" android:padding="12dp" android:background="@drawable/dm_card">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="展示资产"
-                android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_touch_min"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="展示资产" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
+                <TextView android:id="@+id/profileAssetsToggle" android:layout_width="wrap_content"
+                    android:layout_height="match_parent" android:minWidth="72dp" android:gravity="center"
+                    android:textColor="@color/gold" android:textSize="12sp" android:contentDescription="展开装扮槽位" />
+            </LinearLayout>
             <LinearLayout android:id="@+id/profileAssets" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="vertical" android:layout_marginTop="9dp" />
         </LinearLayout>
@@ -135,8 +141,12 @@
                 <TextView android:id="@+id/profileGiftCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:text="0 / 17 已点亮" android:textColor="@color/gold" android:textSize="@dimen/kai_micro_size" />
             </LinearLayout>
-            <LinearLayout android:id="@+id/profileGiftAlbum" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="vertical" android:layout_marginTop="8dp" />
+            <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:scrollbars="none" android:overScrollMode="never"
+                android:contentDescription="礼物图鉴，可左右滑动">
+                <LinearLayout android:id="@+id/profileGiftAlbum" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
         </LinearLayout>
 
         <TextView android:id="@+id/profileSafety" android:layout_width="match_parent" android:layout_height="wrap_content"

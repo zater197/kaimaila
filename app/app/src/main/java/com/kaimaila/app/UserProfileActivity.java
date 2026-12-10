@@ -29,6 +29,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     private String name = "玩家";
     private String avatar = "";
     private JSONObject latest;
+    private boolean assetsExpanded;
     private boolean waitingProfileEditor;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -413,11 +414,39 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         LinearLayout assets = findViewById(R.id.profileAssets);
         assets.removeAllViews();
         JSONObject a = p.optJSONObject("assets");
-        addAsset(assets, "头像框", a == null ? "" : a.optString("frame"), "基础星环");
-        addAsset(assets, "入场横幅", a == null ? "" : a.optString("banner"), "暂未装备");
-        addAsset(assets, "座驾", a == null ? "" : a.optString("mount"), "暂未装备");
-        addAsset(assets, "戒指", a == null ? "" : a.optString("ring"), "暂无关系戒指");
-        addAsset(assets, "光环", a == null ? "" : a.optString("aura"), "暂未装备");
+        String[] slots = {"头像框", "入场横幅", "座驾", "戒指", "光环"};
+        String[] values = {
+                a == null ? "" : a.optString("frame"),
+                a == null ? "" : a.optString("banner"),
+                a == null ? "" : a.optString("mount"),
+                a == null ? "" : a.optString("ring"),
+                a == null ? "" : a.optString("aura")
+        };
+        String[] empty = {"基础星环", "暂未装备", "暂未装备", "暂无关系戒指", "暂未装备"};
+        if (values[0].isEmpty()) values[0] = empty[0];
+        int equipped = 0;
+        for (String value : values) if (value != null && !value.isEmpty()) equipped++;
+        TextView toggle = findViewById(R.id.profileAssetsToggle);
+        toggle.setText(assetsExpanded ? "收起" : "全部 " + equipped + "/" + slots.length + " ›");
+        toggle.setContentDescription(assetsExpanded ? "收起未装备槽位" : "已装备 " + equipped + " 项，共 " + slots.length + " 项，展开查看全部");
+        toggle.setVisibility(equipped == slots.length ? View.GONE : View.VISIBLE);
+        toggle.setOnClickListener(v -> {
+            assetsExpanded = !assetsExpanded;
+            renderPlatform(p);
+        });
+        if (equipped == 0 && !assetsExpanded) {
+            TextView emptyState = new TextView(this);
+            emptyState.setText("暂无已装备装扮");
+            emptyState.setTextColor(Color.parseColor("#8190AB"));
+            emptyState.setTextSize(12);
+            emptyState.setPadding(dp(2), dp(6), dp(2), dp(6));
+            assets.addView(emptyState);
+        } else {
+            for (int i = 0; i < slots.length; i++) {
+                if (!assetsExpanded && (values[i] == null || values[i].isEmpty())) continue;
+                addAsset(assets, slots[i], values[i], empty[i]);
+            }
+        }
 
         JSONArray album = p.optJSONArray("giftAlbum");
         LinearLayout gifts = findViewById(R.id.profileGiftAlbum);
@@ -428,17 +457,12 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             if (g == null) continue;
             boolean on = g.optBoolean("lit");
             if (on) lit++;
-            if (i % 4 == 0) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                gifts.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            }
-            LinearLayout giftRow = (LinearLayout) gifts.getChildAt(gifts.getChildCount() - 1);
             TextView tile = new TextView(this);
+            String giftName = g.optString("name", "礼物");
+            String state = g.optString("countLabel", on ? "已点亮" : "未点亮");
             tile.setText((on ? "● " : "○ ") + g.optString("emoji", "🎁") + "\n"
-                    + g.optString("name", "礼物") + "\n"
-                    + g.optString("countLabel", on ? "已点亮" : "未点亮"));
+                    + giftName + "\n" + state);
+            tile.setContentDescription(giftName + "，" + state);
             tile.setGravity(android.view.Gravity.CENTER);
             tile.setMaxLines(3);
             tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -446,11 +470,11 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             tile.setTextSize(12);
             tile.setLineSpacing(0, 1.05f);
             tile.setPadding(dp(4), dp(7), dp(4), dp(7));
-            tile.setMinHeight(dp(62));
+            tile.setMinHeight(dp(66));
             tile.setBackgroundResource(on ? R.drawable.bg_badge_gold : R.drawable.bg_pill_purple);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            lp.setMargins(0, 0, i % 4 == 3 ? 0 : dp(6), dp(6));
-            giftRow.addView(tile, lp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(82), -2);
+            lp.rightMargin = dp(6);
+            gifts.addView(tile, lp);
         }
         ((TextView) findViewById(R.id.profileGiftCount)).setText(lit + " / " + total + " 已点亮");
     }
