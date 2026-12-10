@@ -33,6 +33,8 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     private boolean waitingProfileEditor;
     private String waitingReportId = "";
     private String waitingBlockId = "";
+    private String waitingRelationshipId = "";
+    private String waitingRelationshipAction = "";
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -56,6 +58,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         findViewById(R.id.profileCpAction).setOnClickListener(v -> relationshipAction("cp"));
         findViewById(R.id.profileBrotherAction).setOnClickListener(v -> relationshipAction("brother"));
         findViewById(R.id.profileRingAction).setOnClickListener(v -> requestRingInventory());
+        findViewById(R.id.profileRelationshipReject).setOnClickListener(v -> confirmRejectRelationship());
         findViewById(R.id.profileWeddingAction).setOnClickListener(v -> openWeddingCenter());
         findViewById(R.id.profileHero).setOnClickListener(v -> requestProfile());
         renderPreview();
@@ -256,15 +259,23 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         TextView cp = findViewById(R.id.profileCpAction);
         TextView brother = findViewById(R.id.profileBrotherAction);
         TextView ring = findViewById(R.id.profileRingAction);
+        LinearLayout actions = findViewById(R.id.profileRelationshipActions);
+        TextView reject = findViewById(R.id.profileRelationshipReject);
         TextView wedding = findViewById(R.id.profileWeddingAction);
         boolean self = isSelfProfile();
-        cp.setVisibility(self ? View.GONE : View.VISIBLE);
-        brother.setVisibility(self ? View.GONE : View.VISIBLE);
-        ring.setVisibility(self ? View.GONE : View.VISIBLE);
+        cp.setVisibility(View.GONE);
+        brother.setVisibility(View.GONE);
+        ring.setVisibility(View.GONE);
+        actions.setVisibility(View.GONE);
+        reject.setVisibility(View.GONE);
         wedding.setVisibility(View.GONE);
+        setRelationshipActionWidth(cp, false);
+        setRelationshipActionWidth(brother, false);
+        setRelationshipActionWidth(ring, false);
+        if (self) { text.setText("这是你自己的公开资料"); next.setText(""); return; }
         if (rel == null) { text.setText("还没有互动，从关注开始认识"); next.setText(""); return; }
         JSONObject intimacy = rel.optJSONObject("intimacy");
-        if (intimacy == null) { text.setText("这是你自己的公开资料"); next.setText(""); return; }
+        if (intimacy == null) { text.setText("关系资料暂不可用"); next.setText(""); return; }
         String degree = intimacy.optString("degreeName", "陌生");
         int score = intimacy.optInt("score", 0);
         String social = rel.optBoolean("friend") ? "好友"
@@ -281,7 +292,6 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         boolean blocked = rel.optBoolean("blocked") || rel.optBoolean("blockedBy");
         if (blocked) {
             relationship.setText("关系资产暂不可操作");
-            cp.setEnabled(false); brother.setEnabled(false); ring.setEnabled(false);
             return;
         }
         if (bond != null) {
@@ -290,10 +300,12 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             if (br != null) line += " · " + br.optString("name", "戒指") + " " + br.optString("grade", "C");
             else line += " · 还没有绑定戒指";
             relationship.setText(line);
-            cp.setText("cp".equals(bond.optString("type")) ? "CP 已建立" : "申请 CP");
-            brother.setText("brother".equals(bond.optString("type")) ? "兄弟已建立" : "兄弟关系");
-            cp.setEnabled(false); brother.setEnabled(false); ring.setEnabled(true);
+            ring.setVisibility(View.VISIBLE);
             ring.setText(br == null ? "绑定戒指" : "查看戒指");
+            ring.setEnabled(waitingRelationshipId.isEmpty());
+            ring.setTextColor(getColor(waitingRelationshipId.isEmpty() ? R.color.gold : R.color.faint));
+            setRelationshipActionWidth(ring, true);
+            actions.setVisibility(View.VISIBLE);
             if (!self && "cp".equals(bond.optString("type"))) {
                 wedding.setVisibility(View.VISIBLE);
                 wedding.setText("婚礼计划 · 与 " + name);
@@ -302,20 +314,95 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         }
         if (pending != null) {
             boolean forMe = pending.optBoolean("forMe");
+            String type = pending.optString("type");
             relationship.setText(forMe ? "收到一份 " + pending.optString("typeName", "关系") + " 邀请" : "关系邀请已发出，等待对方确认");
-            cp.setText(forMe && "cp".equals(pending.optString("type")) ? "同意 CP" : "申请 CP");
-            brother.setText(forMe && "brother".equals(pending.optString("type")) ? "同意兄弟" : "兄弟关系");
-            cp.setEnabled(forMe && "cp".equals(pending.optString("type")));
-            brother.setEnabled(forMe && "brother".equals(pending.optString("type")));
-            ring.setEnabled(false);
+            if (forMe && "cp".equals(type)) {
+                cp.setText("同意 CP");
+                cp.setVisibility(View.VISIBLE);
+                cp.setEnabled(waitingRelationshipId.isEmpty());
+                cp.setTextColor(getColor(waitingRelationshipId.isEmpty() ? R.color.green : R.color.faint));
+                setRelationshipActionWidth(cp, true);
+                actions.setVisibility(View.VISIBLE);
+                reject.setVisibility(View.VISIBLE);
+                reject.setEnabled(waitingRelationshipId.isEmpty());
+                reject.setTextColor(getColor(waitingRelationshipId.isEmpty() ? R.color.pink : R.color.faint));
+            } else if (forMe && "brother".equals(type)) {
+                brother.setText("同意兄弟");
+                brother.setVisibility(View.VISIBLE);
+                brother.setEnabled(waitingRelationshipId.isEmpty());
+                brother.setTextColor(getColor(waitingRelationshipId.isEmpty() ? R.color.green : R.color.faint));
+                setRelationshipActionWidth(brother, true);
+                actions.setVisibility(View.VISIBLE);
+                reject.setVisibility(View.VISIBLE);
+                reject.setEnabled(waitingRelationshipId.isEmpty());
+                reject.setTextColor(getColor(waitingRelationshipId.isEmpty() ? R.color.pink : R.color.faint));
+            }
             return;
         }
         boolean canCp = rv != null && rv.optBoolean("canApplyCp");
         boolean canBrother = rv != null && rv.optBoolean("canApplyBrother");
         relationship.setText(canCp ? "互关且亲密值已达 CP 门槛" : "关系申请需要互关，并按真实互动积累亲密值");
-        cp.setEnabled(canCp);
-        brother.setEnabled(canBrother);
-        ring.setEnabled(false);
+        cp.setVisibility(View.VISIBLE);
+        brother.setVisibility(View.VISIBLE);
+        cp.setEnabled(canCp && waitingRelationshipId.isEmpty());
+        brother.setEnabled(canBrother && waitingRelationshipId.isEmpty());
+        cp.setTextColor(getColor(canCp && waitingRelationshipId.isEmpty() ? R.color.green : R.color.faint));
+        brother.setTextColor(getColor(canBrother && waitingRelationshipId.isEmpty() ? R.color.txt : R.color.faint));
+        actions.setVisibility(View.VISIBLE);
+    }
+
+    private void setRelationshipActionWidth(TextView action, boolean fullWidth) {
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) action.getLayoutParams();
+        params.width = fullWidth ? LinearLayout.LayoutParams.MATCH_PARENT : 0;
+        params.weight = fullWidth ? 0f : 1f;
+        int margin = fullWidth || action.getId() == R.id.profileCpAction ? 0 : dp(7);
+        params.leftMargin = margin;
+        params.setMarginStart(margin);
+        action.setLayoutParams(params);
+    }
+
+    private void confirmRejectRelationship() {
+        if (latest == null || !hasTarget()) { toast("关系资料尚未同步"); return; }
+        JSONObject relation = latest.optJSONObject("relation");
+        JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
+        JSONObject pending = rv == null ? null : rv.optJSONObject("pending");
+        if (pending == null || !pending.optBoolean("forMe")) {
+            toast("这份邀请已失效，请刷新资料");
+            requestProfile();
+            return;
+        }
+        if (!waitingRelationshipId.isEmpty()) { toast("关系操作正在提交"); return; }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("拒绝关系邀请")
+                .setMessage("拒绝后不会建立这段关系，对方会收到状态更新。")
+                .setNegativeButton("再看看", null)
+                .setPositiveButton("拒绝邀请", (d, which) -> rejectRelationship())
+                .create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
+    }
+
+    private void rejectRelationship() {
+        if (latest == null || !hasTarget() || !waitingRelationshipId.isEmpty()) return;
+        JSONObject relation = latest.optJSONObject("relation");
+        JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
+        JSONObject pending = rv == null ? null : rv.optJSONObject("pending");
+        if (pending == null || !pending.optBoolean("forMe")) {
+            toast("邀请状态已变化，请刷新资料");
+            requestProfile();
+            return;
+        }
+        String requestId = "rel_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            JSONObject request = new JSONObject();
+            request.put("t", "relationship_reject");
+            if (!publicId.isEmpty()) request.put("publicId", publicId); else request.put("uid", uid);
+            request.put("requestId", requestId);
+            if (!Net.get().send(request)) { toast("服务器未连接，邀请未拒绝"); return; }
+            waitingRelationshipId = requestId;
+            waitingRelationshipAction = "reject";
+            renderRelation(relation);
+            expireRelationshipRequest(requestId);
+        } catch (Exception ignored) { toast("拒绝邀请未能提交，请重试"); }
     }
 
     private void openWeddingCenter() {
@@ -329,13 +416,16 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
 
     private void relationshipAction(String type) {
         if (latest == null || !hasTarget()) return;
+        if (!waitingRelationshipId.isEmpty()) { toast("关系操作正在提交"); return; }
         JSONObject relation = latest.optJSONObject("relation");
         JSONObject rv = relation == null ? null : relation.optJSONObject("relationship");
         JSONObject pending = rv == null ? null : rv.optJSONObject("pending");
         try {
             JSONObject o = new JSONObject();
+            String action;
             if (pending != null && pending.optBoolean("forMe") && type.equals(pending.optString("type"))) {
                 o.put("t", "relationship_accept");
+                action = "accept";
                 String fromPublicId = pending.optString("fromPublicId", "");
                 if (!fromPublicId.isEmpty()) o.put("publicId", fromPublicId);
                 else o.put("uid", pending.optString("from", uid)); // 兼容旧版服务端
@@ -343,12 +433,28 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                 boolean can = rv != null && rv.optBoolean("canApply" + ("cp".equals(type) ? "Cp" : "Brother"));
                 if (!can) { toast("先互相关注并继续互动，关系条件还未满足"); return; }
                 o.put("t", "relationship_apply");
+                action = "apply";
                 if (!publicId.isEmpty()) o.put("publicId", publicId); else o.put("uid", uid);
                 o.put("type", type);
             }
-            o.put("requestId", "rel_" + UUID.randomUUID().toString().replace("-", ""));
-            Net.get().send(o);
-        } catch (Exception ignored) { }
+            String requestId = "rel_" + UUID.randomUUID().toString().replace("-", "");
+            o.put("requestId", requestId);
+            if (!Net.get().send(o)) { toast("服务器未连接，关系操作未提交"); return; }
+            waitingRelationshipId = requestId;
+            waitingRelationshipAction = action;
+            renderRelation(relation);
+            expireRelationshipRequest(requestId);
+        } catch (Exception ignored) { toast("关系操作未能提交，请重试"); }
+    }
+
+    private void expireRelationshipRequest(String requestId) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!requestId.equals(waitingRelationshipId)) return;
+            waitingRelationshipId = "";
+            waitingRelationshipAction = "";
+            toast("服务器暂未确认关系操作，稍后可重试");
+            requestProfile();
+        }, 15000L);
     }
 
     private void requestRingInventory() {
@@ -607,7 +713,17 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             return;
         }
         if ("relationship_apply_ok".equals(t) || "relationship_accept_ok".equals(t)
-                || "relationship_reject_ok".equals(t)) { toast("关系状态已更新"); requestProfile(); return; }
+                || "relationship_reject_ok".equals(t)) {
+            if (!waitingRelationshipId.isEmpty() && waitingRelationshipId.equals(m.optString("requestId"))) {
+                String action = waitingRelationshipAction;
+                waitingRelationshipId = "";
+                waitingRelationshipAction = "";
+                toast("reject".equals(action) ? "已拒绝关系邀请"
+                        : "accept".equals(action) ? "已接受关系邀请" : "关系邀请已发送");
+                requestProfile();
+            }
+            return;
+        }
         if ("ring_inventory".equals(t)) { showRingPicker(m); return; }
         if ("ring_buy_ok".equals(t)) { toast("戒指已加入库存"); requestRingInventory(); return; }
         if ("ring_bind_ok".equals(t)) { toast("戒指已绑定，进入相邻麦位即可展示"); requestProfile(); return; }
@@ -630,10 +746,17 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                 toast(m.optString("msg", "操作未能完成"));
                 return;
             }
+            if (!waitingRelationshipId.isEmpty() && waitingRelationshipId.equals(requestId)) {
+                waitingRelationshipId = "";
+                waitingRelationshipAction = "";
+                toast(m.optString("msg", "关系操作未能完成"));
+                requestProfile();
+                return;
+            }
         }
         if ("err".equals(t) && ("blocked".equals(m.optString("code")) || m.has("msg"))) {
             String msg = m.optString("msg", "操作失败");
-            if (msg.contains("关注") || msg.contains("拉黑") || msg.contains("联系")) toast(msg);
+            if (msg.contains("关注") || msg.contains("拉黑") || msg.contains("联系") || msg.contains("关系")) toast(msg);
         }
     }
 

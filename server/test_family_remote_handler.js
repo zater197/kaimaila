@@ -139,17 +139,58 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const relationBPublicId = PublicId.publicIdOf(store, relationB);
     handler(ws, session, { t: 'relationship_apply', publicId: relationBPublicId, type: 'cp', requestId: 'relationship_remote_001' });
     await sleep(30);
-    assert.ok(messages.some(x => x.t === 'relationship_apply_ok'), '关系申请协议进入远端原子入口并回包');
+    assert.ok(messages.some(x => x.t === 'relationship_apply_ok' && x.requestId === 'relationship_remote_001'), '关系申请协议进入远端原子入口并回带请求号');
     assert.ok(relationshipInput && relationshipInput.requestKey === 'relationship_remote_001'
       && relationshipInput.targetPublicId === relationBPublicId, '关系事务只接收公开目标编号和服务端计划');
+    const inviteNotice = store.notificationsFor(relationB, 50).find(x => x.kind === 'relationship_apply');
+    assert.ok(inviteNotice && inviteNotice.fromPublicId === PublicId.publicIdOf(store, relationA)
+      && inviteNotice.fromName === '远端关系甲' && !Object.prototype.hasOwnProperty.call(inviteNotice, 'from'),
+    '邀请通知含可供客户端直达资料页的公开身份，不暴露内部 UID');
     session.id = relationB; session.name = '远端关系乙';
     const relationAPublicId = PublicId.publicIdOf(store, relationA);
     handler(ws, session, { t: 'relationship_accept', publicId: relationAPublicId, requestId: 'relationship_remote_002' });
     await sleep(30);
-    assert.ok(messages.some(x => x.t === 'relationship_accept_ok'), '关系接受协议进入远端原子入口并回包');
+    assert.ok(messages.some(x => x.t === 'relationship_accept_ok' && x.requestId === 'relationship_remote_002'), '关系接受协议进入远端原子入口并回带请求号');
     assert.ok(Platform.relationshipView(relationA, relationB).bond
       && Platform.relationshipView(relationA, relationB).bond.status === 'active', '关系事务结果回写当前读模型');
-    console.log('结果: 19/19');
+
+    const rejectA = 'familyRemoteRejectA', rejectB = 'familyRemoteRejectB';
+    store.touchUser(rejectA, '拒绝路径甲'); store.touchUser(rejectB, '拒绝路径乙');
+    Platform.profile(rejectA); Platform.profile(rejectB);
+    store.follow(rejectA, rejectB); store.follow(rejectB, rejectA);
+    Platform.addIntimacy(rejectA, rejectB, 520, 'gift');
+    session.id = rejectA; session.name = '拒绝路径甲';
+    const rejectBPublicId = PublicId.publicIdOf(store, rejectB);
+    handler(ws, session, { t: 'relationship_apply', publicId: rejectBPublicId, type: 'cp', requestId: 'relationship_reject_apply_001' });
+    await sleep(30);
+    session.id = rejectB; session.name = '拒绝路径乙';
+    const rejectAPublicId = PublicId.publicIdOf(store, rejectA);
+    handler(ws, session, { t: 'relationship_reject', publicId: rejectAPublicId, requestId: 'relationship_reject_002' });
+    await sleep(30);
+    const rejected = messages.find(x => x.t === 'relationship_reject_ok' && x.requestId === 'relationship_reject_002');
+    assert.ok(rejected, '拒绝邀请成功回包带回原请求号');
+    assert.ok(relationshipInput && relationshipInput.action === 'reject'
+      && relationshipInput.requestKey === 'relationship_reject_002'
+      && relationshipInput.targetPublicId === rejectAPublicId, '拒绝只将服务端验证后的关系计划送入原子事务');
+    assert.ok(!Platform.relationshipView(rejectA, rejectB).bond, '拒绝后关系待办从服务端投影移除');
+    handler(ws, session, { t: 'relationship_reject', publicId: rejectAPublicId, requestId: 'relationship_reject_stale_003' });
+    await sleep(20);
+    assert.ok(messages.some(x => x.t === 'err' && x.requestId === 'relationship_reject_stale_003'
+      && x.msg === '没有收到这段关系邀请'), '过期邀请拒绝返回带请求号的明确错误');
+
+    const localA = 'familyLocalRejectA', localB = 'familyLocalRejectB';
+    store.touchUser(localA, '本地拒绝甲'); store.touchUser(localB, '本地拒绝乙');
+    Platform.profile(localA); Platform.profile(localB);
+    store.follow(localA, localB); store.follow(localB, localA);
+    Platform.addIntimacy(localA, localB, 520, 'gift');
+    assert.ok(Platform.relationshipApplication(localA, localB, 'cp').ok, '本地关系申请建立待处理邀请');
+    const wrongDirection = Platform.relationshipReject(localA, localB);
+    assert.ok(wrongDirection.err && Platform.relationshipView(localA, localB).pending,
+      '非邀请接收方不能移除待处理关系');
+    const localReject = Platform.relationshipReject(localB, localA);
+    assert.ok(localReject.ok && !Platform.relationshipView(localA, localB).pending,
+      '本地模式只有邀请接收方能拒绝，并清除待处理状态');
+    console.log('结果: 28/28');
   } finally {
     persistence.remoteAuthoritative = originalRemote;
     persistence.atomicFamilySign = originalSign;

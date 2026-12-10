@@ -803,7 +803,7 @@ function relationshipAccept(target, requester) {
 function relationshipReject(target, requester) {
   const a = String(target || ''), b = String(requester || ''), k = key2(a, b);
   const bond = bondOf(a, b);
-  if (!bond || bond.status !== 'pending' || bond.target !== a) return { err: '没有收到这段关系邀请' };
+  if (!bond || bond.status !== 'pending' || bond.target !== a || bond.requester !== b) return { err: '没有收到这段关系邀请' };
   delete P().bonds[k];
   store.saveSoon();
   return { ok: true, view: relationshipView(a, b) };
@@ -3578,8 +3578,13 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       case 'relationship_apply': {
         const uid = targetUser(), type = String(m.type || ''), requestKey = m.requestId || m.clientOrderId;
         const finish = r => {
-          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_apply_ok', publicId: PublicId.publicIdOf(store, uid), type, ...r });
-          if (r.ok) store.notify(uid, 'relationship_apply', { fromPublicId: PublicId.publicIdOf(store, s.id), type, at: Date.now() });
+          send(r.err ? { t: 'err', requestId: requestKey, msg: r.err } : { t: 'relationship_apply_ok', publicId: PublicId.publicIdOf(store, uid), type, ...r, requestId: requestKey });
+          if (r.ok) {
+            store.notify(uid, 'relationship_apply', {
+              fromPublicId: PublicId.publicIdOf(store, s.id), fromName: s.name || '玩家',
+              type, at: Date.now(),
+            });
+          }
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {
           const work = () => relationshipActionRemote(s.id, uid, 'apply', type, requestKey).then(finish)
@@ -3591,7 +3596,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       case 'relationship_accept': {
         const uid = targetUser(), requestKey = m.requestId || m.clientOrderId;
         const finish = r => {
-          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_accept_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+          send(r.err ? { t: 'err', requestId: requestKey, msg: r.err } : { t: 'relationship_accept_ok', publicId: PublicId.publicIdOf(store, uid), ...r, requestId: requestKey });
           if (r.ok) store.notify(uid, 'relationship_accept', { fromPublicId: PublicId.publicIdOf(store, s.id), type: r.type, at: Date.now() });
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {
@@ -3604,7 +3609,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
       case 'relationship_reject': {
         const uid = targetUser(), requestKey = m.requestId || m.clientOrderId;
         const finish = r => {
-          send(r.err ? { t: 'err', msg: r.err } : { t: 'relationship_reject_ok', publicId: PublicId.publicIdOf(store, uid), ...r });
+          send(r.err ? { t: 'err', requestId: requestKey, msg: r.err } : { t: 'relationship_reject_ok', publicId: PublicId.publicIdOf(store, uid), ...r, requestId: requestKey });
           if (r.ok) store.notify(uid, 'relationship_reject', { fromPublicId: PublicId.publicIdOf(store, s.id), type: r.type, at: Date.now() });
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicRelationshipAction === 'function') {

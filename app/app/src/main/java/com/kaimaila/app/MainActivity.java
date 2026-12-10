@@ -650,14 +650,18 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         StringBuilder body = new StringBuilder();
         boolean weddingNotice = false;
         boolean auctionNotice = false;
+        JSONObject relationshipInvite = null;
         for (int i = 0; i < notificationItems.length() && i < 20; i++) {
             JSONObject n = notificationItems.optJSONObject(i);
             if (n == null) continue;
             String who = n.optString("fromName", "有人");
+            String kind = n.optString("kind", "");
+            String relationType = n.optString("type", "");
             String line = "system".equals(n.optString("kind")) ? n.optString("title", "系统通知")
                     : "follow".equals(n.optString("kind")) ? who + " 关注了你"
                     : "moment_like".equals(n.optString("kind")) ? who + " 点赞了你的动态"
                     : "moment_comment".equals(n.optString("kind")) ? who + " 评论了你的动态"
+                    : "relationship_apply".equals(kind) ? who + " 邀请你建立" + ("cp".equals(relationType) ? "CP" : "兄弟") + "关系"
                     : n.optString("kind", "").startsWith("wedding_") ? "💍 婚礼计划有新的进展"
                     : n.optString("kind", "").startsWith("auction_") ? "◇ 关系拍卖有新的出价或关系邀请"
                     : "appeal_created".equals(n.optString("kind")) ? "申诉已提交，等待平台复核"
@@ -667,11 +671,21 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
                     : "收到一条通知";
             if (n.optString("kind", "").startsWith("wedding_")) weddingNotice = true;
             if (n.optString("kind", "").startsWith("auction_")) auctionNotice = true;
+            if (relationshipInvite == null && "relationship_apply".equals(kind)
+                    && !n.optString("fromPublicId", "").isEmpty()) relationshipInvite = n;
             body.append("• ").append(line).append('\n');
         }
         if (body.length() == 0) body.append("暂时没有通知");
         AlertDialog.Builder noticeDialog = new AlertDialog.Builder(this).setTitle("通知中心").setMessage(body.toString());
-        if (auctionNotice) noticeDialog.setNeutralButton("查看关系拍卖", (d, w) -> openRelationAuctionCenter());
+        if (relationshipInvite != null) {
+            JSONObject invite = relationshipInvite;
+            noticeDialog.setNeutralButton("处理关系邀请", (d, w) -> {
+                JSONObject read = new JSONObject();
+                try { read.put("id", invite.optString("id", "")); } catch (Exception ignored) { }
+                send("notifications_read", read);
+                openUserProfile(invite);
+            });
+        } else if (auctionNotice) noticeDialog.setNeutralButton("查看关系拍卖", (d, w) -> openRelationAuctionCenter());
         else if (weddingNotice) noticeDialog.setNeutralButton("查看婚礼", (d, w) -> openWeddingCenter());
         noticeDialog
                 .setPositiveButton("知道了", (d, w) -> send("notifications_read", null)).show();
@@ -756,7 +770,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         if (u == null) return;
         Intent it = new Intent(this, UserProfileActivity.class);
         it.putExtra("id", u.optString("id"));
-        it.putExtra("publicId", u.optString("publicId"));
+        it.putExtra("publicId", u.optString("publicId", u.optString("fromPublicId")));
         it.putExtra("name", u.optString("name", u.optString("fromName", "玩家")));
         it.putExtra("avatar", u.optString("avatar", u.optString("fromAvatar", "")));
         startActivity(it);
