@@ -22,7 +22,7 @@
 
         <TextView android:id="@+id/tvResult" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge"
-            android:text="点击卡片下方按钮完成操作，所有数值由服务器实时结算" android:textColor="@color/txt2"
+            android:text="" android:visibility="gone" android:textColor="@color/txt2"
             android:textSize="12sp" android:gravity="center" android:background="@drawable/dm_card"
             android:padding="10dp" />
 

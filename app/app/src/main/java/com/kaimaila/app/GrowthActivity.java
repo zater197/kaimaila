@@ -161,7 +161,10 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
     }
 
     private void result(String s) {
-        if (tvResult != null) tvResult.setText(s);
+        if (tvResult != null) {
+            tvResult.setText(s);
+            tvResult.setVisibility(s == null || s.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        }
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
@@ -289,6 +292,28 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
     private void renderMissions() {
         if (gvMissionList == null) return;
         gvMissionList.removeAllViews();
+        if (pm.missions == null || pm.missions.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText(pm.homeLoaded ? "今日暂无任务" : "正在同步任务…");
+            empty.setTextColor(getResources().getColor(R.color.faint));
+            empty.setTextSize(12);
+            empty.setPadding(0, 8, 0, 8);
+            gvMissionList.addView(empty);
+            TextView retry = new TextView(this);
+            retry.setText(pm.homeLoaded ? "刷新任务" : "重试");
+            retry.setTextColor(getResources().getColor(R.color.green));
+            retry.setTextSize(12);
+            retry.setGravity(android.view.Gravity.CENTER);
+            retry.setPadding(14, 9, 14, 9);
+            retry.setBackgroundResource(R.drawable.dm_green_outline);
+            retry.setOnClickListener(v -> {
+                pm.homeLoaded = false;
+                renderMissions();
+                pm.refresh();
+            });
+            gvMissionList.addView(retry);
+            return;
+        }
         for (int i = 0; i < pm.missions.length(); i++) {
             JSONObject m = pm.missions.optJSONObject(i);
             if (m == null) continue;
@@ -296,6 +321,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
             int prog = m.optInt("progress"), target = m.optInt("target", 1);
             boolean done = m.optBoolean("done"), claimed = m.optBoolean("claimed");
             android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
             row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.setPadding(0, 10, 0, 10);
@@ -331,8 +359,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                     btn.setOnClickListener(v -> toastGo(action));
                 }
             }
-            gvMissionList.addView(label);
-            gvMissionList.addView(btn);
+            row.addView(label);
+            row.addView(btn);
+            gvMissionList.addView(row);
         }
     }
 
@@ -453,6 +482,14 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         pm.onMessage(m); // 先让数据层刷新缓存与资产
         String t = m.optString("t");
         switch (t) {
+            case "platform_home": {
+                String status = tvResult == null ? "" : tvResult.getText().toString();
+                if (status.startsWith("网络异常：") || status.startsWith("连接断开")) {
+                    tvResult.setText("");
+                    tvResult.setVisibility(android.view.View.GONE);
+                }
+                break;
+            }
             case "sign_ok":
                 result("签到成功 · 连续 " + m.optInt("streak") + " 天（限时钻 " + m.optInt("reward") + "）"); break;
             case "mission_claim_ok":

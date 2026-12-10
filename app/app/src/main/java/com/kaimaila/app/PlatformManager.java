@@ -16,6 +16,7 @@ public final class PlatformManager {
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public JSONObject profile = new JSONObject();       // 我的身份资产
+    public boolean homeLoaded = false;                   // 至少收到一次服务端权威主页快照
     public JSONObject roomLevel = new JSONObject();     // 当前房间等级
     public JSONObject fans = new JSONObject();          // 我的粉丝团数据
     public JSONObject intimacy = new JSONObject();      // 最近查询的亲密值
@@ -98,11 +99,12 @@ public final class PlatformManager {
         try {
             switch (t) {
                 case "platform_home": {
+                    homeLoaded = true;
                     JSONObject p = m.optJSONObject("profile"); if (p != null) profile = p;
                     JSONObject r = m.optJSONObject("room"); if (r != null) roomLevel = r;
                     JSONObject f = m.optJSONObject("fans"); if (f != null) fans = f;
                     JSONArray g = m.optJSONArray("guards"); if (g != null) guards = g;
-                    JSONArray ms = m.optJSONArray("missions"); if (ms != null) missions = ms;
+                    JSONArray ms = m.optJSONArray("missions"); missions = ms == null ? new JSONArray() : ms;
                     JSONObject c = m.optJSONObject("chest"); if (c != null) chest = c;
                     JSONObject fy = m.optJSONObject("family"); if (fy != null) family = fy;
                     tomorrowReward = m.optInt("tomorrowReward", 0);
