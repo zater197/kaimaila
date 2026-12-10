@@ -213,6 +213,25 @@ const fake = {
     '每日免费券发放进入钱包事务和流水');
   ok(claimReplay.ok && claimReplay.duplicate && accounts.get('uA').free_gift_tickets === 4,
     '免费券领取按用户/日期幂等，不会重复发放');
+  projectionPayload = { platform: { profiles: { uA: {
+    sign: { cards: 2, reSigns: [], streak: 1, total: 4 },
+  } } } };
+  const resignProfile = JSON.parse(JSON.stringify(projectionPayload.platform.profiles.uA));
+  const resignNext = JSON.parse(JSON.stringify(resignProfile));
+  resignNext.sign.cards -= 1; resignNext.sign.reSigns.push(3);
+  resignNext.sign.streak = 3; resignNext.sign.total += 1;
+  const resignWalletBefore = JSON.stringify(accounts.get('uA'));
+  const resign = await atomicAdapter.atomicDailyReward({ uid: 'uA', publicId: '100001',
+    requestKey: 'sign-resign-001', operation: 'resign', expectedProfile: resignProfile,
+    nextProfile: resignNext, reward: { diamonds: 0 }, at: Date.now(),
+    response: { ok: true, cards: 1, streak: 3, total: 5 } });
+  const resignReplay = await atomicAdapter.atomicDailyReward({ uid: 'uA', publicId: '100001',
+    requestKey: 'sign-resign-001', operation: 'resign', expectedProfile: resignProfile,
+    nextProfile: resignNext, reward: { diamonds: 0 }, at: Date.now(),
+    response: { ok: true, cards: 1, streak: 3, total: 5 } });
+  ok(resign.ok && !resign.duplicate && resign.profile.sign.cards === 1
+    && resignReplay.ok && resignReplay.duplicate && JSON.stringify(accounts.get('uA')) === resignWalletBefore,
+    '补签档案变更与请求幂等原子提交且不伪造钱包流水');
   const ring = await atomicAdapter.atomicRingBuy({ uid: 'uA', publicId: '100001', requestKey: 'ring-buy-001',
     skuId: 'ring_shop_moon', name: '月光银戒', grade: 'C', price: 20, durationDays: 30,
     expiresAt: Date.now() + 30 * 86400000 });

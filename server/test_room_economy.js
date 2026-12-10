@@ -23,9 +23,15 @@ Platform.addRoomExp(room, 3000);
 ok(Platform.roomLevelView(room).benefits.canRocket === true, '房间3级解锁火箭');
 const rocket = Platform.roomGiftEvent(room, 'roomGift', 'roomHost', 999, 'rocket');
 ok(rocket && rocket.packet && rocket.packet.total > 0, '火箭创建限时红包');
+const beforePacket = Gift.view('roomFan').expirable;
 const opened = Platform.redPacketOpen('roomFan', rocket.packet.id, room);
-ok(opened.ok && opened.amount > 0, '红包由服务端发放限时钻');
-ok(Platform.redPacketOpen('roomFan', rocket.packet.id, room).err === '你已经抢过这个红包了', '同一用户不能重复抢红包');
+ok(opened.ok && opened.amount > 0 && Gift.view('roomFan').expirable === beforePacket + opened.amount,
+  '红包状态、限时钻和账本原子提交');
+const packetReplay = Platform.redPacketOpen('roomFan', rocket.packet.id, room);
+ok(packetReplay.ok && packetReplay.duplicate && Gift.view('roomFan').expirable === beforePacket + opened.amount,
+  '红包相同请求重放不重复发奖');
+ok(require('./store').state.platform.walletLedger.some(x => x.uid === 'roomFan'
+  && x.kind === 'room_red_packet_open' && x.reference.includes(rocket.packet.id)), '红包奖励写入可核对账本');
 ok(Platform.roomRedPacketsView(room).length === 1, '活动红包仍可查询且不泄露领取明细');
 
 console.log(`房间经营闭环：${pass}/${pass + fail}`);

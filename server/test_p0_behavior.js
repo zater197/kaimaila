@@ -3,7 +3,7 @@
  * 覆盖：签到宝箱、粉丝团空房间拒绝、师徒防刷、称号字段、补签累计、限时钻桶。
  */
 'use strict';
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-p0-behavior.json');
+process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-p0-behavior-' + process.pid + '.json');
 process.env.KM_CLOUD = '0';
 const P = require('./platform');
 const Gift = require('./gift');
@@ -32,7 +32,9 @@ const before = Gift.walletOf('p0Chest').expirable || 0;
 const got = P.chestClaim('p0Chest', 'small');
 ok(got.ok && got.reward === 60, '宝箱真实领取成功');
 ok(Gift.walletOf('p0Chest').expirable === before + 60, '宝箱奖励进限时钻桶');
-ok(P.chestClaim('p0Chest', 'small').err === '该宝箱已经领取过了', '宝箱幂等');
+const replay = P.chestClaim('p0Chest', 'small');
+ok(replay.ok && replay.duplicate && Gift.walletOf('p0Chest').expirable === before + 60,
+  '宝箱重放幂等且不重复发奖');
 
 // 2. 粉丝团：无房间必须拒绝，不能写 fans['']
 ok(P.fansJoin('', 'p0Chest', '粉丝').err === '请先进入房间再加入粉丝团', '空房间不能加粉丝团');

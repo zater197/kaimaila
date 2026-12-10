@@ -1841,7 +1841,7 @@ function create(pool, options = {}) {
    * 每日奖励的应用级原子流程：档案、限时钻、流水、幂等和 outbox 一次提交。
    * 平台层只提交服务端生成的 nextProfile 和奖励额度，客户端不能决定数值。
    */
-  // 签到、每日任务和签到宝箱：档案状态、限时钻、流水、幂等和 outbox 一次提交。
+  // 签到、补签、每日任务和签到宝箱：档案状态、限时钻、流水、幂等和 outbox 一次提交。
   // 平台层先根据服务端当前投影生成 nextProfile；事务在锁内校验 expectedProfile，
   // 防止并发请求重复领奖或覆盖另一条已经提交的状态。
   async function atomicDailyReward(input = {}) {
@@ -1860,15 +1860,17 @@ function create(pool, options = {}) {
     const diamonds = integer(reward.diamonds, 0);
     const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
     if (!uid || !publicId || !requestKey || !nextProfile
-      || !['sign', 'mission', 'chest', 'companion'].includes(operation)
+      || !['sign', 'mission', 'chest', 'companion', 'resign'].includes(operation)
       || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)
-      || diamonds <= 0 || diamonds > 1000000) {
+      || (operation === 'resign' ? diamonds !== 0 : diamonds <= 0) || diamonds > 1000000) {
       return { ok: false, err: '每日奖励事务参数无效' };
     }
     const digest = value => hash(JSON.stringify(clone(value) || {}), 64);
-    const scope = operation === 'companion' ? 'companion_reward' : 'daily_reward';
+    const scope = operation === 'companion' ? 'companion_reward'
+      : operation === 'resign' ? 'sign_resign' : 'daily_reward';
     const idempotencyKey = `${scope}:${operation}:${requestKey}`;
-    const eventType = operation === 'companion' ? 'companion_rewarded' : 'daily_rewarded';
+    const eventType = operation === 'companion' ? 'companion_rewarded'
+      : operation === 'resign' ? 'sign_resigned' : 'daily_rewarded';
     const eventRef = `${scope}:${uid}:${requestKey}`;
     const metadata = source.metadata && typeof source.metadata === 'object' ? clone(source.metadata) : {};
     const familyId = text(source.familyId, 128);
@@ -1914,7 +1916,9 @@ function create(pool, options = {}) {
         return { ok: false, err: '联盟任务状态已变化，请刷新后重试' };
       }
       const current = walletViewRow(wallet);
-      const nextExpireAt = current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000;
+      const nextExpireAt = diamonds > 0
+        ? (current.expireAt > at ? current.expireAt : at + 60 * 24 * 3600 * 1000)
+        : current.expireAt;
       const nextWallet = {
         ...wallet,
         diamonds: current.diamonds,
@@ -1945,21 +1949,23 @@ function create(pool, options = {}) {
         .forEach(key => delete nextProfile.dailyRewardRequests[key]);
       payload.platform.profiles[uid] = nextProfile;
       if (familyId) payload.platform.familyTasks[familyId] = nextFamilyState;
-      await saveWallet(client, uid, nextWallet);
-      const txId = 'tx_' + hash(idempotencyKey);
-      const reference = `${idempotencyKey}:expirable`;
-      await client.query(
-        `INSERT INTO km_wallet_transactions
-           (tx_id, idempotency_key, kind, source, status, occurred_at)
-         VALUES ($1, $2, '${operation === 'companion' ? 'companion_reward' : 'daily_reward'}', 'platform', 'posted', to_timestamp($3 / 1000.0))
-         ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
-      await client.query(
-        `INSERT INTO km_wallet_entries
-           (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
-         VALUES ($1, $2, $3, 'expirable', $4, $5, $6::jsonb, to_timestamp($7 / 1000.0))
-         ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
-        ['wl_' + hash(reference), txId, uid, diamonds, reference,
-          JSON.stringify({ operation, requestKey, at, ...metadata }), at]);
+      if (diamonds > 0) {
+        await saveWallet(client, uid, nextWallet);
+        const txId = 'tx_' + hash(idempotencyKey);
+        const reference = `${idempotencyKey}:expirable`;
+        await client.query(
+          `INSERT INTO km_wallet_transactions
+             (tx_id, idempotency_key, kind, source, status, occurred_at)
+           VALUES ($1, $2, '${operation === 'companion' ? 'companion_reward' : 'daily_reward'}', 'platform', 'posted', to_timestamp($3 / 1000.0))
+           ON CONFLICT (tx_id) DO NOTHING`, [txId, idempotencyKey, at]);
+        await client.query(
+          `INSERT INTO km_wallet_entries
+             (entry_id, tx_id, user_id, bucket, delta, reference, metadata, occurred_at)
+           VALUES ($1, $2, $3, 'expirable', $4, $5, $6::jsonb, to_timestamp($7 / 1000.0))
+           ON CONFLICT (user_id, bucket, reference) DO NOTHING`,
+          ['wl_' + hash(reference), txId, uid, diamonds, reference,
+            JSON.stringify({ operation, requestKey, at, ...metadata }), at]);
+      }
       await client.query(
         `INSERT INTO km_event_outbox
            (event_ref, event_type, status, payload, attempts, occurred_at, available_at)

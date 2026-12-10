@@ -202,7 +202,11 @@ public final class PlatformManager {
         try { send("sign_do", new JSONObject().put("requestId", requestId("sign_do"))); }
         catch (Exception ignored) { send("sign_do", null); }
     }
-    public void signReSign(int streak) { try { send("sign_resign", new JSONObject().put("streak", streak)); } catch (Exception ignored) {} }
+    public void signReSign(int streak) {
+        try { send("sign_resign", new JSONObject().put("streak", streak)
+                .put("requestId", requestId("sign_resign"))); }
+        catch (Exception ignored) {}
+    }
     public void exchange(int diamonds) {
         try { send("wallet_exchange", new JSONObject().put("diamonds", diamonds)
                 .put("clientOrderId", java.util.UUID.randomUUID().toString())); }

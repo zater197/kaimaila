@@ -307,31 +307,8 @@ function chestProgress(id) {
     bigReward: BIG_CHEST_REWARD };
 }
 /** 宝箱领取：服务端校验累计签到天数 + 绝对里程碑幂等，奖励进限时钻桶 */
-function chestClaim(id, tier) {
-  const p = profile(id);
-  const total = p.sign.total || 0;
-  if (!Array.isArray(p.sign.claimed)) p.sign.claimed = [];
-  if (tier === 'small') {
-    const milestone = Math.floor(total / 7) * 7;
-    if (milestone < 7) return { err: '累计签到满7天才能开启小宝箱' };
-    const key = 's' + milestone;
-    if (p.sign.claimed.includes(key)) return { err: '该宝箱已经领取过了' };
-    p.sign.claimed.push(key);
-    const g = Gift.grantExpirable(id, SMALL_CHEST_REWARD);
-    store.saveSoon();
-    return { ok: true, tier: 'small', reward: SMALL_CHEST_REWARD,
-      expirable: g.expirable, expireAt: g.expireAt, milestone };
-  }
-  if (tier === 'big') {
-    if (total < 30 || total % 30 !== 0) return { err: '累计签到满30天才能开启大宝箱' };
-    if (total <= (p.sign.bigChestAt || 0)) return { err: '该宝箱已经领取过了' };
-    p.sign.bigChestAt = total;
-    const g = Gift.grantExpirable(id, BIG_CHEST_REWARD);
-    store.saveSoon();
-    return { ok: true, tier: 'big', reward: BIG_CHEST_REWARD,
-      expirable: g.expirable, expireAt: g.expireAt, milestone: total };
-  }
-  return { err: '宝箱类型无效' };
+function chestClaim(id, tier, requestId) {
+  return localDailyReward(id, 'chest', tier, requestId);
 }
 
 // ---------------------------------------------------------------- 档案
@@ -981,10 +958,10 @@ function giftRingDrop(from, to, giftId, count) {
   return { giftId: String(giftId), giftCount: rec.giftCount, pity: rec.pity, pityTarget: rule.pity,
     fragments: Number(inv.fragments) || 0, drops };
 }
-function roomStatOf(roomId) {
-  ensureStores();
+function roomStatOf(roomId, targetPlatform = null) {
+  const platform = ensureStores(targetPlatform);
   const id = String(roomId || '');
-  const r = P().roomStats[id] || (P().roomStats[id] = { likes: 0, users: {} });
+  const r = platform.roomStats[id] || (platform.roomStats[id] = { likes: 0, users: {} });
   if (!r.users || typeof r.users !== 'object') r.users = {};
   if (!r.likeCounts || typeof r.likeCounts !== 'object') r.likeCounts = {};
   if (!r.giftCounts || typeof r.giftCounts !== 'object') r.giftCounts = {};
@@ -1039,16 +1016,22 @@ function roomActivityView(roomId) {
     createdAt: Number(e.createdAt) || 0,
   }));
 }
+function roomLikeChestSummary(c) {
+  if (!c || !c.id) return null;
+  const participantCount = Object.keys(c.participants || {}).length;
+  return { id: c.id, target: Number(c.target) || 0,
+    progress: Math.min(Number(c.target) || 0, Number(c.progress) || 0),
+    state: String(c.state || 'active'), participantCount, perUser: Number(c.perUser) || 0,
+    rewardTotal: Number(c.rewardTotal) || 0, startedAt: Number(c.startedAt) || 0,
+    expiresAt: Number(c.expiresAt) || 0 };
+}
 function roomLikeChestView(roomId) {
   const r = roomStatOf(roomId), c = r.likeChest, now = Date.now();
   if (!c || !c.id || Number(c.expiresAt) <= now) {
     if (c && Number(c.expiresAt) <= now) r.likeChest = null;
     return null;
   }
-  const participantCount = Object.keys(c.participants || {}).length;
-  return { id: c.id, target: c.target, progress: Math.min(c.target, c.progress || 0),
-    state: c.state, participantCount, perUser: c.perUser || 0, rewardTotal: c.rewardTotal,
-    startedAt: c.startedAt, expiresAt: c.expiresAt };
+  return roomLikeChestSummary(c);
 }
 function roomLikeChestStart(roomId, uid, roomLevelValue) {
   const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id);
@@ -1160,18 +1143,49 @@ function roomLikeView(roomId) {
   const r = roomStatOf(roomId);
   return { likes: Number(r.likes) || 0, nextLikeAt: 0, chest: roomLikeChestView(roomId) };
 }
-function roomLikeChestClaim(roomId, uid) {
-  const id = String(roomId || ''), user = String(uid || ''), r = roomStatOf(id), c = r.likeChest;
-  if (!c || c.expiresAt <= Date.now()) return { err: '点赞宝箱不存在或已过期' };
-  if (c.state !== 'ready' || c.progress < c.target) return { err: '点赞宝箱还未集满' };
-  if (!c.participants[user]) return { err: '你需要先为这个宝箱贡献点赞' };
-  if (c.claimed[user]) return { err: '你已经领取过这个宝箱了' };
-  c.claimed[user] = Date.now();
-  const amount = Math.max(1, Number(c.perUser) || Math.floor(c.rewardTotal / Math.max(1, Object.keys(c.participants).length)));
-  const g = Gift.grantExpirable(user, amount);
-  store.saveSoon();
-  return { ok: true, amount, expirable: g.expirable, expireAt: g.expireAt,
-    chest: roomLikeChestView(id) };
+function creditExpirableDraft(platform, wallet, uid, amount, kind, reference, meta = {}) {
+  const value = Math.trunc(Number(amount));
+  const ref = String(reference || '').trim(), type = String(kind || '').trim();
+  if (!Number.isInteger(value) || value < 1 || value > 1000000
+      || !/^[a-z][a-z0-9_]{1,40}$/.test(type) || !ref) return { err: '限时奖励账本参数无效' };
+  platform.walletLedger = Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
+  if (platform.walletLedger.some(row => row && row.uid === uid
+      && row.bucket === 'expirable' && row.reference === ref)) return { err: '奖励账本引用冲突，请联系客服核查' };
+  wallet.expirable = (Number(wallet.expirable) || 0) + value;
+  if (!wallet.expireAt || Number(wallet.expireAt) <= Date.now()) wallet.expireAt = Date.now() + Gift.EXPIRE_MS;
+  platform.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
+    bucket: 'expirable', delta: value, reference: ref, kind: type,
+    counterpartUid: '', meta: cloneValue(meta) || {}, at: Date.now() });
+  if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
+  return { expirable: wallet.expirable, expireAt: wallet.expireAt };
+}
+function roomLikeChestClaim(roomId, uid, requestId) {
+  const id = String(roomId || ''), user = String(uid || ''), raw = String(requestId || '').trim();
+  if (!id || !user) return { err: '房间或用户无效' };
+  if (raw && !/^[A-Za-z0-9_-]{8,96}$/.test(raw)) return { err: '点赞宝箱请求号无效，请重试' };
+  const current = roomStatOf(id), chestId = current.likeChest && current.likeChest.id || '';
+  const key = raw || roomLikeChestRequestKey(id, user, chestId);
+  const result = Gift.localWalletAction(user, 0, 'room_like_chest_claim', key,
+    id + ':' + chestId, (platform, wallet) => {
+      const r = roomStatOf(id, platform), c = r.likeChest;
+      if (!c || Number(c.expiresAt) <= Date.now()) return { err: '点赞宝箱不存在或已过期' };
+      if (c.state !== 'ready' || Number(c.progress) < Number(c.target)) return { err: '点赞宝箱还未集满' };
+      if (!c.participants || !c.participants[user]) return { err: '你需要先为这个宝箱贡献点赞' };
+      if (c.claimed && c.claimed[user]) return { err: '你已经领取过这个宝箱了' };
+      if (!c.claimed || typeof c.claimed !== 'object') c.claimed = {};
+      c.claimed[user] = Date.now();
+      const amount = Math.max(1, Number(c.perUser) || Math.floor(Number(c.rewardTotal)
+        / Math.max(1, Object.keys(c.participants).length)));
+      const reference = ['room_like_chest', id, user, key, 'expirable'].join(':');
+      const grant = creditExpirableDraft(platform, wallet, user, amount,
+        'room_like_chest_claim', reference, { roomId: id, chestId: String(c.id || ''), amount });
+      if (grant.err) return grant;
+      return { amount, chest: roomLikeChestSummary(c) };
+    });
+  if (!result || !result.ok) return { err: result && result.err || '点赞宝箱领取失败' };
+  return { ok: true, duplicate: !!result.duplicate, amount: Number(result.amount) || 0,
+    expirable: Number(result.wallet && result.wallet.expirable) || 0,
+    expireAt: Number(result.wallet && result.wallet.expireAt) || 0, chest: roomLikeChestView(id) };
 }
 
 function roomLikeChestRequestKey(roomId, uid, chestId) {
@@ -1277,19 +1291,37 @@ function roomRedPacketsView(roomId) {
   }
   return out;
 }
-function redPacketOpen(uid, packetId, roomId) {
-  const r = roomStatOf(roomId), p = r.redPackets[String(packetId)];
-  if (!p || String(p.roomId) !== String(roomId)) return { err: '红包不存在或已过期' };
-  if (p.expiresAt <= Date.now() || p.remaining <= 0 || p.openedCount >= p.maxRecipients) return { err: '红包已结束' };
-  const id = String(uid || '');
-  if (p.opened[id]) return { err: '你已经抢过这个红包了' };
-  const slots = Math.max(1, p.maxRecipients - p.openedCount);
-  const amount = slots === 1 ? p.remaining : Math.max(1, Math.min(p.remaining, Math.ceil(p.remaining / slots)));
-  p.opened[id] = amount; p.openedCount++; p.remaining -= amount;
-  const grant = Gift.grantExpirable(id, amount);
-  store.saveSoon();
-  return { ok: true, amount, expirable: grant.expirable, expireAt: grant.expireAt,
-    packet: { id: p.id, remaining: p.remaining, openedCount: p.openedCount, expiresAt: p.expiresAt } };
+function redPacketOpen(uid, packetId, roomId, requestId) {
+  const id = String(roomId || ''), user = String(uid || ''), packetIdValue = String(packetId || ''), raw = String(requestId || '').trim();
+  if (!id || !user || !packetIdValue) return { err: '红包或用户无效' };
+  if (raw && !/^[A-Za-z0-9_-]{8,96}$/.test(raw)) return { err: '红包请求号无效，请重试' };
+  const key = raw || redPacketRequestKey(id, user, packetIdValue);
+  const result = Gift.localWalletAction(user, 0, 'room_red_packet_open', key,
+    id + ':' + packetIdValue, (platform, wallet) => {
+      const r = roomStatOf(id, platform), p = r.redPackets[packetIdValue];
+      if (!p || String(p.roomId) !== id) return { err: '红包不存在或已过期' };
+      const now = Date.now();
+      if (Number(p.expiresAt) <= now || Number(p.remaining) <= 0
+          || Number(p.openedCount) >= Number(p.maxRecipients)) return { err: '红包已结束' };
+      if (p.opened && p.opened[user]) return { err: '你已经抢过这个红包了' };
+      const slots = Math.max(1, Number(p.maxRecipients) - Number(p.openedCount));
+      const amount = slots === 1 ? Number(p.remaining)
+        : Math.max(1, Math.min(Number(p.remaining), Math.ceil(Number(p.remaining) / slots)));
+      if (!p.opened || typeof p.opened !== 'object') p.opened = {};
+      p.opened[user] = amount; p.openedCount = Number(p.openedCount) + 1;
+      p.remaining = Number(p.remaining) - amount;
+      const reference = ['room_red_packet', id, packetIdValue, user, key, 'expirable'].join(':');
+      const grant = creditExpirableDraft(platform, wallet, user, amount,
+        'room_red_packet_open', reference, { roomId: id, packetId: packetIdValue, amount });
+      if (grant.err) return grant;
+      return { amount, packet: redPacketView(p) };
+    });
+  if (!result || !result.ok) return { err: result && result.err || '红包领取失败' };
+  const packet = roomStatOf(id).redPackets[packetIdValue];
+  return { ok: true, duplicate: !!result.duplicate, amount: Number(result.amount) || 0,
+    expirable: Number(result.wallet && result.wallet.expirable) || 0,
+    expireAt: Number(result.wallet && result.wallet.expireAt) || 0,
+    packet: packet ? redPacketView(packet) : result.packet };
 }
 
 function redPacketRequestKey(roomId, uid, packetId) {
@@ -1735,42 +1767,36 @@ function roomBenefits(lv) {
 }
 
 // ---------------------------------------------------------------- 签到
-function signDo(id) {
-  const p = profile(id);
-  const d = dayKey();
-  if (p.sign.last === d) return { err: '今天已经签到过了' };
-  // 连续判定
-  const yesterday = new Date(Date.now() - 86400000 + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  p.sign.streak = (p.sign.last === yesterday) ? p.sign.streak + 1 : 1;
-  p.sign.last = d;
-  p.sign.total += 1;
-  const dayIdx = Math.min(6, (p.sign.streak - 1) % 7);
-  const reward = SIGN_REWARD[dayIdx] + (p.noble ? 20 : 0);
-  // 签到奖励进「限时钻」桶：2个月后回收，逼奖励回流成消费
-  Gift.grantExpirable(id, reward);
-  missionTick(id, 'sign1', 1);
-  if (activityEngine) activityEngine.progressEvent(id, 'sign', { delta: 1 });
-  const w = Gift.walletOf(id);
-  touchActivity(id, 2);
-  store.saveSoon();
-  return { ok: true, reward, streak: p.sign.streak, diamonds: w.diamonds,
-    expirable: w.expirable, total: w.diamonds + (w.expirable || 0) };
+function signDo(id, requestId) {
+  return localDailyReward(id, 'sign', '', requestId);
 }
-function signReSign(id, targetStreak) {
-  const p = profile(id);
-  if (p.sign.cards < 1) return { err: '补签卡不足' };
+function signReSign(id, targetStreak, requestId, options = {}) {
   const t = Math.trunc(Number(targetStreak));
   if (!Number.isInteger(t) || t < 1 || t > 30) return { err: '补签目标无效' };
-  // 补签也是一次有效签到：累计天数要同步 +1，否则用户看到"补签成功"但宝箱进度不动。
-  // 同一档位只能补一次，防止反复补签刷累计天数。
-  if (!Array.isArray(p.sign.reSigns)) p.sign.reSigns = [];
-  if (p.sign.reSigns.includes(t)) return { err: '这个天数已经补签过了' };
-  p.sign.reSigns.push(t);
-  p.sign.cards -= 1;
-  p.sign.streak = Math.max(p.sign.streak, t);
-  p.sign.total = (p.sign.total || 0) + 1;
-  store.saveSoon();
-  return { ok: true, streak: p.sign.streak, cards: p.sign.cards, total: p.sign.total };
+  if (persistence.remoteAuthoritative === true) {
+    if (typeof persistence.atomicDailyReward !== 'function') return { err: '当前服务未启用补签原子事务' };
+    const key = String(requestId || '').trim();
+    if (!/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { err: '请使用新的补签请求号重试' };
+    return dailyRewardAsync(id, 'resign', t, key);
+  }
+  const key = String(requestId || '').trim() || (options.requireRequestKey
+    ? '' : 'internal_' + crypto.randomBytes(16).toString('hex'));
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的补签请求号重试' };
+  const result = Gift.localWalletAction(id, 0, 'sign_resign', key, String(t), platform => {
+    const p = profile(id, platform);
+    if (p.sign.cards < 1) return { err: '补签卡不足' };
+    if (!Array.isArray(p.sign.reSigns)) p.sign.reSigns = [];
+    if (p.sign.reSigns.includes(t)) return { err: '这个天数已经补签过了' };
+    p.sign.reSigns.push(t);
+    p.sign.cards -= 1;
+    p.sign.streak = Math.max(Number(p.sign.streak) || 0, t);
+    p.sign.total = (Number(p.sign.total) || 0) + 1;
+    return { streak: p.sign.streak, cards: p.sign.cards, total: p.sign.total };
+  });
+  if (!result || !result.ok) return { err: result && result.err || '补签失败' };
+  const response = { ok: true, duplicate: !!result.duplicate, ...result };
+  delete response.wallet;
+  return response;
 }
 
 // ---------------------------------------------------------------- 每日任务（事件驱动）
@@ -1818,24 +1844,20 @@ function missionsView(id) {
 function missionTick(id, key, n) {
   if (!id) return;
   const p = profile(id);
+  const result = missionTickProfile(id, p, key, n);
+  if (!result) return;
+  store.saveSoon();
+}
+function missionTickProfile(id, p, key, n) {
   const state = missionState(p);
-  const mission = missionCatalog(id).find(x => x.id === String(key));
+  const mission = missionCatalog(id, p).find(x => x.id === String(key));
   if (!mission) return;
   const delta = Math.max(0, Math.min(100, Math.floor(Number(n) || 1)));
   state.done[key] = Math.min(mission.target, (state.done[key] || 0) + delta);
-  store.saveSoon();
+  return { progress: state.done[key], target: mission.target };
 }
-function missionClaim(id, key) {
-  const p = profile(id);
-  const state = missionState(p);
-  const m = missionCatalog(id).find(x => x.id === key);
-  if (!m) return { err: '任务不存在' };
-  if ((state.done[key] || 0) < m.target) return { err: '任务未完成' };
-  if (state.claimed[key]) return { err: '今日已领取' };
-  state.claimed[key] = true;
-  const g = Gift.grantExpirable(id, m.reward); // 奖励进限时钻
-  store.saveSoon();
-  return { ok: true, reward: m.reward, expirable: g.expirable, expireAt: g.expireAt };
+function missionClaim(id, key, requestId) {
+  return localDailyReward(id, 'mission', key, requestId);
 }
 
 function dailyRewardReplay(id, requestId) {
@@ -1866,6 +1888,25 @@ function planSign(id, requestId, at = Date.now()) {
   return { ok: true, expectedProfile, nextProfile, reward: { diamonds: reward },
     response: { ok: true, reward, streak: nextProfile.sign.streak, total: nextProfile.sign.total,
       requestId: String(requestId || '') } };
+}
+
+function planSignReSign(id, targetStreak, requestId) {
+  const replay = dailyRewardReplay(id, requestId);
+  if (replay) return { ok: true, replay: true, response: replay };
+  const streak = Math.trunc(Number(targetStreak));
+  if (!Number.isInteger(streak) || streak < 1 || streak > 30) return { err: '补签目标无效' };
+  const expectedProfile = cloneValue(profile(id));
+  const nextProfile = cloneValue(expectedProfile);
+  if (Number(nextProfile.sign.cards) < 1) return { err: '补签卡不足' };
+  if (!Array.isArray(nextProfile.sign.reSigns)) nextProfile.sign.reSigns = [];
+  if (nextProfile.sign.reSigns.includes(streak)) return { err: '这个天数已经补签过了' };
+  nextProfile.sign.reSigns.push(streak);
+  nextProfile.sign.cards -= 1;
+  nextProfile.sign.streak = Math.max(Number(nextProfile.sign.streak) || 0, streak);
+  nextProfile.sign.total = (Number(nextProfile.sign.total) || 0) + 1;
+  return { ok: true, expectedProfile, nextProfile, reward: { diamonds: 0 },
+    response: { ok: true, streak: nextProfile.sign.streak, cards: nextProfile.sign.cards,
+      total: nextProfile.sign.total, requestId: String(requestId || '') } };
 }
 
 function planMissionClaim(id, key, requestId) {
@@ -1911,18 +1952,107 @@ function planChestClaim(id, tier, requestId) {
   return { err: '宝箱类型无效' };
 }
 
+/** 本机模式每日奖励：领取状态、限时钻、流水与重放缓存一次原子落盘。 */
+function localDailyReward(id, operation, subject, requestId) {
+  const uid = String(id || '').trim(), op = String(operation || ''), value = String(subject || '').trim();
+  if (!uid) return { err: '用户身份无效' };
+  if (persistence.remoteAuthoritative === true) return { err: '当前模式要求使用远端每日奖励事务' };
+  if (!['sign', 'mission', 'chest'].includes(op)) return { err: '每日奖励类型无效' };
+  const providedKey = String(requestId || '').trim();
+  if (providedKey && !/^[A-Za-z0-9_-]{8,96}$/.test(providedKey)) return { err: '每日奖励请求号无效，请重试' };
+  const safeSubject = value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 24) || 'none';
+  const day = op === 'sign' ? dayKey() : taskDayKey();
+  // 本机低层事务键不允许冒号；无客户端请求号时，宝箱键还必须区分不同签到里程碑。
+  let fallbackSubject = safeSubject;
+  if (op === 'chest') {
+    const total = Number(profile(uid).sign.total) || 0;
+    fallbackSubject += value === 'small' ? `_s${Math.floor(total / 7) * 7}`
+      : value === 'big' ? `_b${total}` : '_invalid';
+  }
+  const key = providedKey || `daily_${op}_${day}_${fallbackSubject}`;
+  const result = Gift.localWalletAction(uid, 0, 'daily_reward', key, `${op}:${value}`, (platform, wallet) => {
+    const p = profile(uid, platform);
+    if (!p.sign || typeof p.sign !== 'object') p.sign = { streak: 0, last: '', cards: 2, total: 0, claimed: [] };
+    let amount = 0, response = {};
+    if (op === 'sign') {
+      const today = dayKey();
+      if (p.sign.last === today) return { err: '今天已经签到过了' };
+      const yesterday = new Date(Date.now() - 86400000 + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      p.sign.streak = p.sign.last === yesterday ? (Number(p.sign.streak) || 0) + 1 : 1;
+      p.sign.last = today;
+      p.sign.total = (Number(p.sign.total) || 0) + 1;
+      const dayIdx = Math.min(6, (p.sign.streak - 1) % 7);
+      amount = SIGN_REWARD[dayIdx] + (p.noble ? 20 : 0);
+      const state = missionState(p);
+      const signMission = missionCatalog(uid, p).find(item => item.id === 'sign1');
+      if (signMission) state.done.sign1 = Math.min(signMission.target, (Number(state.done.sign1) || 0) + 1);
+      touchActivityProfile(p, 2);
+      response = { reward: amount, streak: p.sign.streak };
+    } else if (op === 'mission') {
+      const state = missionState(p), mission = missionCatalog(uid, p).find(item => item.id === value);
+      if (!mission) return { err: '任务不存在' };
+      if ((Number(state.done[mission.id]) || 0) < mission.target) return { err: '任务未完成' };
+      if (state.claimed[mission.id]) return { err: '今日已领取' };
+      state.claimed[mission.id] = true;
+      amount = Math.max(0, Math.trunc(Number(mission.reward) || 0));
+      response = { reward: amount };
+    } else {
+      const total = Number(p.sign.total) || 0;
+      if (!Array.isArray(p.sign.claimed)) p.sign.claimed = [];
+      if (value === 'small') {
+        const milestone = Math.floor(total / 7) * 7;
+        if (milestone < 7) return { err: '累计签到满7天才能开启小宝箱' };
+        const claimKey = 's' + milestone;
+        if (p.sign.claimed.includes(claimKey)) return { err: '该宝箱已经领取过了' };
+        p.sign.claimed.push(claimKey);
+        amount = SMALL_CHEST_REWARD;
+        response = { tier: 'small', reward: amount, milestone };
+      } else if (value === 'big') {
+        if (total < 30 || total % 30 !== 0) return { err: '累计签到满30天才能开启大宝箱' };
+        if (total <= (Number(p.sign.bigChestAt) || 0)) return { err: '该宝箱已经领取过了' };
+        p.sign.bigChestAt = total;
+        amount = BIG_CHEST_REWARD;
+        response = { tier: 'big', reward: amount, milestone: total };
+      } else return { err: '宝箱类型无效' };
+    }
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 1000000) return { err: '每日奖励配置无效' };
+    wallet.expirable = (Number(wallet.expirable) || 0) + amount;
+    if (!wallet.expireAt) wallet.expireAt = Date.now() + Gift.EXPIRE_MS;
+    platform.walletLedger = Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
+    const reference = `daily_reward:${uid}:${key}:expirable`;
+    if (platform.walletLedger.some(row => row && row.uid === uid
+        && row.bucket === 'expirable' && row.reference === reference)) {
+      return { err: '每日奖励账本冲突，请联系客服核查' };
+    }
+    platform.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
+      bucket: 'expirable', delta: amount, reference, kind: 'daily_reward', counterpartUid: '',
+      meta: { operation: op, subject: value, day }, at: Date.now() });
+    if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
+    return response;
+  });
+  if (!result || !result.ok) return { err: result && result.err || '每日奖励失败' };
+  if (!result.duplicate && op === 'sign' && activityEngine) {
+    try { activityEngine.progressEvent(uid, 'sign', { delta: 1 }); } catch (_) {}
+  }
+  const wallet = result.wallet || Gift.view(uid);
+  const response = { ok: true, duplicate: !!result.duplicate, ...result };
+  delete response.wallet;
+  if (op === 'sign') return { ...response, diamonds: wallet.diamonds,
+    expirable: wallet.expirable, total: wallet.diamonds + (wallet.expirable || 0) };
+  return { ...response, expirable: wallet.expirable, expireAt: wallet.expireAt };
+}
+
 async function dailyRewardAsync(id, operation, subject, requestId) {
   if (persistence.remoteAuthoritative !== true || typeof persistence.atomicDailyReward !== 'function') {
-    if (operation === 'sign') return signDo(id);
-    if (operation === 'mission') return missionClaim(id, subject);
-    return chestClaim(id, subject);
+    return localDailyReward(id, operation, subject, requestId);
   }
   const uid = String(id || ''), key = String(requestId || '').trim();
   if (!uid || !/^[A-Za-z0-9:_-]{8,96}$/.test(key)) return { err: '请使用新的每日奖励请求号重试' };
   const now = Date.now();
   const plan = operation === 'sign' ? planSign(uid, key, now)
     : operation === 'mission' ? planMissionClaim(uid, subject, key)
-      : planChestClaim(uid, subject, key);
+      : operation === 'resign' ? planSignReSign(uid, subject, key)
+        : planChestClaim(uid, subject, key);
   if (!plan || !plan.ok) return plan || { err: '每日奖励操作失败' };
   if (plan.replay) return plan.response;
   const result = await persistence.atomicDailyReward({
@@ -3379,7 +3509,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '任务奖励失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          const r = missionClaim(s.id, key);
+          const r = missionClaim(s.id, key, requestId);
           send(r.err ? { t: 'err', msg: r.err } : { t: 'mission_claim_ok', key, ...r });
         }
         return true;
@@ -3393,7 +3523,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '宝箱奖励失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          const r = chestClaim(s.id, tier);
+          const r = chestClaim(s.id, tier, requestId);
           send(r.err ? { t: 'err', msg: r.err } : { t: 'chest_claim_ok', ...r });
         }
         return true;
@@ -3746,11 +3876,13 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
           if (r.err) send({ t: 'err', code: 'room_chest_claim_failed', msg: r.err });
           else {
             send({ t: 'room_like_chest_claim_ok', ...r });
-            room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
-            const event = roomActivityPush(rid, 'like_chest_claim', {
-              actor: s.id, text: `${s.name || '玩家'} 领取了点赞宝箱`,
-            });
-            if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+            if (!r.duplicate) {
+              room.broadcast({ t: 'room_like_chest', roomId: rid, chest: r.chest });
+              const event = roomActivityPush(rid, 'like_chest_claim', {
+                actor: s.id, text: `${s.name || '玩家'} 领取了点赞宝箱`,
+              });
+              if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+            }
           }
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicRoomLikeChestClaim === 'function') {
@@ -3759,7 +3891,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => finish({ err: '点赞宝箱领取失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          finish(roomLikeChestClaim(rid, s.id));
+          finish(roomLikeChestClaim(rid, s.id, m.requestId || m.clientOrderId));
         }
         return true;
       }
@@ -3800,11 +3932,13 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
           if (r.err) send({ t: 'err', code: 'red_packet_open_failed', msg: r.err });
           else {
             send({ t: 'red_packet_open_ok', ...r });
-            room.broadcast({ t: 'room_red_packet', roomId: rid, packet: r.packet });
-            const event = roomActivityPush(rid, 'red_packet_open', {
-              actor: s.id, text: `${s.name || '玩家'} 抢到了火箭红包`,
-            });
-            if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+            if (!r.duplicate) {
+              room.broadcast({ t: 'room_red_packet', roomId: rid, packet: r.packet });
+              const event = roomActivityPush(rid, 'red_packet_open', {
+                actor: s.id, text: `${s.name || '玩家'} 抢到了火箭红包`,
+              });
+              if (event) room.broadcast({ t: 'room_activity_event', roomId: rid, event });
+            }
           }
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicRedPacketOpen === 'function') {
@@ -3813,7 +3947,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => finish({ err: '红包领取失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          finish(redPacketOpen(s.id, m.packetId, rid));
+          finish(redPacketOpen(s.id, m.packetId, rid, m.requestId || m.clientOrderId));
         }
         return true;
       }
@@ -3831,14 +3965,21 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'daily_reward_failed', msg: '签到失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          const r = signDo(s.id);
+          const r = signDo(s.id, requestId);
           send(r.err ? { t: 'err', msg: r.err } : { t: 'sign_ok', ...r });
         }
         return true;
       }
       case 'sign_resign': {
-        const r = signReSign(s.id, m.streak);
-        send(r.err ? { t: 'err', msg: r.err } : { t: 'sign_resign_ok', ...r });
+        const requestId = m.requestId || m.clientOrderId;
+        const finish = r => send(r.err ? { t: 'err', code: 'sign_resign_failed', msg: r.err }
+          : { t: 'sign_resign_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          enqueueActivityMutation(s.id, () => Promise.resolve(signReSign(s.id, m.streak, requestId))
+            .then(finish).catch(() => finish({ err: '补签失败，请稍后重试' })));
+        } else {
+          finish(signReSign(s.id, m.streak, requestId, { requireRequestKey: true }));
+        }
         return true;
       }
       case 'fans_join': {

@@ -2,7 +2,7 @@
  * 任务中心三件套：5点切日、明日奖励预告、30天宝箱进度、事件驱动任务、限时钻奖励。
  */
 'use strict';
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-mission.json');
+process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-mission-' + process.pid + '.json');
 process.env.KM_CLOUD = '0';
 const P = require('./platform');
 const Gift = require('./gift');
@@ -47,8 +47,10 @@ const before = Gift.walletOf('mUser').expirable || 0;
 const claim = P.missionClaim('mUser', 'like3');
 ok(claim.ok && claim.reward === 35, '领取任务奖励成功');
 ok(Gift.walletOf('mUser').expirable === before + 35, '奖励进限时钻桶');
+const afterClaim = Gift.walletOf('mUser').expirable || 0;
 const dup = P.missionClaim('mUser', 'like3');
-ok(dup.err === '今日已领取', '重复领取被拒');
+ok(dup.ok && dup.duplicate && (Gift.walletOf('mUser').expirable || 0) === afterClaim,
+  '相同请求重试返回缓存结果且不重复发奖');
 
 // 7. 未完成任务不能领
 const g = P.missionClaim('mUser', 'gift3');
@@ -89,7 +91,14 @@ const expBefore = Gift.walletOf(cu).expirable || 0;
 const small = P.chestClaim(cu, 'small');
 ok(small.ok && small.reward === 60, '小宝箱领取成功');
 ok(Gift.walletOf(cu).expirable === expBefore + 60, '小宝箱奖励进限时钻桶');
-ok(P.chestClaim(cu, 'small').err === '该宝箱已经领取过了', '小宝箱重复领取被拒');
+const smallAfter = Gift.walletOf(cu).expirable || 0;
+const smallReplay = P.chestClaim(cu, 'small');
+ok(smallReplay.ok && smallReplay.duplicate && (Gift.walletOf(cu).expirable || 0) === smallAfter,
+  '小宝箱相同请求重试不重复发奖');
+P.profile(cu).sign.total = 14;
+const smallNextMilestone = P.chestClaim(cu, 'small');
+ok(smallNextMilestone.ok && smallNextMilestone.milestone === 14
+  && P.profile(cu).sign.claimed.includes('s14'), '下一签到里程碑使用独立幂等键');
 
 // 11. 30天大宝箱：写 bigChestAt，跨周期仍可再领
 ok(P.chestClaim(cu, 'big').err === '累计签到满30天才能开启大宝箱', '未满30天不能领大宝箱');
@@ -98,7 +107,10 @@ ok(P.chestProgress(cu).bigReady, '满30天大宝箱就绪');
 const big = P.chestClaim(cu, 'big');
 ok(big.ok && big.reward === 500, '大宝箱领取成功');
 ok(P.profile(cu).sign.bigChestAt === 30, 'bigChestAt 已写入（不再只是进度条）');
-ok(P.chestClaim(cu, 'big').err === '该宝箱已经领取过了', '大宝箱重复领取被拒');
+const bigAfter = Gift.walletOf(cu).expirable || 0;
+const bigReplay = P.chestClaim(cu, 'big');
+ok(bigReplay.ok && bigReplay.duplicate && (Gift.walletOf(cu).expirable || 0) === bigAfter,
+  '大宝箱相同请求重试不重复发奖');
 P.profile(cu).sign.total = 60;
 ok(P.chestProgress(cu).bigReady, '跨到下个30天周期再次就绪');
 ok(P.chestClaim(cu, 'big').ok && P.profile(cu).sign.bigChestAt === 60, '跨周期大宝箱可领取且幂等键更新');

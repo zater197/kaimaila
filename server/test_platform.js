@@ -89,11 +89,43 @@ Platform.addRoomExp('R520', 3000);
 ok(Platform.roomLevelView('R520').benefits.giftLock === true, '升级后解锁礼物锁');
 
 // --- 签到 ---
-const sd = Platform.signDo('sA');
+const signBefore = Gift.view('sA').expirable;
+const sd = Platform.signDo('sA', 'sign-platform-test-001');
 ok(sd.ok && sd.reward === 10 && sd.streak === 1, '首日签到 +10 钻');
-ok(Platform.signDo('sA').err === '今天已经签到过了', '重复签到拒绝');
+const signReplay = Platform.signDo('sA', 'sign-platform-test-001');
+ok(signReplay.ok && signReplay.duplicate && Gift.view('sA').expirable === signBefore + 10
+  && store.state.platform.walletBuckets.sA.expirable === signBefore + 10
+  && store.state.platform.walletLedger.some(x => x.uid === 'sA'
+    && x.reference === 'daily_reward:sA:sign-platform-test-001:expirable'),
+  '签到奖励、领取标记、账本与请求重放原子提交');
+ok(Platform.signDo('sA', 'sign-platform-test-002').err === '今天已经签到过了', '新请求重复签到仍被拒绝');
 ok(Platform.signReSign('sA', 5).ok && Platform.profile('sA').sign.streak === 5, '补签提升连续天数');
 ok(Platform.profile('sA').sign.cards === 1, '补签卡消耗');
+const reSignUid = 'resign-atomic';
+const reSignFirst = Platform.signReSign(reSignUid, 4, 'resign-platform-test-001');
+const reSignReplay = Platform.signReSign(reSignUid, 4, 'resign-platform-test-001');
+ok(reSignFirst.ok && reSignReplay.ok && reSignReplay.duplicate
+  && Platform.profile(reSignUid).sign.cards === 1
+  && Platform.profile(reSignUid).sign.total === 1,
+  '补签卡扣减与累计签到变更原子提交且重放不重复消费');
+const missionUid = 'mission-atomic';
+Platform.missionTick(missionUid, 'like3', 3);
+const missionBefore = Gift.view(missionUid).expirable;
+const missionClaim = Platform.missionClaim(missionUid, 'like3', 'mission-platform-test-001');
+const missionReplay = Platform.missionClaim(missionUid, 'like3', 'mission-platform-test-001');
+ok(missionClaim.ok && missionReplay.ok && missionReplay.duplicate
+  && Gift.view(missionUid).expirable === missionBefore + 35
+  && Platform.profile(missionUid).mission.claimed.like3 === true,
+  '每日任务奖励与领取标记同快照保存且重放不重复发放');
+const chestUid = 'chest-atomic';
+Platform.profile(chestUid).sign.total = 7;
+const chestBefore = Gift.view(chestUid).expirable;
+const chestClaim = Platform.chestClaim(chestUid, 'small', 'chest-platform-test-001');
+const chestReplay = Platform.chestClaim(chestUid, 'small', 'chest-platform-test-001');
+ok(chestClaim.ok && chestReplay.ok && chestReplay.duplicate
+  && Gift.view(chestUid).expirable === chestBefore + chestClaim.reward
+  && Platform.profile(chestUid).sign.claimed.includes('s7'),
+  '签到宝箱奖励与里程领取标记原子提交且重放防重');
 
 // --- 粉丝团 ---
 ok(Platform.fansJoin('R520', 'fanX', '小红').ok, '入粉丝团');

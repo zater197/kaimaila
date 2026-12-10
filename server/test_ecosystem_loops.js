@@ -69,9 +69,14 @@ ok(chest.ok && chest.chest.target === 20, '4级房可发起20赞点赞宝箱');
 for (let i = 0; i < 20; i++) P.roomLike(roomId, 'liker' + i);
 const ready = P.roomLikeChestView(roomId);
 ok(ready && ready.state === 'ready' && ready.progress === ready.target, '点赞达到目标后宝箱进入可领取状态');
+const chestBefore = Gift.view('liker0').expirable;
 const claim = P.roomLikeChestClaim(roomId, 'liker0');
-ok(claim.ok && claim.amount > 0, '参与点赞的成员可领取限时奖励');
-ok(P.roomLikeChestClaim(roomId, 'liker0').err === '你已经领取过这个宝箱了', '点赞宝箱重复领取被拒');
+ok(claim.ok && claim.amount > 0 && Gift.view('liker0').expirable === chestBefore + claim.amount
+  && store.state.platform.walletLedger.some(x => x.uid === 'liker0' && x.kind === 'room_like_chest_claim'),
+  '点赞宝箱状态、奖励和流水原子提交');
+const chestReplay = P.roomLikeChestClaim(roomId, 'liker0');
+ok(chestReplay.ok && chestReplay.duplicate && Gift.view('liker0').expirable === chestBefore + claim.amount,
+  '点赞宝箱相同请求重放不重复发奖');
 ok(P.roomLikeChestClaim(roomId, 'notParticipant').err === '你需要先为这个宝箱贡献点赞', '未参与者不能领取点赞宝箱');
 
 // 3. 每日任务保留固定任务，同时稳定抽取两个动态任务。
