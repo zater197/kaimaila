@@ -1472,24 +1472,24 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         final String name = seatNames[seat - 1] == null ? (seat + " 号玩家") : seatNames[seat - 1];
         final boolean self = isMyUserToken(holder);
         ArrayList<RoomSheetAction> actions = new ArrayList<>();
-        actions.add(new RoomSheetAction("👤", "资料", () -> showProfilePreview(seat)));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_profile, "资料", () -> showProfilePreview(seat)));
         if (self) {
-            actions.add(new RoomSheetAction("✨", "表情", this::showEmotionPicker));
-            actions.add(new RoomSheetAction(micOn ? "🔇" : "🎙", micOn ? "闭麦" : "开麦",
+            actions.add(new RoomSheetAction(R.drawable.ic_room_emotion, "表情", this::showEmotionPicker));
+            actions.add(new RoomSheetAction(micOn ? R.drawable.ic_room_mic_off : R.drawable.ic_room_seat, micOn ? "闭麦" : "开麦",
                     () -> btnMic.performClick()));
-            actions.add(new RoomSheetAction("👋", "下麦", () -> send("room_leave_seat", null)));
-            actions.add(new RoomSheetAction("⏳", "麦序", this::showQueue));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_leave, "下麦", () -> send("room_leave_seat", null)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_queue, "麦序", this::showQueue));
         } else {
-            actions.add(new RoomSheetAction("🎁", "送礼", () -> openGiftForSeat(seat)));
-            actions.add(new RoomSheetAction("＋", "关注", () -> sendFollow(holder)));
-            actions.add(new RoomSheetAction("✉", "私信", () -> showPrivateMessage(holder, name)));
-            actions.add(new RoomSheetAction("⛔", "拉黑", () -> confirmBlock(holder, name), true));
-            actions.add(new RoomSheetAction("⚑", "举报", () -> showUserReport(holder, name), true));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_gift, "送礼", () -> openGiftForSeat(seat)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_follow, "关注", () -> sendFollow(holder)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_message, "私信", () -> showPrivateMessage(holder, name)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_block, "拉黑", () -> confirmBlock(holder, name), true));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_report, "举报", () -> showUserReport(holder, name), true));
             if (isModerator) {
-                actions.add(new RoomSheetAction(mutedFlags[seat - 1] ? "🔊" : "🔇",
+                actions.add(new RoomSheetAction(mutedFlags[seat - 1] ? R.drawable.ic_room_seat : R.drawable.ic_room_mic_off,
                         mutedFlags[seat - 1] ? "解除禁麦" : "禁麦",
                         () -> sendSeatMute(holder, seat), true));
-                actions.add(new RoomSheetAction("↘", "请下麦", () -> sendSeatKick(holder, name), true));
+                actions.add(new RoomSheetAction(R.drawable.ic_room_leave, "请下麦", () -> sendSeatKick(holder, name), true));
             }
         }
         String publicId = seatPublicIds[seat - 1] == null ? "" : seatPublicIds[seat - 1];
@@ -1546,15 +1546,15 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         final int seat = findSeatByPublicId(publicId);
         final boolean self = publicId.equals(myPublicId) || isMyUserToken(publicId);
         ArrayList<RoomSheetAction> actions = new ArrayList<>();
-        actions.add(new RoomSheetAction("👤", "资料",
+        actions.add(new RoomSheetAction(R.drawable.ic_room_profile, "资料",
                 () -> showRoomChatProfile(publicId, targetName, avatar)));
         if (!self) {
-            actions.add(new RoomSheetAction("🎁", "送礼",
+            actions.add(new RoomSheetAction(R.drawable.ic_room_gift, "送礼",
                     () -> openGiftForRoomMember(publicId, targetName)));
-            actions.add(new RoomSheetAction("＋", "关注", () -> sendFollow(publicId)));
-            actions.add(new RoomSheetAction("✉", "私信", () -> showPrivateMessage(publicId, targetName)));
-            actions.add(new RoomSheetAction("⛔", "拉黑", () -> confirmBlock(publicId, targetName), true));
-            actions.add(new RoomSheetAction("⚑", "举报", () -> showUserReport(publicId, targetName), true));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_follow, "关注", () -> sendFollow(publicId)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_message, "私信", () -> showPrivateMessage(publicId, targetName)));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_block, "拉黑", () -> confirmBlock(publicId, targetName), true));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_report, "举报", () -> showUserReport(publicId, targetName), true));
         }
         String seatLabel = seat > 0 ? seat + " 号麦" : "麦下";
         String subtitle = "开麦号 " + publicId + " · " + seatLabel;
@@ -1575,34 +1575,34 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         setBottomPanelVisible(tetrisBar, false);
         setBottomPanelVisible(screenBar, false);
         ArrayList<RoomSheetAction> actions = new ArrayList<>();
-        actions.add(new RoomSheetAction("🎙", amISeated() ? "下麦" : "上麦",
+        actions.add(new RoomSheetAction(amISeated() ? R.drawable.ic_room_leave : R.drawable.ic_room_seat, amISeated() ? "下麦" : "上麦",
                 () -> btnSeatAction.performClick()));
-        actions.add(new RoomSheetAction("⏳", "麦序", () -> btnQueueAction.performClick()));
-        actions.add(new RoomSheetAction("🔊", voice.isSpeakerOn() ? "外放" : "听筒",
+        actions.add(new RoomSheetAction(R.drawable.ic_room_queue, "麦序", () -> btnQueueAction.performClick()));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_volume, voice.isSpeakerOn() ? "外放" : "听筒",
                 () -> btnSpeaker.performClick()));
-        actions.add(new RoomSheetAction("📊", "房间数据", () -> btnRoomStats.performClick()));
-        actions.add(new RoomSheetAction("🐺", "狼人杀", () -> findViewById(R.id.vrWolf).performClick()));
-        actions.add(new RoomSheetAction("🧩", "方块对战", () -> findViewById(R.id.vrTetris).performClick()));
-        actions.add(new RoomSheetAction("📺", "屏幕共享", () -> findViewById(R.id.vrScreen).performClick()));
-        actions.add(new RoomSheetAction("⚑", "举报房间", () -> btnReportRoom.performClick(), true));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_chart, "房间数据", () -> btnRoomStats.performClick()));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_game, "狼人杀", () -> findViewById(R.id.vrWolf).performClick()));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_blocks, "方块对战", () -> findViewById(R.id.vrTetris).performClick()));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_screen, "屏幕共享", () -> findViewById(R.id.vrScreen).performClick()));
+        actions.add(new RoomSheetAction(R.drawable.ic_room_report, "举报房间", () -> btnReportRoom.performClick(), true));
         if (isModerator) {
-            actions.add(new RoomSheetAction("⚙", "房间管理", () -> btnRoomManage.performClick()));
+            actions.add(new RoomSheetAction(R.drawable.ic_room_settings, "房间管理", () -> btnRoomManage.performClick()));
         }
-        showBottomActionSheet("房间工具", "点空麦位上麦 · 点头像互动", "", actions);
+        showBottomActionSheet("房间工具", "", "", actions);
     }
 
     private static final class RoomSheetAction {
-        final String icon;
+        final int iconRes;
         final String label;
         final Runnable callback;
         final boolean caution;
 
-        RoomSheetAction(String icon, String label, Runnable callback) {
-            this(icon, label, callback, false);
+        RoomSheetAction(int iconRes, String label, Runnable callback) {
+            this(iconRes, label, callback, false);
         }
 
-        RoomSheetAction(String icon, String label, Runnable callback, boolean caution) {
-            this.icon = icon;
+        RoomSheetAction(int iconRes, String label, Runnable callback, boolean caution) {
+            this.iconRes = iconRes;
             this.label = label;
             this.callback = callback;
             this.caution = caution;
@@ -1615,7 +1615,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         final android.app.Dialog dialog = new android.app.Dialog(this);
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(dp(16), dp(10), dp(16), dp(18));
+        sheet.setPadding(dp(16), dp(8), dp(16), dp(14));
         android.graphics.drawable.GradientDrawable sheetBg = new android.graphics.drawable.GradientDrawable();
         sheetBg.setColor(0xF5111424);
         sheetBg.setCornerRadii(new float[]{dp(22), dp(22), dp(22), dp(22), dp(0), dp(0), dp(0), dp(0)});
@@ -1629,7 +1629,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         handle.setBackground(handleBg);
         LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(34), dp(4));
         handleLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dp(12);
+        handleLp.bottomMargin = dp(8);
         sheet.addView(handle, handleLp);
 
         if (!TextUtils.isEmpty(avatar)) {
@@ -1664,43 +1664,64 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             }
         }
 
-        for (int start = 0; start < actions.size(); start += 3) {
+        int columns = Math.min(5, Math.max(1, actions.size()));
+        for (int start = 0; start < actions.size(); start += columns) {
+            int rowCount = Math.min(columns, actions.size() - start);
+            float sideSpacerWeight = (columns - rowCount) / 2f;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, dp(70));
-            rowLp.topMargin = dp(6);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, dp(60));
+            rowLp.topMargin = dp(4);
             sheet.addView(row, rowLp);
-            for (int col = 0; col < 3; col++) {
+            if (sideSpacerWeight > 0f) {
+                row.addView(new View(this), new LinearLayout.LayoutParams(0, -1, sideSpacerWeight));
+            }
+            for (int col = 0; col < rowCount; col++) {
                 int index = start + col;
                 LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, -1, 1f);
-                tileLp.setMargins(dp(3), 0, dp(3), 0);
-                if (index >= actions.size()) {
-                    row.addView(new View(this), tileLp);
-                    continue;
-                }
+                tileLp.setMargins(dp(1), 0, dp(1), 0);
                 RoomSheetAction action = actions.get(index);
                 LinearLayout tile = new LinearLayout(this);
                 tile.setOrientation(LinearLayout.VERTICAL);
                 tile.setGravity(android.view.Gravity.CENTER);
+                tile.setPadding(dp(1), dp(1), dp(1), dp(1));
                 tile.setClickable(true);
                 tile.setFocusable(true);
                 tile.setContentDescription(action.label);
-                android.graphics.drawable.GradientDrawable tileBg = new android.graphics.drawable.GradientDrawable();
-                tileBg.setColor(action.caution ? 0xFF30232F : 0xFF20243A);
-                tileBg.setCornerRadius(dp(14));
-                tileBg.setStroke(dp(1), action.caution ? 0x554E3648 : 0x334D5573);
-                tile.setBackground(tileBg);
-                TextView iconView = sheetText(action.icon, 20, action.caution ? 0xFFFFA2B0 : 0xFFE6EAF6, false);
-                iconView.setGravity(android.view.Gravity.CENTER);
-                tile.addView(iconView, new LinearLayout.LayoutParams(-1, dp(29)));
-                TextView labelView = sheetText(action.label, 11, action.caution ? 0xFFFFB7C1 : 0xFFCFD5E6, false);
+                tile.setBackground(new android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(0x3347E2B0), null, null));
+                FrameLayout iconChip = new FrameLayout(this);
+                GradientDrawable iconBg = new GradientDrawable();
+                iconBg.setShape(GradientDrawable.OVAL);
+                iconBg.setColor(action.caution ? 0x33FF7187 : 0x332FE6A7);
+                iconChip.setBackground(iconBg);
+                ImageView iconView = new ImageView(this);
+                iconView.setImageResource(action.iconRes);
+                iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                iconView.setColorFilter(action.caution ? 0xFFFFB5C0 : 0xFFE6F8F2);
+                int iconInset = dp(8);
+                FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(22), dp(22), android.view.Gravity.CENTER);
+                iconLp.leftMargin = iconInset;
+                iconLp.rightMargin = iconInset;
+                iconLp.topMargin = iconInset;
+                iconLp.bottomMargin = iconInset;
+                iconChip.addView(iconView, iconLp);
+                tile.addView(iconChip, new LinearLayout.LayoutParams(dp(34), dp(34)));
+                TextView labelView = sheetText(action.label, 11, action.caution ? 0xFFFFC0C9 : 0xFFCFD5E6, false);
                 labelView.setGravity(android.view.Gravity.CENTER);
-                tile.addView(labelView, new LinearLayout.LayoutParams(-1, dp(20)));
+                labelView.setSingleLine(true);
+                labelView.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, dp(16));
+                labelLp.topMargin = dp(2);
+                tile.addView(labelView, labelLp);
                 tile.setOnClickListener(v -> {
                     dialog.dismiss();
                     action.callback.run();
                 });
                 row.addView(tile, tileLp);
+            }
+            if (sideSpacerWeight > 0f) {
+                row.addView(new View(this), new LinearLayout.LayoutParams(0, -1, sideSpacerWeight));
             }
         }
 
@@ -2659,9 +2680,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             avatar.setOnClickListener(seatClick);
             avatar.setContentDescription(seatNames[idx] == null
                     ? ("空位 " + (idx + 1) + "，点击上麦")
-                    : (isMyUserToken(seatIds[idx])
-                    ? (seatNames[idx] + "，点击发送座位情绪")
-                    : (seatNames[idx] + "，点击查看操作")));
+                    : (seatNames[idx] + "，点击查看资料和操作"));
 
             boolean speaking = seatNames[idx] != null && seatSpeaking[idx];
             boolean isMe = isMyUserToken(seatIds[idx]);
