@@ -84,19 +84,19 @@
                 android:text="" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" android:layout_marginTop="@dimen/kai_item_gap" />
             <TextView android:id="@+id/profileRelationship" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="关系资产：尚未建立" android:textColor="@color/gold" android:textSize="12sp" android:layout_marginTop="8dp" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal"
+            <LinearLayout android:layout_width="match_parent" android:layout_height="@dimen/kai_touch_min" android:orientation="horizontal"
                 android:layout_marginTop="7dp">
-                <TextView android:id="@+id/profileCpAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                <TextView android:id="@+id/profileCpAction" android:layout_width="0dp" android:layout_height="match_parent"
                     android:layout_weight="1" android:gravity="center" android:text="申请 CP" android:textColor="@color/green"
                     android:textSize="12sp" android:background="@drawable/dm_green_outline" />
-                <TextView android:id="@+id/profileBrotherAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                <TextView android:id="@+id/profileBrotherAction" android:layout_width="0dp" android:layout_height="match_parent"
                     android:layout_weight="1" android:layout_marginStart="7dp" android:gravity="center" android:text="兄弟关系"
                     android:textColor="@color/txt" android:textSize="12sp" android:background="@drawable/dm_pill" />
-                <TextView android:id="@+id/profileRingAction" android:layout_width="0dp" android:layout_height="36dp" android:minHeight="@dimen/kai_touch_min"
+                <TextView android:id="@+id/profileRingAction" android:layout_width="0dp" android:layout_height="match_parent"
                     android:layout_weight="1" android:layout_marginStart="7dp" android:gravity="center" android:text="绑定戒指"
                     android:textColor="@color/gold" android:textSize="12sp" android:background="@drawable/dm_pill" />
             </LinearLayout>
-            <TextView android:id="@+id/profileWeddingAction" android:layout_width="match_parent" android:layout_height="44dp"
+            <TextView android:id="@+id/profileWeddingAction" android:layout_width="match_parent" android:layout_height="@dimen/kai_touch_min"
                 android:layout_marginTop="8dp" android:gravity="center" android:text="筹备婚礼"
                 android:textColor="@color/gold" android:textSize="13sp" android:textStyle="bold"
                 android:background="@drawable/dm_pill" android:visibility="gone" />
@@ -143,8 +143,5 @@
             android:layout_marginTop="14dp" android:text="资料页只展示公开身份与成长信息；生日、钱包余额和设备信息不会对外展示。"
             android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
 
-        <TextView android:id="@+id/profileBlock" android:layout_width="match_parent" android:layout_height="44dp"
-            android:layout_marginTop="10dp" android:gravity="center" android:text="拉黑 / 解除拉黑" android:textColor="@color/pink"
-            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

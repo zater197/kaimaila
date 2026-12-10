@@ -45,10 +45,11 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         if (avatar == null) avatar = "";
 
         ((TextView) findViewById(R.id.profileBack)).setOnClickListener(v -> finish());
-        findViewById(R.id.profileMore).setOnClickListener(v -> showMore());
+        View more = findViewById(R.id.profileMore);
+        more.setContentDescription("更多用户操作");
+        more.setOnClickListener(v -> showMore());
         findViewById(R.id.profileMessage).setOnClickListener(v -> openChat());
         findViewById(R.id.profileFollow).setOnClickListener(v -> toggleFollow());
-        findViewById(R.id.profileBlock).setOnClickListener(v -> toggleBlock());
         findViewById(R.id.profileCpAction).setOnClickListener(v -> relationshipAction("cp"));
         findViewById(R.id.profileBrotherAction).setOnClickListener(v -> relationshipAction("brother"));
         findViewById(R.id.profileRingAction).setOnClickListener(v -> requestRingInventory());
@@ -142,18 +143,19 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         String state = rel == null ? "stranger" : rel.optString("state", "stranger");
         TextView follow = findViewById(R.id.profileFollow);
         TextView message = findViewById(R.id.profileMessage);
-        TextView block = findViewById(R.id.profileBlock);
+        View more = findViewById(R.id.profileMore);
         View relationCard = findViewById(R.id.profileRelationCard);
         if (self) {
+            more.setVisibility(View.GONE);
             follow.setVisibility(View.GONE);
             message.setText("编辑资料");
             message.setOnClickListener(v -> openProfileEditor());
             LinearLayout.LayoutParams messageParams = (LinearLayout.LayoutParams) message.getLayoutParams();
             messageParams.leftMargin = 0;
             message.setLayoutParams(messageParams);
-            block.setVisibility(View.GONE);
             relationCard.setVisibility(View.GONE);
         } else {
+            more.setVisibility(View.VISIBLE);
             follow.setVisibility(View.VISIBLE);
             follow.setEnabled(!"blocked_by".equals(state));
             follow.setText(followLabel(state));
@@ -162,8 +164,6 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             LinearLayout.LayoutParams messageParams = (LinearLayout.LayoutParams) message.getLayoutParams();
             messageParams.leftMargin = dp(10);
             message.setLayoutParams(messageParams);
-            block.setVisibility(View.VISIBLE);
-            block.setText("blocked".equals(state) ? "解除拉黑" : "拉黑 / 举报");
             relationCard.setVisibility(View.VISIBLE);
         }
         ((TextView) findViewById(R.id.profileRelationBadge)).setText(self ? "本人" : relationLabel(state));
@@ -497,7 +497,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         if (!hasTarget() || isSelfProfile()) return;
         JSONObject rel = latest == null ? null : latest.optJSONObject("relation");
         boolean on = rel == null || !rel.optBoolean("blocked");
-        new AlertDialog.Builder(this).setTitle(on ? "拉黑这个用户？" : "解除拉黑？")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(on ? "拉黑这个用户？" : "解除拉黑？")
                 .setMessage(on ? "拉黑后将互相无法私聊、关注，且不会出现在推荐中。" : "解除后是否能私聊仍以双方关系和风控规则为准。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton(on ? "拉黑" : "解除", (d, w) -> {
@@ -507,25 +507,39 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                         Net.get().send(o);
                     }
                     catch (Exception ignored) { }
-                }).show();
+                }).create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
     }
 
     private void showMore() {
         if (!hasTarget() || isSelfProfile()) return;
-        String[] items = {"举报该用户", "拉黑 / 解除拉黑", "取消"};
-        new AlertDialog.Builder(this).setTitle("关系与安全").setItems(items, (d, which) -> {
-            if (which == 0) report(); else if (which == 1) toggleBlock();
-        }).show();
+        JSONObject rel = latest == null ? null : latest.optJSONObject("relation");
+        boolean blocked = rel != null && rel.optBoolean("blocked");
+        String[] items = {"举报该用户", blocked ? "解除拉黑" : "拉黑该用户"};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("关系与安全")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) report(); else toggleBlock();
+                }).setNegativeButton("取消", null).create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
     }
 
     private void report() {
-        try {
-            JSONObject o = new JSONObject(); o.put("t", "report");
-            if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
-            o.put("reason", "资料或互动内容违规"); o.put("context", "公开资料页");
-            o.put("requestId", "report_profile_" + java.util.UUID.randomUUID().toString().replace("-", ""));
-            Net.get().send(o);
-        } catch (Exception ignored) { }
+        final String[] reasons = {"色情低俗", "政治敏感", "骚扰辱骂", "诈骗引流 / 私下交易", "冒充或虚假资料", "未成年人风险", "其他"};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("举报 " + name)
+                .setSingleChoiceItems(reasons, -1, (d, which) -> {
+                    try {
+                        JSONObject o = new JSONObject(); o.put("t", "report");
+                        if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
+                        o.put("reason", reasons[which]); o.put("context", "公开资料页");
+                        o.put("requestId", "report_profile_" + UUID.randomUUID().toString().replace("-", ""));
+                        Net.get().send(o);
+                        d.dismiss();
+                    } catch (Exception ignored) { }
+                }).setNegativeButton("取消", null).create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
     }
 
     @Override public void onMessage(JSONObject m) {
