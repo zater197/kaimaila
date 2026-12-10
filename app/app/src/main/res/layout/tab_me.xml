@@ -428,7 +428,7 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 功能入口网格 (4 Columns x 2 Rows) -->
+        <!-- 我的快捷入口：背包内切换商城，其他高频项目直达对应内容。 -->
         <LinearLayout
             android:id="@+id/meEntryGrid"
             android:layout_width="match_parent"
@@ -438,8 +438,11 @@
             android:layout_marginStart="@dimen/kai_page_edge"
             android:layout_marginEnd="@dimen/kai_page_edge"
             android:layout_marginTop="@dimen/kai_section_gap"
-            android:padding="@dimen/kai_card_padding"
-            android:visibility="gone">
+            android:padding="@dimen/kai_card_padding">
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="快捷入口" android:textColor="@color/txt" android:textSize="14sp"
+                android:textStyle="bold" android:layout_marginBottom="4dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -470,7 +473,7 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:id="@+id/entShop"
+                    android:id="@+id/entTask"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -481,12 +484,12 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="🛍"
+                        android:text="🎯"
                         android:textSize="22sp" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="商城"
+                        android:text="任务"
                         android:textColor="@color/txt"
                         android:textSize="12sp"
                         android:layout_marginTop="3dp" />
@@ -527,116 +530,18 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="🎁"
+                        android:text="👥"
                         android:textSize="22sp" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="分享"
+                        android:text="邀请"
                         android:textColor="@color/txt"
                         android:textSize="12sp"
                         android:layout_marginTop="3dp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:layout_marginTop="6dp">
-
-                <LinearLayout
-                    android:id="@+id/entClub"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="👑"
-                        android:textSize="22sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="贵族"
-                        android:textColor="@color/txt"
-                        android:textSize="12sp"
-                        android:layout_marginTop="3dp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/entTask"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="🎁"
-                        android:textSize="22sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="任务"
-                        android:textColor="@color/txt"
-                        android:textSize="12sp"
-                        android:layout_marginTop="3dp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/entUnion"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="🛡"
-                        android:textSize="22sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="联盟"
-                        android:textColor="@color/txt"
-                        android:textSize="12sp"
-                        android:layout_marginTop="3dp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/btnServer"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="⚙"
-                        android:textSize="22sp" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="设置"
-                        android:textColor="@color/txt"
-                        android:textSize="12sp"
-                        android:layout_marginTop="3dp" />
-                </LinearLayout>
-            </LinearLayout>
         </LinearLayout>
 
         <!-- 隐藏的旧功能兼容 View 占位 -->

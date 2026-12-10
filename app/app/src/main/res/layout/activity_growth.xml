@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/growthScroll"
     android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true"
     android:background="@color/bg_page">
 
@@ -103,7 +104,7 @@
         </LinearLayout>
 
         <!-- 每日任务：一点直达行为（凶手同款） -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <LinearLayout android:id="@+id/growthTaskCard" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
             android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
             android:padding="@dimen/kai_card_padding">
@@ -203,7 +204,7 @@
         </LinearLayout>
 
         <!-- 贵族 -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <LinearLayout android:id="@+id/growthNobleCard" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
             android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
             android:padding="@dimen/kai_card_padding">
@@ -219,7 +220,7 @@
         </LinearLayout>
 
         <!-- 亲密关系 -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <LinearLayout android:id="@+id/growthIntimacyCard" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
             android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
             android:padding="@dimen/kai_card_padding">
@@ -331,7 +332,7 @@
         </LinearLayout>
 
         <!-- 家族车队 -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <LinearLayout android:id="@+id/growthFamilyCard" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/dm_card"
             android:layout_marginStart="@dimen/kai_page_edge" android:layout_marginEnd="@dimen/kai_page_edge" android:layout_marginTop="@dimen/kai_block_gap"
             android:padding="@dimen/kai_card_padding">

@@ -1,7 +1,9 @@
 package com.kaimaila.app;
 
 import android.os.Bundle;
+import android.view.View;
 import android.widget.EditText;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -16,6 +18,7 @@ import org.json.JSONObject;
  * 所有数值以服务端为准，本页只发协议 + 展示回执。
  */
 public class GrowthActivity extends AppCompatActivity implements Net.Listener, PlatformManager.Listener {
+    public static final String EXTRA_SECTION = "growth_section";
     private static final String[] ZONES = {"home", "room", "wolf", "turtle"};
     private static final int[] ZONE_BTNS = {
             R.id.btnZoneHome, R.id.btnZoneRoom, R.id.btnZoneWolf, R.id.btnZoneTurtle
@@ -23,6 +26,9 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
 
     private PlatformManager pm;
     private int zone = 0;
+    private String requestedSection = "";
+    private boolean sectionFocusedOnce;
+    private boolean sectionFocusedWithData;
     private TextView tvResult;
     private TextView gvVip, gvPop, gvGlory, gvGold, gvNoble, gvTitle, gvSign, gvRoom;
     private TextView gvSignDetail, gvDiamonds, gvTitles, gvNobleDetail;
@@ -38,6 +44,8 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
         setContentView(R.layout.activity_growth);
         EdgeToEdgeHelper.apply(this);
         pm = PlatformManager.get();
+        requestedSection = getIntent().getStringExtra(EXTRA_SECTION);
+        if (requestedSection == null) requestedSection = "";
 
         tvResult = tv(R.id.tvResult);
         gvVip = tv(R.id.gvVip); gvPop = tv(R.id.gvPop); gvGlory = tv(R.id.gvGlory); gvGold = tv(R.id.gvGold);
@@ -186,7 +194,7 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
     }
 
     // ---------------------------------------------------------------- 数据渲染
-    @Override public void onPlatformData() { runOnUiThread(this::render); }
+    @Override public void onPlatformData() { runOnUiThread(() -> { render(); focusRequestedSection(); }); }
 
     private void render() {
         if (pm == null || gvVip == null) return;
@@ -286,6 +294,35 @@ public class GrowthActivity extends AppCompatActivity implements Net.Listener, P
                         .format(new java.util.Date(g.optLong("until"))));
             }
         } catch (Exception ignored) { }
+        focusRequestedSection();
+    }
+
+    private void focusRequestedSection() {
+        if (requestedSection.isEmpty()) return;
+        boolean hasLoadedData = pm != null && pm.homeLoaded;
+        if (sectionFocusedWithData || (sectionFocusedOnce && !hasLoadedData)) return;
+        int targetId;
+        switch (requestedSection) {
+            case "tasks": targetId = R.id.growthTaskCard; break;
+            case "noble": targetId = R.id.growthNobleCard; break;
+            case "intimacy": targetId = R.id.growthIntimacyCard; break;
+            case "family": targetId = R.id.growthFamilyCard; break;
+            default: return;
+        }
+        ScrollView scroll = findViewById(R.id.growthScroll);
+        View target = findViewById(targetId);
+        if (scroll == null || target == null) return;
+        if (hasLoadedData) sectionFocusedWithData = true;
+        sectionFocusedOnce = true;
+        scroll.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            int top = Math.max(0, target.getTop() - dp(12));
+            scroll.smoothScrollTo(0, top);
+        });
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     /** 每日任务：一点直达行为 + 完成可领（奖励进限时钻桶） */

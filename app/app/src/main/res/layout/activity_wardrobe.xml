@@ -11,7 +11,7 @@
             android:orientation="horizontal" android:gravity="center_vertical">
             <TextView android:id="@+id/wardrobeBack" android:layout_width="44dp" android:layout_height="44dp"
                 android:gravity="center" android:text="‹" android:textColor="@color/txt" android:textSize="32sp" />
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            <TextView android:id="@+id/wardrobeTitle" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                 android:text="我的装扮" android:textColor="@color/txt" android:textSize="@dimen/kai_title_size"
                 android:textStyle="bold" />
             <TextView android:id="@+id/wardrobeBalance" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -23,6 +23,16 @@
             android:background="@drawable/dm_card" android:text="装扮由服务器管理，购买和穿戴都会实时校验"
             android:textColor="@color/txt2" android:textSize="12sp" />
 
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_block_gap" android:orientation="horizontal">
+            <TextView android:id="@+id/wardrobeShopTab" android:layout_width="0dp" android:layout_height="44dp"
+                android:layout_weight="1" android:background="@drawable/dm_green_outline" android:gravity="center"
+                android:text="商城" android:textColor="@color/green" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wardrobeInventoryTab" android:layout_width="0dp" android:layout_height="44dp"
+                android:layout_weight="1" android:layout_marginStart="8dp" android:background="@drawable/dm_green_btn"
+                android:gravity="center" android:text="背包" android:textColor="#111114" android:textSize="14sp" android:textStyle="bold" />
+        </LinearLayout>
+
         <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/kai_block_gap" android:scrollbars="none">
             <LinearLayout android:id="@+id/wardrobeSlots" android:layout_width="wrap_content"
@@ -31,6 +41,10 @@
 
         <LinearLayout android:id="@+id/wardrobeItems" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="@dimen/kai_block_gap" />
+
+        <TextView android:id="@+id/wardrobeEmpty" android:layout_width="match_parent" android:layout_height="120dp"
+            android:gravity="center" android:text="正在同步装扮…" android:textColor="@color/faint"
+            android:textSize="14sp" android:visibility="gone" />
 
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/kai_section_gap" android:text="提示：正式商品由后台审核、发布和下架；客户端不能伪造拥有权。"

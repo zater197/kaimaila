@@ -863,7 +863,6 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         click(R.id.btnAccount, () -> startActivityForResult(
                 new Intent(this, LoginActivity.class), REQ_ACCOUNT));
         click(R.id.btnSupport, this::showSupportDialog);
-        click(R.id.btnServer, this::showServerDialog);
         click(R.id.btnThemeNight, () -> switchTheme(false));
         click(R.id.btnThemeDay, () -> switchTheme(true));
         click(R.id.btnSaveSettings, this::saveSettings);
@@ -872,14 +871,10 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         click(R.id.btnGrowth, this::openGrowth);
         click(R.id.btnSignIn, () -> PlatformManager.get().sign());
         // 我的页所有入口全部导向真实数据面板，消除静态假入口
-        click(R.id.entClub, this::openGrowth);
-        click(R.id.entTask, this::openGrowth);
-        click(R.id.entUnion, this::openGrowth);
-        click(R.id.entBag, this::openWardrobe);
-        click(R.id.entShop, this::openWardrobe);
-        click(R.id.entIntimacy, this::openGrowth);
-        click(R.id.entShare, this::openGrowth);
-        click(R.id.btnRank2, this::openGrowth);
+        click(R.id.entTask, () -> openGrowth("tasks"));
+        click(R.id.entBag, () -> openWardrobe(WardrobeActivity.TAB_INVENTORY));
+        click(R.id.entIntimacy, () -> openGrowth("intimacy"));
+        click(R.id.entShare, this::shareInvite);
         PlatformManager.get().addListener(platformListener);
         renderPlatform();
         refreshAccountEntry();
@@ -1940,8 +1935,35 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         startActivity(new Intent(this, GrowthActivity.class));
     }
 
+    private void openGrowth(String section) {
+        Intent intent = new Intent(this, GrowthActivity.class);
+        intent.putExtra(GrowthActivity.EXTRA_SECTION, section);
+        startActivity(intent);
+    }
+
     private void openWardrobe() {
-        startActivity(new Intent(this, WardrobeActivity.class));
+        openWardrobe(WardrobeActivity.TAB_INVENTORY);
+    }
+
+    private void openWardrobe(String tab) {
+        Intent intent = new Intent(this, WardrobeActivity.class);
+        intent.putExtra(WardrobeActivity.EXTRA_TAB, tab);
+        startActivity(intent);
+    }
+
+    private void shareInvite() {
+        String text = "我在开麦啦等你，一起语音聊天、开房开黑。";
+        if (myPublicId != null && !myPublicId.trim().isEmpty()) {
+            text += " 搜索我的开麦号：" + myPublicId.trim();
+        }
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(share, "邀请朋友来开麦啦"));
+        } catch (android.content.ActivityNotFoundException e) {
+            toast("当前设备没有可用的分享方式");
+        }
     }
 
     private void openRecharge() {

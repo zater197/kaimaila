@@ -16,11 +16,20 @@ import org.json.JSONObject;
  * 我的装扮：目录、购买、穿戴统一走服务端协议；本地只负责筛选和渲染。
  */
 public class WardrobeActivity extends AppCompatActivity implements Net.Listener {
+    public static final String EXTRA_TAB = "wardrobe_tab";
+    public static final String TAB_SHOP = "shop";
+    public static final String TAB_INVENTORY = "inventory";
     private LinearLayout slots;
     private LinearLayout items;
     private TextView balance;
+    private TextView title;
+    private TextView shopTab;
+    private TextView inventoryTab;
+    private TextView empty;
     private String activeSlot = "";
+    private String activeTab = TAB_INVENTORY;
     private JSONArray latestItems = new JSONArray();
+    private JSONObject latestCatalog;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -29,7 +38,16 @@ public class WardrobeActivity extends AppCompatActivity implements Net.Listener 
         slots = findViewById(R.id.wardrobeSlots);
         items = findViewById(R.id.wardrobeItems);
         balance = findViewById(R.id.wardrobeBalance);
+        title = findViewById(R.id.wardrobeTitle);
+        shopTab = findViewById(R.id.wardrobeShopTab);
+        inventoryTab = findViewById(R.id.wardrobeInventoryTab);
+        empty = findViewById(R.id.wardrobeEmpty);
+        String requestedTab = getIntent().getStringExtra(EXTRA_TAB);
+        activeTab = TAB_SHOP.equals(requestedTab) ? TAB_SHOP : TAB_INVENTORY;
         findViewById(R.id.wardrobeBack).setOnClickListener(v -> finish());
+        shopTab.setOnClickListener(v -> selectTab(TAB_SHOP));
+        inventoryTab.setOnClickListener(v -> selectTab(TAB_INVENTORY));
+        updateHeader();
         runOnUiThread(this::renderBalance);
     }
 
@@ -75,6 +93,7 @@ public class WardrobeActivity extends AppCompatActivity implements Net.Listener 
 
     private void render(JSONObject data) {
         if (data == null) return;
+        latestCatalog = data;
         latestItems = data.optJSONArray("items");
         if (latestItems == null) latestItems = new JSONArray();
         slots.removeAllViews();
@@ -91,12 +110,42 @@ public class WardrobeActivity extends AppCompatActivity implements Net.Listener 
             slots.addView(tab);
         }
         items.removeAllViews();
+        int shown = 0;
         for (int i = 0; i < latestItems.length(); i++) {
             JSONObject item = latestItems.optJSONObject(i);
             if (item == null || (!activeSlot.isEmpty() && !activeSlot.equals(item.optString("slot")))) continue;
+            boolean owned = item.optBoolean("owned", false);
+            boolean available = item.optBoolean("available", true);
+            if (TAB_SHOP.equals(activeTab) ? (owned || !available) : !owned) continue;
             items.addView(assetRow(item));
+            shown++;
         }
+        empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+        if (shown == 0) {
+            String category = activeSlot.isEmpty() ? "" : "该分类";
+            empty.setText(TAB_SHOP.equals(activeTab)
+                    ? category + "暂无可购买的装扮" : category + "还没有装扮");
+        }
+        updateHeader();
         renderBalance();
+    }
+
+    private void selectTab(String tab) {
+        if (tab.equals(activeTab)) return;
+        activeTab = tab;
+        activeSlot = "";
+        updateHeader();
+        if (latestCatalog != null) render(latestCatalog);
+    }
+
+    private void updateHeader() {
+        boolean inShop = TAB_SHOP.equals(activeTab);
+        title.setText(inShop ? "装扮商城" : "我的背包");
+        findViewById(R.id.wardrobeHint).setVisibility(inShop ? View.GONE : View.VISIBLE);
+        shopTab.setTextColor(getResources().getColor(inShop ? android.R.color.black : R.color.green));
+        shopTab.setBackgroundResource(inShop ? R.drawable.dm_green_btn : R.drawable.dm_green_outline);
+        inventoryTab.setTextColor(getResources().getColor(inShop ? R.color.green : android.R.color.black));
+        inventoryTab.setBackgroundResource(inShop ? R.drawable.dm_green_outline : R.drawable.dm_green_btn);
     }
 
     private View assetRow(JSONObject item) {
