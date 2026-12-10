@@ -453,8 +453,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 mainSeatSlot.setOnLongClickListener(v -> showSeatManage(1));
                 TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
                 avatar.setOnClickListener(v -> {
-                    if (isMyUserToken(seatIds[0])) showEmotionPicker();
-                    else showSeatMenu(1);
+                    showSeatMenu(1);
                 });
             }
         } else {
@@ -856,15 +855,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         });
         btnSeatAction.setOnClickListener(v -> toggleMySeat());
         btnQueueAction.setOnClickListener(v -> showQueue());
-        btnMore.setOnClickListener(v -> {
-            boolean show = roomMorePanel.getVisibility() != View.VISIBLE;
-            setBottomPanelVisible(roomMorePanel, show);
-            if (show) {
-                setGiftPanelVisible(false);
-                setBottomPanelVisible(tetrisBar, false);
-                setBottomPanelVisible(screenBar, false);
-            }
-        });
+        btnMore.setOnClickListener(v -> showRoomToolsSheet());
         btnSpeaker.setOnClickListener(v -> {
             boolean on = !voice.isSpeakerOn();
             voice.setSpeakerOn(on);
@@ -876,6 +867,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             if (text.isEmpty()) return;
             if (ChatManager.get().sendRoom(text)) edtMsg.setText("");
             else toast("发送太快了");
+        });
+        findViewById(R.id.vrEmoji).setOnClickListener(v -> {
+            if (amISeated()) showEmotionPicker();
+            else showQuickRoomEmojiPicker();
+        });
+        findViewById(R.id.vrChatToggle).setOnClickListener(v -> {
+            View panel = findViewById(R.id.vrChatPanel);
+            boolean show = panel.getVisibility() != View.VISIBLE;
+            panel.setVisibility(show ? View.VISIBLE : View.GONE);
+            v.setContentDescription(show ? "收起公屏" : "展开公屏");
         });
         findViewById(R.id.vrGift).setOnClickListener(v -> {
             setGiftPanelVisible(giftPanel.getVisibility() != View.VISIBLE);
@@ -1333,38 +1334,202 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         }
         final String name = seatNames[seat - 1] == null ? (seat + " 号玩家") : seatNames[seat - 1];
         final boolean self = isMyUserToken(holder);
-        final ArrayList<String> labels = new ArrayList<>();
-        final ArrayList<Integer> actions = new ArrayList<>();
-        labels.add("👤 查看资料"); actions.add(0);
+        ArrayList<RoomSheetAction> actions = new ArrayList<>();
+        actions.add(new RoomSheetAction("👤", "资料", () -> showProfilePreview(seat)));
         if (self) {
-            labels.add(micOn ? "🔇 闭麦" : "🎙 开麦"); actions.add(1);
-            labels.add("👋 下麦"); actions.add(2);
+            actions.add(new RoomSheetAction("✨", "表情", this::showEmotionPicker));
+            actions.add(new RoomSheetAction(micOn ? "🔇" : "🎙", micOn ? "闭麦" : "开麦",
+                    () -> btnMic.performClick()));
+            actions.add(new RoomSheetAction("👋", "下麦", () -> send("room_leave_seat", null)));
+            actions.add(new RoomSheetAction("⏳", "麦序", this::showQueue));
         } else {
+            actions.add(new RoomSheetAction("🎁", "送礼", () -> openGiftForSeat(seat)));
+            actions.add(new RoomSheetAction("＋", "关注", () -> sendFollow(holder)));
+            actions.add(new RoomSheetAction("✉", "私信", () -> showPrivateMessage(holder, name)));
+            actions.add(new RoomSheetAction("⛔", "拉黑", () -> confirmBlock(holder, name), true));
+            actions.add(new RoomSheetAction("⚑", "举报", () -> showUserReport(holder, name), true));
             if (isModerator) {
-                labels.add(mutedFlags[seat - 1] ? "🔊 解除禁麦" : "🔇 禁麦"); actions.add(4);
-                labels.add("👋 踢出麦位"); actions.add(5);
+                actions.add(new RoomSheetAction(mutedFlags[seat - 1] ? "🔊" : "🔇",
+                        mutedFlags[seat - 1] ? "解除禁麦" : "禁麦",
+                        () -> sendSeatMute(holder, seat), true));
+                actions.add(new RoomSheetAction("↘", "请下麦", () -> sendSeatKick(holder, name), true));
             }
-            labels.add("＋ 关注"); actions.add(6);
-            labels.add("✉ 私信"); actions.add(7);
-            labels.add("⛔ 拉黑"); actions.add(8);
-            labels.add("⚑ 举报"); actions.add(9);
         }
-        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
-                .setTitle(name + " · " + seat + " 号麦")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    int action = actions.get(which);
-                    if (action == 0) showProfilePreview(seat);
-                    else if (action == 1) btnMic.performClick();
-                    else if (action == 2) send("room_leave_seat", null);
-                    else if (action == 4) sendSeatMute(holder, seat);
-                    else if (action == 5) sendSeatKick(holder, name);
-                    else if (action == 6) sendFollow(holder);
-                    else if (action == 7) showPrivateMessage(holder, name);
-                    else if (action == 8) confirmBlock(holder, name);
-                    else if (action == 9) showUserReport(holder, name);
-                }).create();
-        dlg.show();
-        ThemeApplier.applyDialog(dlg);
+        String publicId = seatPublicIds[seat - 1] == null ? "" : seatPublicIds[seat - 1];
+        String subtitle = "" + seat + " 号麦" + (TextUtils.isEmpty(publicId) ? "" : " · ID " + publicId);
+        showBottomActionSheet(name, subtitle, seatAvatars[seat - 1], actions);
+    }
+
+    /** 房间工具使用底部对象菜单收纳低频动作；麦位和头像仍是最快的直接入口。 */
+    private void showRoomToolsSheet() {
+        setGiftPanelVisible(false);
+        setBottomPanelVisible(tetrisBar, false);
+        setBottomPanelVisible(screenBar, false);
+        ArrayList<RoomSheetAction> actions = new ArrayList<>();
+        actions.add(new RoomSheetAction("🎙", amISeated() ? "下麦" : "上麦",
+                () -> btnSeatAction.performClick()));
+        actions.add(new RoomSheetAction("⏳", "麦序", () -> btnQueueAction.performClick()));
+        actions.add(new RoomSheetAction("🔊", voice.isSpeakerOn() ? "外放" : "听筒",
+                () -> btnSpeaker.performClick()));
+        actions.add(new RoomSheetAction("📊", "房间数据", () -> btnRoomStats.performClick()));
+        actions.add(new RoomSheetAction("🐺", "狼人杀", () -> findViewById(R.id.vrWolf).performClick()));
+        actions.add(new RoomSheetAction("🧩", "方块对战", () -> findViewById(R.id.vrTetris).performClick()));
+        actions.add(new RoomSheetAction("📺", "屏幕共享", () -> findViewById(R.id.vrScreen).performClick()));
+        actions.add(new RoomSheetAction("⚑", "举报房间", () -> btnReportRoom.performClick(), true));
+        if (isModerator) {
+            actions.add(new RoomSheetAction("⚙", "房间管理", () -> btnRoomManage.performClick()));
+        }
+        showBottomActionSheet("房间工具", "点空麦位上麦 · 点头像互动", "", actions);
+    }
+
+    private static final class RoomSheetAction {
+        final String icon;
+        final String label;
+        final Runnable callback;
+        final boolean caution;
+
+        RoomSheetAction(String icon, String label, Runnable callback) {
+            this(icon, label, callback, false);
+        }
+
+        RoomSheetAction(String icon, String label, Runnable callback, boolean caution) {
+            this.icon = icon;
+            this.label = label;
+            this.callback = callback;
+            this.caution = caution;
+        }
+    }
+
+    /** 轻量自有底部动作面板，保留对象上下文，不引入额外 UI SDK。 */
+    private void showBottomActionSheet(String title, String subtitle, String avatar,
+                                       ArrayList<RoomSheetAction> actions) {
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(16), dp(10), dp(16), dp(18));
+        android.graphics.drawable.GradientDrawable sheetBg = new android.graphics.drawable.GradientDrawable();
+        sheetBg.setColor(0xF5111424);
+        sheetBg.setCornerRadii(new float[]{dp(22), dp(22), dp(22), dp(22), dp(0), dp(0), dp(0), dp(0)});
+        sheetBg.setStroke(dp(1), 0x334F5A7B);
+        sheet.setBackground(sheetBg);
+
+        View handle = new View(this);
+        android.graphics.drawable.GradientDrawable handleBg = new android.graphics.drawable.GradientDrawable();
+        handleBg.setColor(0xFF596078);
+        handleBg.setCornerRadius(dp(3));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(34), dp(4));
+        handleLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(12);
+        sheet.addView(handle, handleLp);
+
+        if (!TextUtils.isEmpty(avatar)) {
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            TextView avatarView = new TextView(this);
+            avatarView.setGravity(android.view.Gravity.CENTER);
+            Avatar.apply(avatarView, title, avatar);
+            header.addView(avatarView, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            LinearLayout textColumn = new LinearLayout(this);
+            textColumn.setOrientation(LinearLayout.VERTICAL);
+            textColumn.setPadding(dp(12), 0, 0, 0);
+            TextView nameView = sheetText(title, 16, 0xFFF4F5FB, true);
+            TextView subView = sheetText(subtitle, 11, 0xFF9DA6C0, false);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(-1, -2);
+            nameLp.bottomMargin = dp(3);
+            textColumn.addView(nameView, nameLp);
+            textColumn.addView(subView, new LinearLayout.LayoutParams(-1, -2));
+            header.addView(textColumn, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-1, dp(52));
+            headerLp.bottomMargin = dp(9);
+            sheet.addView(header, headerLp);
+        } else {
+            TextView titleView = sheetText(title, 17, 0xFFF4F5FB, true);
+            sheet.addView(titleView, new LinearLayout.LayoutParams(-1, dp(28)));
+            if (!TextUtils.isEmpty(subtitle)) {
+                TextView subView = sheetText(subtitle, 11, 0xFF9DA6C0, false);
+                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, dp(20));
+                subLp.bottomMargin = dp(8);
+                sheet.addView(subView, subLp);
+            }
+        }
+
+        for (int start = 0; start < actions.size(); start += 3) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, dp(70));
+            rowLp.topMargin = dp(6);
+            sheet.addView(row, rowLp);
+            for (int col = 0; col < 3; col++) {
+                int index = start + col;
+                LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, -1, 1f);
+                tileLp.setMargins(dp(3), 0, dp(3), 0);
+                if (index >= actions.size()) {
+                    row.addView(new View(this), tileLp);
+                    continue;
+                }
+                RoomSheetAction action = actions.get(index);
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(android.view.Gravity.CENTER);
+                tile.setClickable(true);
+                tile.setFocusable(true);
+                tile.setContentDescription(action.label);
+                android.graphics.drawable.GradientDrawable tileBg = new android.graphics.drawable.GradientDrawable();
+                tileBg.setColor(action.caution ? 0xFF30232F : 0xFF20243A);
+                tileBg.setCornerRadius(dp(14));
+                tileBg.setStroke(dp(1), action.caution ? 0x554E3648 : 0x334D5573);
+                tile.setBackground(tileBg);
+                TextView iconView = sheetText(action.icon, 20, action.caution ? 0xFFFFA2B0 : 0xFFE6EAF6, false);
+                iconView.setGravity(android.view.Gravity.CENTER);
+                tile.addView(iconView, new LinearLayout.LayoutParams(-1, dp(29)));
+                TextView labelView = sheetText(action.label, 11, action.caution ? 0xFFFFB7C1 : 0xFFCFD5E6, false);
+                labelView.setGravity(android.view.Gravity.CENTER);
+                tile.addView(labelView, new LinearLayout.LayoutParams(-1, dp(20)));
+                tile.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    action.callback.run();
+                });
+                row.addView(tile, tileLp);
+            }
+        }
+
+        dialog.setContentView(sheet);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.34f);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setGravity(android.view.Gravity.BOTTOM);
+        }
+    }
+
+    private TextView sheetText(String text, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setIncludeFontPadding(false);
+        if (bold) view.setTypeface(null, android.graphics.Typeface.BOLD);
+        return view;
+    }
+
+    private void openGiftForSeat(int seat) {
+        if (seat < 1 || seat > seatLimit || TextUtils.isEmpty(seatIds[seat - 1])) return;
+        giftTargetId = seatIds[seat - 1];
+        giftTargetPublicId = seatPublicIds[seat - 1] == null ? "" : seatPublicIds[seat - 1];
+        giftTargetName = TextUtils.isEmpty(seatNames[seat - 1]) ? "麦位" + seat : seatNames[seat - 1];
+        giftTarget.setText("送给" + giftTargetName + " ▾");
+        renderGiftTargets();
+        setGiftPanelVisible(true);
+        setBottomPanelVisible(tetrisBar, false);
+        setBottomPanelVisible(screenBar, false);
+        roomMorePanel.setVisibility(View.GONE);
+        GiftManager.get().requestWallet();
     }
 
     private void showProfilePreview(int seat) {
@@ -2053,10 +2218,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             TextView asset = v.findViewById(R.id.vsAsset);
             TextView emotion = v.findViewById(R.id.vsEmotion);
             seatRings[idx] = v.findViewById(R.id.vsSpeakRing);
-            View.OnClickListener seatClick = view -> {
-                if (isMyUserToken(seatIds[idx])) showEmotionPicker();
-                else showSeatMenu(idx + 1);
-            };
+            View.OnClickListener seatClick = view -> showSeatMenu(idx + 1);
             v.setOnClickListener(seatClick);
             v.setClickable(true);
             v.setFocusable(true);
@@ -2162,6 +2324,23 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             send("seat_emotion", o);
             dlg.dismiss();
         });
+        dlg.show();
+        ThemeApplier.applyDialog(dlg);
+    }
+
+    /** 未上麦时把表情放进公屏输入框；上麦用户使用服务端下发的头像情绪动画。 */
+    private void showQuickRoomEmojiPicker() {
+        final String[] reactions = {"😊 开心", "😂 大笑", "❤️ 爱心", "👏 鼓掌", "🎉 庆祝", "🌹 送花", "😮 惊讶", "✨ 闪亮"};
+        final String[] emoji = {"😊", "😂", "❤️", "👏", "🎉", "🌹", "😮", "✨"};
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("表情")
+                .setItems(reactions, (d, which) -> {
+                    if (which < 0 || which >= emoji.length) return;
+                    edtMsg.append(emoji[which]);
+                    edtMsg.requestFocus();
+                })
+                .setNegativeButton("关闭", null)
+                .create();
         dlg.show();
         ThemeApplier.applyDialog(dlg);
     }

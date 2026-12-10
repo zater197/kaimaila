@@ -718,102 +718,36 @@
                 android:textSize="@dimen/kai_micro_size" />
     </LinearLayout>
 
-    <!-- 底部操作栏：麦克风 / 下麦 / 麦序 / 礼物 / 更多，模仿凶手的直接操作密度但使用开麦啦自己的样式 -->
+    <!-- 房间底栏：语音、输入、表情、礼物、公屏和工具；上麦通过点击空麦位完成 -->
     <LinearLayout
         android:id="@+id/actionBar"
         android:layout_width="match_parent"
-        android:layout_height="104dp"
-        android:orientation="vertical"
+        android:layout_height="64dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:background="@drawable/bg_nav_bar"
-        android:paddingTop="@dimen/kai_item_gap"
-        android:paddingBottom="@dimen/kai_item_gap"
-        android:paddingHorizontal="@dimen/kai_block_gap"
-        android:layout_marginTop="@dimen/kai_block_gap">
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
-        <LinearLayout
-            android:id="@+id/roomToolRow"
-            android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-                <ImageButton
-                    android:id="@+id/vrMic"
-                    android:layout_width="38dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/bg_room_action"
-                    android:contentDescription="开麦或闭麦"
-                    android:padding="6dp"
-                    android:src="@android:drawable/ic_btn_speak_now" />
-                <TextView
-                    android:id="@+id/vrMicLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="闭麦"
-                    android:textColor="@color/txt2"
-                    android:textSize="@dimen/kai_micro_size" />
-            </LinearLayout>
-
-            <Button
-                android:id="@+id/vrSeatAction"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_room_action"
-                android:text="上麦"
-                android:textColor="@color/txt"
-                android:textSize="@dimen/kai_meta_size" />
-
-            <Button
-                android:id="@+id/vrQueueAction"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_room_action"
-                android:text="麦序"
-                android:textColor="@color/txt"
-                android:textSize="@dimen/kai_meta_size" />
-
-            <Button
-                android:id="@+id/vrGift"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_room_action"
-                android:text="🎁 礼物"
-                android:textColor="@color/gold"
-                android:textSize="@dimen/kai_meta_size"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:paddingStart="4dp"
-                android:paddingEnd="4dp" />
-
-            <Button
-                android:id="@+id/vrMore"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_room_action"
-                android:text="••• 更多"
-                android:textColor="@color/txt"
-                android:textSize="@dimen/kai_meta_size" />
-        </LinearLayout>
+        <ImageButton
+            android:id="@+id/vrMic"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_room_action"
+            android:contentDescription="开麦或闭麦"
+            android:padding="10dp"
+            android:src="@android:drawable/ic_btn_speak_now" />
 
         <LinearLayout
             android:id="@+id/roomComposer"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="@dimen/kai_item_gap"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:layout_marginHorizontal="6dp"
             android:background="@drawable/bg_glass_card"
             android:gravity="center_vertical"
             android:paddingStart="10dp"
-            android:paddingEnd="6dp">
+            android:paddingEnd="3dp">
             <EditText
                 android:id="@+id/vrInput"
                 android:layout_width="0dp"
@@ -821,71 +755,121 @@
                 android:layout_height="match_parent"
                 android:background="@null"
                 android:hint="说点什么…"
+                android:imeOptions="actionSend"
                 android:textColor="@color/txt"
                 android:textColorHint="@color/faint"
                 android:textSize="@dimen/kai_body_size"
                 android:singleLine="true" />
+            <TextView
+                android:id="@+id/vrEmoji"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:contentDescription="表情"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="☺"
+                android:textColor="@color/txt2"
+                android:textSize="23sp" />
             <Button
                 android:id="@+id/vrSend"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
                 android:background="@drawable/dm_green_btn"
-                android:text="发送"
+                android:contentDescription="发送消息"
+                android:text="➤"
                 android:textColor="#FF04251B"
-                android:textSize="@dimen/kai_meta_size" />
+                android:textSize="16sp" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/vrGift"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:layout_marginEnd="3dp"
+            android:background="@drawable/bg_room_action"
+            android:contentDescription="送礼"
+            android:text="🎁"
+            android:textSize="20sp" />
+
+        <Button
+            android:id="@+id/vrChatToggle"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:layout_marginEnd="3dp"
+            android:background="@drawable/bg_room_action"
+            android:contentDescription="显示或隐藏公屏"
+            android:text="💬"
+            android:textSize="19sp" />
+
+        <Button
+            android:id="@+id/vrMore"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:background="@drawable/bg_room_action"
+            android:contentDescription="房间工具"
+            android:text="☰"
+            android:textColor="@color/txt"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/vrMicLabel"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <!-- 更多面板：只放当前房间相关动作，游戏入口保持在大厅/独立玩法页 -->
+    <!-- 兼容现有动作回调的隐藏控件；可见菜单由对象化底部工具面板渲染 -->
     <LinearLayout
         android:id="@+id/roomMorePanel"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="@drawable/bg_glass_card"
-        android:padding="8dp"
         android:visibility="gone">
         <Button
+            android:id="@+id/vrSeatAction"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="上麦" />
+        <Button
+            android:id="@+id/vrQueueAction"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="麦序" />
+        <Button
             android:id="@+id/vrSpeaker"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_weight="1"
-            android:background="@drawable/dm_green_outline"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
             android:text="🔊 外放"
-            android:textColor="@color/txt"
-            android:textSize="11sp" />
+            android:contentDescription="切换听筒和外放" />
         <Button
             android:id="@+id/vrRoomManage"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/dm_green_outline"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
             android:text="房间管理"
-            android:textColor="@color/green"
-            android:textSize="11sp"
             android:visibility="gone" />
         <Button
             android:id="@+id/vrRoomStats"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/dm_green_outline"
-            android:text="房间数据"
-            android:textColor="@color/gold"
-            android:textSize="11sp" />
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="房间数据" />
         <Button
             android:id="@+id/vrReportRoom"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/dm_green_outline"
-            android:text="举报房间"
-            android:textColor="@color/pink"
-            android:textSize="11sp" />
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="举报房间" />
     </LinearLayout>
 
     <!-- 屏幕共享/方块/礼物等弹出面板保持原样 -->
