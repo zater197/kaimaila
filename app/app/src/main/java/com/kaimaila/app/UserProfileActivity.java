@@ -31,6 +31,8 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     private JSONObject latest;
     private boolean assetsExpanded;
     private boolean waitingProfileEditor;
+    private String waitingReportId = "";
+    private String waitingBlockId = "";
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -63,6 +65,11 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         super.onResume();
         Net.get().addListener(this);
         requestProfile();
+    }
+
+    @Override protected void onPause() {
+        Net.get().removeListener(this);
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
@@ -526,9 +533,15 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
                 .setNegativeButton("取消", null)
                 .setPositiveButton(on ? "拉黑" : "解除", (d, w) -> {
                     try {
+                        String requestId = "block_profile_" + UUID.randomUUID().toString().replace("-", "");
                         JSONObject o = new JSONObject(); o.put("t", on ? "block" : "unblock");
                         if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
-                        Net.get().send(o);
+                        o.put("requestId", requestId);
+                        if (Net.get().send(o)) {
+                            waitingBlockId = requestId;
+                            expireRequest(requestId, false);
+                        }
+                        else toast("服务器未连接，操作未完成");
                     }
                     catch (Exception ignored) { }
                 }).create();
@@ -550,20 +563,24 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     }
 
     private void report() {
-        final String[] reasons = {"色情低俗", "政治敏感", "骚扰辱骂", "诈骗引流 / 私下交易", "冒充或虚假资料", "未成年人风险", "其他"};
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("举报 " + name)
-                .setSingleChoiceItems(reasons, -1, (d, which) -> {
-                    try {
-                        JSONObject o = new JSONObject(); o.put("t", "report");
-                        if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
-                        o.put("reason", reasons[which]); o.put("context", "公开资料页");
-                        o.put("requestId", "report_profile_" + UUID.randomUUID().toString().replace("-", ""));
-                        Net.get().send(o);
-                        d.dismiss();
-                    } catch (Exception ignored) { }
-                }).setNegativeButton("取消", null).create();
-        dialog.show();
-        ThemeApplier.applyDialog(dialog);
+        if (!waitingReportId.isEmpty()) { toast("举报正在提交"); return; }
+        UserReportDialog.show(this, name, (reason, requestId) -> {
+            try {
+                JSONObject o = new JSONObject(); o.put("t", "report");
+                if (!publicId.isEmpty()) o.put("toPublicId", publicId); else o.put("to", uid);
+                o.put("reason", reason); o.put("context", "公开资料页"); o.put("requestId", requestId);
+                boolean sent = Net.get().send(o);
+                if (sent) {
+                    waitingReportId = requestId;
+                    expireRequest(requestId, true);
+                }
+                else toast("服务器未连接，举报未提交");
+                return sent;
+            } catch (Exception ignored) {
+                toast("举报未能提交，请重试");
+                return false;
+            }
+        });
     }
 
     @Override public void onMessage(JSONObject m) {
@@ -582,14 +599,38 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         }
         if ("user_profile_error".equals(t)) { toast(m.optString("msg", "资料加载失败")); return; }
         if ("follow_ok".equals(t) && targetMatches(m)) { requestProfile(); return; }
-        if ("block_ok".equals(t) && targetMatches(m)) { toast(m.optBoolean("blocked") ? "已拉黑" : "已解除拉黑"); requestProfile(); return; }
+        if ("block_ok".equals(t) && !waitingBlockId.isEmpty()
+                && waitingBlockId.equals(m.optString("requestId")) && targetMatches(m)) {
+            waitingBlockId = "";
+            toast(m.optBoolean("blocked") ? "已拉黑" : "已解除拉黑");
+            requestProfile();
+            return;
+        }
         if ("relationship_apply_ok".equals(t) || "relationship_accept_ok".equals(t)
                 || "relationship_reject_ok".equals(t)) { toast("关系状态已更新"); requestProfile(); return; }
         if ("ring_inventory".equals(t)) { showRingPicker(m); return; }
         if ("ring_buy_ok".equals(t)) { toast("戒指已加入库存"); requestRingInventory(); return; }
         if ("ring_bind_ok".equals(t)) { toast("戒指已绑定，进入相邻麦位即可展示"); requestProfile(); return; }
         if ("ring_drop".equals(t)) { toast("获得特殊戒指/碎片奖励"); requestRingInventory(); return; }
-        if ("report_ok".equals(t)) { toast(m.optString("msg", "举报已提交")); return; }
+        if ("report_ok".equals(t) && !waitingReportId.isEmpty()
+                && waitingReportId.equals(m.optString("requestId")) && targetMatches(m)) {
+            waitingReportId = "";
+            toast(m.optString("msg", "举报已提交"));
+            return;
+        }
+        if ("err".equals(t)) {
+            String requestId = m.optString("requestId");
+            if (!waitingReportId.isEmpty() && waitingReportId.equals(requestId)) {
+                waitingReportId = "";
+                toast(m.optString("msg", "举报未能提交"));
+                return;
+            }
+            if (!waitingBlockId.isEmpty() && waitingBlockId.equals(requestId)) {
+                waitingBlockId = "";
+                toast(m.optString("msg", "操作未能完成"));
+                return;
+            }
+        }
         if ("err".equals(t) && ("blocked".equals(m.optString("code")) || m.has("msg"))) {
             String msg = m.optString("msg", "操作失败");
             if (msg.contains("关注") || msg.contains("拉黑") || msg.contains("联系")) toast(msg);
@@ -600,6 +641,15 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     @Override public void onClosed(String reason) { }
     @Override public void onError(String reason) { }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private void expireRequest(String requestId, boolean report) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            String active = report ? waitingReportId : waitingBlockId;
+            if (!requestId.equals(active)) return;
+            if (report) waitingReportId = ""; else waitingBlockId = "";
+            toast("服务器暂未确认，稍后可重试");
+        }, 15000L);
+    }
 
     private boolean hasTarget() { return !publicId.isEmpty() || !uid.isEmpty(); }
 

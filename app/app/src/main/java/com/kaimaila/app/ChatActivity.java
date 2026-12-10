@@ -27,6 +27,8 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
     private final List<JSONObject> msgs = new ArrayList<>();
     private MsgAdapter adapter;
     private String peerId, peerPublicId, peerName, peerAvatar;
+    private String waitingReportId = "";
+    private String waitingBlockId = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,6 +87,7 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
     }
 
     @Override protected void onResume() { super.onResume(); Net.get().addListener(this); }
+    @Override protected void onPause() { Net.get().removeListener(this); super.onPause(); }
     @Override protected void onDestroy() { Net.get().removeListener(this); super.onDestroy(); }
 
     @Override public void onMessage(JSONObject m) {
@@ -114,8 +117,32 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
             adapter.notifyDataSetChanged();
             return;
         }
-        if ("report_ok".equals(t)) { toast(m.optString("msg", "举报已提交")); return; }
-        if ("block_ok".equals(t)) { toast(m.optBoolean("blocked") ? "已拉黑" : "已解除拉黑"); return; }
+        if ("report_ok".equals(t) && !waitingReportId.isEmpty()
+                && waitingReportId.equals(m.optString("requestId"))) {
+            waitingReportId = "";
+            toast(m.optString("msg", "举报已提交"));
+            return;
+        }
+        if ("block_ok".equals(t) && !waitingBlockId.isEmpty()
+                && waitingBlockId.equals(m.optString("requestId"))) {
+            waitingBlockId = "";
+            toast(m.optBoolean("blocked") ? "已拉黑，对方无法继续私信或关注你" : "已解除拉黑");
+            finish();
+            return;
+        }
+        if ("err".equals(t)) {
+            String requestId = m.optString("requestId");
+            if (!waitingReportId.isEmpty() && waitingReportId.equals(requestId)) {
+                waitingReportId = "";
+                toast(m.optString("msg", "举报未能提交"));
+                return;
+            }
+            if (!waitingBlockId.isEmpty() && waitingBlockId.equals(requestId)) {
+                waitingBlockId = "";
+                toast(m.optString("msg", "拉黑未能完成"));
+                return;
+            }
+        }
         if ("err".equals(t) && "blocked".equals(m.optString("code"))) {
             toast(m.optString("msg", "你们之间暂时无法发送消息")); return;
         }
@@ -161,11 +188,14 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
 
     private void showSafetyMenu() {
         if (!hasPeer()) return;
-        String[] choices = {"举报该用户", "拉黑该用户", "取消"};
-        new AlertDialog.Builder(this).setTitle("关系与安全").setItems(choices, (d, which) -> {
-            if (which == 0) reportPeer();
-            else if (which == 1) blockPeer();
-        }).show();
+        String[] choices = {"举报该用户", "拉黑该用户"};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("关系与安全")
+                .setItems(choices, (d, which) -> {
+                    if (which == 0) reportPeer();
+                    else blockPeer();
+                }).setNegativeButton("取消", null).create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
     }
 
     private void openProfile() {
@@ -177,25 +207,60 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void reportPeer() {
-        try {
-            JSONObject o = new JSONObject();
-            o.put("t", "report");
-            if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
-            o.put("reason", "私聊内容或诱导行为");
-            o.put("requestId", "report_chat_" + java.util.UUID.randomUUID().toString().replace("-", ""));
-            Net.get().send(o);
-        } catch (Exception ignored) { }
+        if (!waitingReportId.isEmpty()) { toast("举报正在提交"); return; }
+        UserReportDialog.show(this, peerName, (reason, requestId) -> {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("t", "report");
+                if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
+                o.put("reason", reason);
+                o.put("context", "私聊会话");
+                o.put("requestId", requestId);
+                boolean sent = Net.get().send(o);
+                if (sent) {
+                    waitingReportId = requestId;
+                    expireRequest(requestId, true);
+                }
+                else toast("服务器未连接，举报未提交");
+                return sent;
+            } catch (Exception ignored) {
+                toast("举报未能提交，请重试");
+                return false;
+            }
+        });
     }
 
     private void blockPeer() {
-        try {
-            JSONObject o = new JSONObject();
-            o.put("t", "block");
-            if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
-            Net.get().send(o);
-        } catch (Exception ignored) { }
-        toast("已拉黑，对方无法继续私信或关注你");
-        finish();
+        if (!waitingBlockId.isEmpty()) { toast("拉黑请求正在处理"); return; }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("拉黑 " + peerName + "？")
+                .setMessage("拉黑后将互相无法私聊、关注，对方也不会出现在你的推荐中。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("拉黑", (d, w) -> {
+                    try {
+                        String requestId = "block_chat_" + java.util.UUID.randomUUID().toString().replace("-", "");
+                        JSONObject o = new JSONObject();
+                        o.put("t", "block");
+                        if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
+                        o.put("requestId", requestId);
+                        if (Net.get().send(o)) {
+                            waitingBlockId = requestId;
+                            expireRequest(requestId, false);
+                        }
+                        else toast("服务器未连接，拉黑未完成");
+                    } catch (Exception ignored) { toast("拉黑未能完成，请重试"); }
+                }).create();
+        dialog.show();
+        ThemeApplier.applyDialog(dialog);
+    }
+
+    private void expireRequest(String requestId, boolean report) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            String active = report ? waitingReportId : waitingBlockId;
+            if (!requestId.equals(active)) return;
+            if (report) waitingReportId = ""; else waitingBlockId = "";
+            toast("服务器暂未确认，稍后可重试");
+        }, 15000L);
     }
 
     private boolean hasPeer() { return !peerPublicId.isEmpty() || !peerId.isEmpty(); }

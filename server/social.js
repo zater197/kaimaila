@@ -77,8 +77,9 @@ function rateAllowed(ws, action) {
   buckets.set(action, hits);
   return true;
 }
-function rateDenied(ws) {
-  if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'err', msg: '操作太快了，稍等一下' }));
+function rateDenied(ws, requestId) {
+  if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'err', msg: '操作太快了，稍等一下',
+    ...(requestId ? { requestId: String(requestId) } : {}) }));
 }
 
 // 直接以 store.state.moments 为准：云 hydrate 会替换这个数组，本地缓存会读到旧数据
@@ -1025,10 +1026,11 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
       }
       case 'block':
       case 'unblock': {
-        if (!rateAllowed(ws, 'block')) { rateDenied(ws); return true; }
+        const requestId = String(m.requestId || m.clientOrderId || '');
+        if (!rateAllowed(ws, 'block')) { rateDenied(ws, requestId); return true; }
         const to = targetId(m);
         if (m.toPublicId && !to) {
-          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号', requestId }));
           return true;
         }
         if (!to || to === s.id) return true;
@@ -1036,10 +1038,10 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const targetPublicId = publicActorId(to);
         const finish = result => {
           if (!result || result.err) {
-            ws.send(JSON.stringify({ t: 'err', code: 'social_relation_failed', msg: result && result.err || '关系操作失败，请稍后重试' }));
+            ws.send(JSON.stringify({ t: 'err', code: 'social_relation_failed', msg: result && result.err || '关系操作失败，请稍后重试', requestId }));
             return;
           }
-          ws.send(JSON.stringify({ t: 'block_ok', toPublicId: targetPublicId, blocked: on, duplicate: !!result.duplicate }));
+          ws.send(JSON.stringify({ t: 'block_ok', toPublicId: targetPublicId, blocked: on, duplicate: !!result.duplicate, requestId }));
           security.record(on ? 'user_block' : 'user_unblock', 'info', ws, { uid: s.id, target: to });
           pushUserLists(sessions, bots);
         };
@@ -1059,10 +1061,11 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         return true;
       }
       case 'report': {
-        if (!rateAllowed(ws, 'report')) { rateDenied(ws); return true; }
+        const requestId = String(m.requestId || m.clientOrderId || '');
+        if (!rateAllowed(ws, 'report')) { rateDenied(ws, requestId); return true; }
         const to = targetId(m);
         if (m.toPublicId && !to) {
-          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号', requestId }));
           return true;
         }
         const reason = String(m.reason || '其他').slice(0, 80);
@@ -1073,18 +1076,18 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const knownTarget = !!mappedTarget || !!store.getProfile(to) || !!findSession(sessions, to)
           || !!(bots && bots.isBot(to));
         if (!knownTarget) {
-          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个用户' }));
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个用户', requestId }));
           return true;
         }
         const targetPublicId = publicActorId(to);
         const finishReport = result => {
           if (!result || result.err) {
-            ws.send(JSON.stringify({ t: 'err', code: 'report_failed', msg: result && result.err || '举报提交失败，请稍后重试' }));
+            ws.send(JSON.stringify({ t: 'err', code: 'report_failed', msg: result && result.err || '举报提交失败，请稍后重试', requestId }));
             return;
           }
           if (!result.duplicate) security.record('user_report', 'warn', ws, { uid: s.id, target: to, reason });
           ws.send(JSON.stringify({ t: 'report_ok', toPublicId: targetPublicId, reportId: result.reportId,
-            duplicate: !!result.duplicate, msg: '举报已提交，平台会进行核查' }));
+            duplicate: !!result.duplicate, msg: '举报已提交，平台会进行核查', requestId }));
         };
         if (persistence.remoteAuthoritative === true && typeof persistence.atomicReportCreate === 'function') {
           enqueueRelationMutation(s.id, () => ReportService.create(s.id, to, reason, context,
