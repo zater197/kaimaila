@@ -2345,19 +2345,30 @@ function planCompanionSessionEnd(uid, roomId, durationSec, peerIds, at = Date.no
     touchActivityProfile(nextProfile, milestone.id === 'companion5' ? 5 : 2);
   }
   const familyPlan = rewards.length ? planFamilyTaskTick(id, 'companion', 1, at) : null;
-  if (rewards.length) nextProfile.companionDays = (Number(nextProfile.companionDays) || 0) + 1;
+  if (rewards.length && nextProfile.companionDayCounted !== day) {
+    nextProfile.companionDays = (Number(nextProfile.companionDays) || 0) + 1;
+    nextProfile.companionDayCounted = day;
+  }
   const rewardDiamonds = rewards.reduce((sum, item) => sum + Math.max(0, Number(item.diamonds) || 0), 0);
   return { ok: true, status, expectedProfile, nextProfile, familyPlan, rewards,
     reward: { diamonds: rewardDiamonds },
     response: { ...status, rewards, requestId: String(requestId || '') } };
 }
 
-async function companionRewardRemote(uid, roomId, durationSec, peerIds) {
-  const firstPlan = planCompanionSessionEnd(uid, roomId, durationSec, peerIds, Date.now(), '');
-  if (!firstPlan || !firstPlan.ok || !firstPlan.rewards || !firstPlan.rewards.length) return firstPlan;
-  const milestoneKey = firstPlan.rewards.map(item => item.id).join('_');
-  const digest = crypto.createHash('sha256').update(`${uid}|${roomId}|${taskDayKey()}|${milestoneKey}`).digest('hex').slice(0, 32);
-  const requestId = `companion_${digest}`;
+function companionRewardRequestKey(uid, roomId, durationSec, peerIds, sessionStartedAt) {
+  const user = String(uid || ''), room = String(roomId || '');
+  const seconds = Math.max(0, Math.floor(Number(durationSec) || 0));
+  const reached = COMPANION_MILESTONES.filter(item => seconds >= item.seconds).map(item => item.id);
+  if (!user || !room || !reached.length) return '';
+  const peers = Array.isArray(peerIds) ? peerIds.map(String).filter(x => x && x !== user && !x.startsWith('bot_')).sort() : [];
+  const startedAt = Math.max(0, Math.trunc(Number(sessionStartedAt) || (Date.now() - seconds * 1000)));
+  const digest = crypto.createHash('sha256')
+    .update([user, room, taskDayKey(), startedAt, peers.join(','), reached.join('_')].join('|'))
+    .digest('hex').slice(0, 32);
+  return 'companion_' + digest;
+}
+
+async function companionRewardRemote(uid, roomId, durationSec, peerIds, requestId) {
   const plan = planCompanionSessionEnd(uid, roomId, durationSec, peerIds, Date.now(), requestId);
   if (!plan || !plan.ok) return plan || { err: '陪伴奖励计划失败' };
   if (plan.replay) {
@@ -2393,46 +2404,55 @@ async function companionRewardRemote(uid, roomId, durationSec, peerIds) {
 }
 
 // 陪伴房离开/在线结算时调用：joinedAt 在 server.js 计算，客户端没有可控的计时入口。
-function companionSessionEnd(uid, roomId, durationSec, peerIds) {
+function companionSessionEnd(uid, roomId, durationSec, peerIds, sessionStartedAt) {
   const status = companionStatus(uid, roomId, durationSec, peerIds);
   const id = String(uid || '');
   const peers = Array.isArray(peerIds) ? peerIds.map(String).filter(x => x && x !== id && !x.startsWith('bot_')) : [];
   const seconds = status.seconds;
   if (!status.ok || peers.length === 0 || seconds < COMPANION_MILESTONES[0].seconds)
     return { ...status, rewards: [], reason: peers.length ? '停留时间未达到5分钟' : '需要两位真实成员同时在房内' };
+  const startedAt = Math.max(0, Math.trunc(Number(sessionStartedAt) || (Date.now() - seconds * 1000)));
+  const requestId = companionRewardRequestKey(id, roomId, seconds, peers, startedAt);
   if (persistence.remoteAuthoritative === true && typeof persistence.atomicCompanionReward === 'function') {
-    return enqueueActivityMutation(id, () => companionRewardRemote(id, roomId, seconds, peers));
+    return enqueueActivityMutation(id, () => companionRewardRemote(id, roomId, seconds, peers, requestId));
   }
-  return companionSessionEndLocal(id, roomId, seconds, peers);
+  if (persistence.remoteAuthoritative === true) return { err: '当前服务未启用陪伴奖励原子事务' };
+  return companionSessionEndLocal(id, roomId, seconds, peers, requestId, startedAt);
 }
 
-function companionSessionEndLocal(id, roomId, seconds, peers) {
-  const p = profile(id), day = taskDayKey();
-  const claimed = p.companionRewards[day] || (p.companionRewards[day] = {});
-  const rewards = [];
-  for (const milestone of COMPANION_MILESTONES) {
-    if (seconds < milestone.seconds || claimed[milestone.id]) continue;
-    claimed[milestone.id] = { at: Date.now(), roomId: String(roomId), partner: peers[0] };
-    const g = Gift.grantExpirable(id, milestone.reward);
-    const reward = { id: milestone.id, name: milestone.name, item: milestone.item,
-      diamonds: milestone.reward, expirable: g.expirable, expireAt: g.expireAt };
-    if (milestone.frame) {
-      const frame = { id: milestone.frame, name: milestone.item, type: 'frame', expiresAt: Date.now() + COMPANION_FRAME_TTL_MS };
-      p.temporaryAssets[milestone.frame] = frame;
-      reward.asset = frame;
-    }
-    rewards.push(reward);
-    missionTick(id, milestone.id, 1);
-    if (milestone.id === 'companion5') touchActivity(id, 5);
-    else touchActivity(id, 2);
-  }
-  if (rewards.length) {
-    p.companionDays = (Number(p.companionDays) || 0) + 1;
-    familyTaskTick(id, 'companion', 1);
-    store.saveSoon();
-  }
-  const refreshed = companionStatus(id, roomId, seconds, peers);
-  return { ...refreshed, rewards };
+function companionSessionEndLocal(id, roomId, seconds, peers, requestId, sessionStartedAt) {
+  const plan = planCompanionSessionEnd(id, roomId, seconds, peers, Date.now(), requestId);
+  if (!plan || !plan.ok) return plan || { err: '陪伴奖励计划失败' };
+  if (plan.replay) return { ...companionStatus(id, roomId, seconds, peers),
+    rewards: Array.isArray(plan.response && plan.response.rewards) ? plan.response.rewards : [], duplicate: true };
+  const familyPlan = plan.familyPlan;
+  const rewardTotal = Math.max(0, Math.trunc(Number(plan.reward && plan.reward.diamonds) || 0));
+  // 用稳定请求号签名：重试时计划器已看见档位领取标记，plan.rewards 会为空，
+  // 但钱包事务需要先命中已缓存请求，才能原样返回上次成功结果。
+  const fingerprint = [String(roomId), String(sessionStartedAt || 0), requestId].join('|');
+  const result = Gift.localWalletAction(id, 0, 'companion_reward', requestId, fingerprint,
+    (platform, wallet) => {
+      if (!plan.rewards || !plan.rewards.length) return { err: '本次陪伴档位已结算' };
+      platform.profiles[String(id)] = cloneValue(plan.nextProfile);
+      if (familyPlan && familyPlan.familyId && familyPlan.nextFamilyState) {
+        if (!platform.familyTasks || typeof platform.familyTasks !== 'object') platform.familyTasks = {};
+        platform.familyTasks[String(familyPlan.familyId)] = cloneValue(familyPlan.nextFamilyState);
+      }
+      const reference = ['companion_reward', String(id), requestId, 'expirable'].join(':');
+      const grant = creditExpirableDraft(platform, wallet, String(id), rewardTotal,
+        'companion_reward', reference, { roomId: String(roomId), partnerPublicId: plan.status.partner,
+          milestones: plan.rewards.map(item => item.id) });
+      if (grant.err) return grant;
+      let running = grant.expirable - rewardTotal;
+      const rewards = plan.rewards.map(item => ({ ...item,
+        expirable: running += Math.max(0, Number(item.diamonds) || 0), expireAt: grant.expireAt }));
+      return { rewards };
+    });
+  if (result && !result.ok && result.err === '本次陪伴档位已结算')
+    return { ...companionStatus(id, roomId, seconds, peers), rewards: [] };
+  if (!result || !result.ok) return { err: result && result.err || '陪伴奖励未能安全保存，请稍后重试' };
+  return { ...companionStatus(id, roomId, seconds, peers),
+    rewards: Array.isArray(result.rewards) ? result.rewards : [], duplicate: !!result.duplicate };
 }
 
 // ---------------------------------------------------------------- 粉丝团

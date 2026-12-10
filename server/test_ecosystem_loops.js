@@ -41,8 +41,26 @@ ok(comp.ok && comp.eligible && comp.rewards.length === 4
   '双人停留60分钟解锁四档奖励且伙伴只返回公开号');
 ok((Gift.walletOf('loopCompA').expirable || 0) >= 100, '陪伴奖励进入限时钻桶');
 ok(P.viewProfile('loopCompA').temporaryAssets.some(x => x.id === 'companion_night_ring'), '60分钟奖励包含临时头像框');
+const companionBalance = Gift.walletOf('loopCompA').expirable;
 const compDup = P.companionSessionEnd('loopCompA', 'compRoom', 3600, ['loopCompB']);
-ok(compDup.rewards.length === 0, '同一任务日陪伴奖励不可重复领取');
+ok(compDup.ok && compDup.duplicate && compDup.rewards.length === 4
+  && Gift.walletOf('loopCompA').expirable === companionBalance
+  && store.state.platform.walletLedger.filter(x => x.uid === 'loopCompA' && x.kind === 'companion_reward').length === 1,
+  '陪伴请求重放返回缓存奖励但账本只发放一次');
+ok(P.profile('loopCompA').companionDays === 1, '同一天跨多个陪伴里程碑只记为一个活跃日');
+const progressiveUid = 'loopCompProgressive_' + process.pid;
+reset(progressiveUid);
+const sessionStartedAt = now - 600000;
+const firstMilestone = P.companionSessionEnd(progressiveUid, 'compProgressive', 300, ['loopCompPartner'], sessionStartedAt);
+const firstRetry = P.companionSessionEnd(progressiveUid, 'compProgressive', 300, ['loopCompPartner'], sessionStartedAt);
+const nextMilestone = P.companionSessionEnd(progressiveUid, 'compProgressive', 600, ['loopCompPartner'], sessionStartedAt);
+const nextRetry = P.companionSessionEnd(progressiveUid, 'compProgressive', 600, ['loopCompPartner'], sessionStartedAt);
+ok(firstMilestone.rewards.length === 1 && firstMilestone.rewards[0].id === 'companion5'
+  && firstRetry.duplicate && firstRetry.rewards.length === 1
+  && nextMilestone.rewards.length === 1 && nextMilestone.rewards[0].id === 'companion10'
+  && nextRetry.duplicate && Gift.walletOf(progressiveUid).expirable === 15,
+  '同一陪伴会话分档结算、单档可重放且下一档独立发放');
+ok(P.profile(progressiveUid).companionDays === 1, '分批领取里程碑不会重复累计陪伴天数');
 
 // 关系成长来自真实同房时长，并有每日上限，避免反复进出房间刷亲密值。
 const roomRelation = P.addIntimacy('loopRoomA', 'loopRoomB', 12, 'room_time');

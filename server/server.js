@@ -736,9 +736,9 @@ function settleActiveCompanionRooms() {
         // 进度和奖励都由服务端推送；客户端只渲染，不参与计时或发放。
         const status = Platform.companionStatus(member.id, room.id, seconds, memberPeers);
         member.ws.send(JSON.stringify({ t: 'companion_status', ...status }));
-        const reward = Platform.companionSessionEnd(member.id, room.id, seconds, memberPeers);
+        const reward = Platform.companionSessionEnd(member.id, room.id, seconds, memberPeers, overlapStartedAt);
         Promise.resolve(reward).then(result => {
-          if (result && result.rewards && result.rewards.length) {
+          if (result && !result.duplicate && result.rewards && result.rewards.length) {
             member.ws.send(JSON.stringify({ t: 'companion_reward', ...result }));
           }
         }).catch(e => console.error('[companion] active reward failed:', e.message));
@@ -832,9 +832,9 @@ function leaveRoom(ws, silent = false) {
     }
     try {
       const reward = Platform.companionSessionEnd(s.id, room.id,
-        Math.max(0, Math.floor((Date.now() - overlapStartedAt) / 1000)), peers);
+        Math.max(0, Math.floor((Date.now() - overlapStartedAt) / 1000)), peers, overlapStartedAt);
       Promise.resolve(reward).then(result => {
-        if (result && result.rewards && result.rewards.length) {
+        if (result && !result.duplicate && result.rewards && result.rewards.length) {
           ws.send(JSON.stringify({ t: 'companion_reward', ...result }));
         }
       }).catch(e => console.error('[companion] settle failed:', e.message));
