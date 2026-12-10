@@ -28,6 +28,10 @@ public final class Net {
         void onError(String reason);
     }
 
+    public interface SessionListener {
+        void onSessionEnded(String reason);
+    }
+
     /** 二进制帧监听（屏幕共享的 JPEG 帧），与 JSON Listener 分开，避免污染普通页面 */
     public interface BinaryListener {
         void onBinary(byte[] data);
@@ -51,6 +55,7 @@ public final class Net {
     public boolean didRehello() { return helloSentByNet; }
     /** 多页面同时监听：房间页常驻，游戏页进入时追加，消息广播给全部 */
     private final java.util.List<Listener> listeners = new java.util.ArrayList<>();
+    private final java.util.List<SessionListener> sessionListeners = new java.util.ArrayList<>();
     private final java.util.List<BinaryListener> binaryListeners = new java.util.ArrayList<>();
 
     /** 会话状态：内部 uid 与可展示开麦号分离；后者只用于展示/搜索，不参与鉴权 */
@@ -78,6 +83,14 @@ public final class Net {
         listeners.remove(l);
     }
 
+    public synchronized void addSessionListener(SessionListener l) {
+        if (l != null && !sessionListeners.contains(l)) sessionListeners.add(l);
+    }
+
+    public synchronized void removeSessionListener(SessionListener l) {
+        sessionListeners.remove(l);
+    }
+
     public synchronized void addBinaryListener(BinaryListener l) {
         if (l != null && !binaryListeners.contains(l)) binaryListeners.add(l);
     }
@@ -96,8 +109,18 @@ public final class Net {
         });
     }
 
-    /** 外部入口：显式换连接；不能清空 listeners，否则历史页面/红点监听会被静默抹掉 */
+    /** 通知房间界面：服务端连接重置后，房间成员关系已不再有效。 */
+    private void notifySessionEnded(String reason) {
+        Runnable dispatch = () -> {
+            for (SessionListener x : new java.util.ArrayList<>(sessionListeners)) x.onSessionEnded(reason);
+        };
+        if (Looper.myLooper() == MAIN.getLooper()) dispatch.run();
+        else MAIN.post(dispatch);
+    }
+
+    /** 外部入口：显式换连接；监听者保留，房间状态由会话失效回调清理。 */
     public synchronized void connect(String url, Listener l) {
+        if (lastUrl != null) notifySessionEnded("连接已重置");
         generation++;
         lastUrl = url;
         retryCount = 0;
@@ -156,6 +179,7 @@ public final class Net {
                 MAIN.post(() -> {
                     if (gen != generation) return;
                     open = false;
+                    notifySessionEnded(reason);
                     for (Listener x : new java.util.ArrayList<>(listeners)) x.onClosed(reason);
                     scheduleReconnect(gen);
                 });
@@ -164,8 +188,9 @@ public final class Net {
                 MAIN.post(() -> {
                     if (gen != generation) return;
                     open = false;
-                    for (Listener x : new java.util.ArrayList<>(listeners))
-                        x.onError(t.getMessage() == null ? "连接失败" : t.getMessage());
+                    String reason = t.getMessage() == null ? "连接失败" : t.getMessage();
+                    notifySessionEnded(reason);
+                    for (Listener x : new java.util.ArrayList<>(listeners)) x.onError(reason);
                     scheduleReconnect(gen);
                 });
             }
@@ -203,6 +228,7 @@ public final class Net {
 
     /** 用户主动退出：停掉自动重连 */
     public synchronized void close() {
+        if (lastUrl != null) notifySessionEnded("连接已关闭");
         generation++;
         reconnectScheduled = false;
         lastUrl = null;

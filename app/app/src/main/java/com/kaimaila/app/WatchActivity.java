@@ -40,7 +40,7 @@ import org.json.JSONObject;
  *
  * 语音与画面彻底解耦：语音仍走房间 WebRTC 直连，退出本页不影响房间。
  */
-public class WatchActivity extends AppCompatActivity implements Net.Listener {
+public class WatchActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private static final int REQ_MIC = 21;
     private static final double SYNC_THRESHOLD = 1.2; // 秒，超过才 seek
@@ -139,6 +139,7 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
         } else startVoice();
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         send("watch_sync", null);     // 拉取当前放映状态
         ui.post(ticker);
         hintHeadset();
@@ -382,6 +383,11 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
         }
     }
     @Override public void onOpen() { send("watch_sync", null); }
+    @Override public void onSessionEnded(String reason) {
+        if (roomId == null || roomId.isEmpty() || isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，房间会话已结束");
+        finish();
+    }
     @Override public void onClosed(String reason) { }
     @Override public void onError(String reason) { }
 
@@ -394,6 +400,7 @@ public class WatchActivity extends AppCompatActivity implements Net.Listener {
     @Override protected void onDestroy() {
         ui.removeCallbacks(ticker);
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         if (voice != null) voice.setSpeakingListener(null);
         try { video.stopPlayback(); } catch (Exception ignored) { }
         super.onDestroy();

@@ -46,7 +46,7 @@ import java.util.List;
  *  - 对话：ChatManager（房间公聊，游戏内发言走各自裁判通道）
  * 游戏入口（狼人杀/俄罗斯方块）作为房间内的可选玩法，不再占据空聊天区。
  */
-public class RoomActivity extends AppCompatActivity implements Net.Listener {
+public class RoomActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private static final int REQ_MIC = 1;
 
@@ -415,6 +415,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         btnSpeaker.setText(voice.isSpeakerOn() ? "🔊" : "🎧");
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         send("room_seats", null);   // 拉取当前麦位快照
         send("room_activity", null); // 拉取服务端统一房间动态
         requestRoomPromotions();
@@ -3164,8 +3165,14 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             requestRoomPromotions();
         }
     }
-    @Override public void onClosed(String reason) { toast("与服务器断开"); }
-    @Override public void onError(String reason) { toast("网络错误: " + reason); }
+    private void finishStaleRoomSession() {
+        if (isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，房间会话已结束");
+        finish();
+    }
+    @Override public void onSessionEnded(String reason) { finishStaleRoomSession(); }
+    @Override public void onClosed(String reason) { finishStaleRoomSession(); }
+    @Override public void onError(String reason) { finishStaleRoomSession(); }
 
     @Override protected void onResume() {
         super.onResume();
@@ -3221,6 +3228,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     @Override protected void onDestroy() {
         super.onDestroy();
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         if (fx != null) fx.destroy();
         diagHandler.removeCallbacksAndMessages(null);
         GiftManager.get().setListener(null);

@@ -40,10 +40,12 @@ import java.util.UUID;
  * 大厅：4 个主 Tab（广场/游戏/消息/我的）+ 房间目录与动态二级页 + 服务器连接。
  * 房间列表、在线用户、私聊、朋友圈均来自服务器真实数据。
  */
-public class MainActivity extends AppCompatActivity implements Net.Listener {
+public class MainActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private final ArrayList<JSONObject> rooms = new ArrayList<>();
     private final ArrayList<JSONObject> allRooms = new ArrayList<>();
+    private boolean roomSnapshotAvailable = false;
+    private boolean roomConnectionWarningShown = false;
     private final ArrayList<JSONObject> users = new ArrayList<>();
     private final ArrayList<JSONObject> moments = new ArrayList<>();
     private final Map<String, JSONObject> convMap = new LinkedHashMap<>();
@@ -141,6 +143,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         setupSquare();
         setupMe();
 
+        Net.get().addSessionListener(this);
         doConnect();
     }
 
@@ -170,6 +173,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
     @Override
     protected void onDestroy() {
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         PlatformManager.get().removeListener(platformListener);
         if (fx != null) fx.destroy();
         super.onDestroy();
@@ -965,6 +969,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
     }
 
     @Override public void onOpen() {
+        roomConnectionWarningShown = false;
         // 自动重连时 Net 已经用持久 uid 补发过 hello，这里再发会造成双 hello、
         // 服务端推两遍 rooms/user_list/moment_list。
         if (Net.get().didRehello()) return;
@@ -1417,20 +1422,28 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         TextView emptySubtitle = findViewById(R.id.roomEmptySubtitle);
         TextView emptyAction = findViewById(R.id.btnEmptyCreate);
         boolean searching = !roomQuery.trim().isEmpty();
-        if (emptyTitle != null) emptyTitle.setText(searching ? "没有找到相关房间"
+        if (emptyTitle != null) emptyTitle.setText(!roomSnapshotAvailable ? "房间列表不可用"
+                : searching ? "没有找到相关房间"
                 : "all".equals(roomKind) ? "现在还没有开放房间" : "这个分类暂无房间");
-        if (emptySubtitle != null) emptySubtitle.setText(searching ? "试试房号、房主昵称或开麦号"
+        if (emptySubtitle != null) emptySubtitle.setText(!roomSnapshotAvailable ? "连接恢复后自动刷新"
+                : searching ? "试试房号、房主昵称或开麦号"
                 : "all".equals(roomKind) ? "开一间，邀请朋友来开麦" : "切换分类看看，或创建一间");
-        if (emptyAction != null) emptyAction.setText(searching ? "清除搜索" : "创建房间");
+        if (emptyAction != null) {
+            emptyAction.setText(!roomSnapshotAvailable ? (searching ? "清除搜索" : "等待连接")
+                    : searching ? "清除搜索" : "创建房间");
+            emptyAction.setEnabled(roomSnapshotAvailable || searching);
+        }
         refreshHomeParties();
         int playing = 0;
         for (JSONObject r : allRooms) if (!r.optString("playing", "").isEmpty()) playing++;
-        setTextIfExists(R.id.homeRoomsStat, String.valueOf(allRooms.size()));
-        setTextIfExists(R.id.homeGamesStat, String.valueOf(playing));
+        setTextIfExists(R.id.homeRoomsStat, (roomSnapshotAvailable ? String.valueOf(allRooms.size()) : "—"));
+        setTextIfExists(R.id.homeGamesStat, (roomSnapshotAvailable ? String.valueOf(playing) : "—"));
     }
 
     private void parseRooms(JSONArray arr) {
         if (arr == null) return;
+        roomSnapshotAvailable = true;
+        roomConnectionWarningShown = false;
         allRooms.clear();
         for (int i = 0; i < arr.length(); i++) {
             try { allRooms.add(arr.getJSONObject(i)); } catch (Exception ignored) { }
@@ -1438,8 +1451,26 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         applyRoomFilter();
     }
 
-    @Override public void onClosed(String reason) { toast("连接已断开"); }
-    @Override public void onError(String reason) { toast("连接失败：" + reason); }
+    private void invalidateRoomSnapshot() {
+        roomSnapshotAvailable = false;
+        allRooms.clear();
+        applyRoomFilter();
+    }
+    private void showConnectionWarning(String message) {
+        if (resumed && !roomConnectionWarningShown) {
+            toast(message);
+            roomConnectionWarningShown = true;
+        }
+    }
+    @Override public void onSessionEnded(String reason) { invalidateRoomSnapshot(); }
+    @Override public void onClosed(String reason) {
+        invalidateRoomSnapshot();
+        showConnectionWarning("连接已断开");
+    }
+    @Override public void onError(String reason) {
+        invalidateRoomSnapshot();
+        showConnectionWarning("连接失败，正在重试");
+    }
 
     // ---------------------------------------------------------------- 弹窗
     private void showCreateRoomDialog() { showCreateRoomDialog("chat"); }

@@ -24,7 +24,7 @@ import java.util.List;
  *      → 1 号位点开始（tr_start）→ 收到 tr_started 跳 TetrisActivity。
  * 2v2 时座位区显示 4 个头像；共用地盘、格子翻倍的棋盘在对战页体现。
  */
-public class TetrisLobbyActivity extends Activity implements Net.Listener {
+public class TetrisLobbyActivity extends Activity implements Net.Listener, Net.SessionListener {
     private String mode = "1v1";
     private boolean coop = false;              // 合作/对战仅为视觉切换，不改玩法
     private String myId, myPublicId, roomName, roomId, hostId;
@@ -106,6 +106,7 @@ public class TetrisLobbyActivity extends Activity implements Net.Listener {
         findViewById(R.id.tlModeCoop).setBackgroundResource(R.drawable.tl_mode_unsel);
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         // 请求房间成员列表（服务端在 hello/room_joined 时会推）
         send("tr_ready_open", putMode(new JSONObject(), mode));
         renderSeats();
@@ -345,12 +346,19 @@ public class TetrisLobbyActivity extends Activity implements Net.Listener {
     }
 
     @Override public void onOpen() { }
-    @Override public void onClosed(String reason) { if (!started) toast("连接断开：" + reason); }
-    @Override public void onError(String reason) { toast(reason); }
+    private void finishStaleRoomSession() {
+        if (isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，准备房间已结束");
+        finish();
+    }
+    @Override public void onSessionEnded(String reason) { finishStaleRoomSession(); }
+    @Override public void onClosed(String reason) { finishStaleRoomSession(); }
+    @Override public void onError(String reason) { finishStaleRoomSession(); }
 
     @Override
     protected void onDestroy() {
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         // 直达准备页后返回大厅要退房，否则房间成员/麦位残留
         if (!started) {
             JSONObject o = new JSONObject();

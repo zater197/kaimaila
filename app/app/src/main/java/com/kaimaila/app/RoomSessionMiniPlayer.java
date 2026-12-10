@@ -21,10 +21,10 @@ import java.lang.ref.WeakReference;
 
 /**
  * App-local floating room control. The server is authoritative: it appears only after
- * room_joined and disappears only after room_left/room_closed/room_banned.
+ * room_joined and clears on authoritative room events or session invalidation.
  * No SYSTEM_ALERT_WINDOW permission and no room state is persisted on the device.
  */
-public final class RoomSessionMiniPlayer implements Application.ActivityLifecycleCallbacks, Net.Listener {
+public final class RoomSessionMiniPlayer implements Application.ActivityLifecycleCallbacks, Net.Listener, Net.SessionListener {
     private static final int SIZE_DP = 64;
     private static RoomSessionMiniPlayer instance;
 
@@ -50,6 +50,7 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
         this.app = app;
         app.registerActivityLifecycleCallbacks(this);
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
     }
 
     public static synchronized void install(Application app) {
@@ -313,5 +314,7 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
 
     @Override public void onOpen() { }
     @Override public void onClosed(String reason) { }
+
+    @Override public void onSessionEnded(String reason) { clearRoom(); }
     @Override public void onError(String reason) { }
 }

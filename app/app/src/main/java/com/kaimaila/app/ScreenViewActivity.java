@@ -34,7 +34,7 @@ import org.json.JSONObject;
  * 所有操作触屏完成，不弹文字列表。
  */
 public class ScreenViewActivity extends AppCompatActivity
-        implements Net.Listener, Net.BinaryListener {
+        implements Net.Listener, Net.BinaryListener, Net.SessionListener {
 
     private static final int REQ_CAPTURE = 61;
     private static final int REQ_MIC = 62;
@@ -78,6 +78,7 @@ public class ScreenViewActivity extends AppCompatActivity
 
         // 先注册监听再发订阅，否则服务端瞬间回包会被错过，页面永久停在"等待画面"
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         Net.get().addBinaryListener(this);
         if (isShareRole) {
             txtTitle.setText("📤 共享我的屏幕");
@@ -272,6 +273,11 @@ public class ScreenViewActivity extends AppCompatActivity
         }
     }
     @Override public void onClosed(String reason) { watchSent = false; }
+    @Override public void onSessionEnded(String reason) {
+        if (isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，共享房间会话已结束");
+        finish();
+    }
     @Override public void onError(String reason) {
         runOnUiThread(() -> txtStatus.setText("连接异常：" + reason));
     }
@@ -283,6 +289,7 @@ public class ScreenViewActivity extends AppCompatActivity
             try { Net.get().send(new JSONObject("{\"t\":\"screen_unwatch\"}")); } catch (Exception ignored) { }
         }
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         Net.get().removeBinaryListener(this);
         if (voice != null) voice.setSpeakingListener(null);
         super.onDestroy();

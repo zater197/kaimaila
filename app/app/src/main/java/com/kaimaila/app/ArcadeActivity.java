@@ -36,7 +36,7 @@ import org.json.JSONObject;
  *  - 语音复用房间 WebRTC 直连，边玩边聊；分数榜实时广播。
  *  - WebView 与语音完全解耦，JS 仅通过 KML.onScore 上报分数，不接触任何账号/资金。
  */
-public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
+public class ArcadeActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private static final int REQ_MIC = 22;
 
@@ -123,6 +123,7 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         } else startVoice();
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         send("arcade_sync", null);
         sendRequestedGame();
         ui.post(ticker);
@@ -365,6 +366,11 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
         send("arcade_sync", null);
         sendRequestedGame();
     }
+    @Override public void onSessionEnded(String reason) {
+        if (roomId == null || roomId.isEmpty() || isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，房间会话已结束");
+        finish();
+    }
     @Override public void onClosed(String reason) { }
     @Override public void onError(String reason) { }
 
@@ -376,6 +382,7 @@ public class ArcadeActivity extends AppCompatActivity implements Net.Listener {
     @Override protected void onDestroy() {
         ui.removeCallbacks(ticker);
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         if (voice != null) voice.setSpeakingListener(null);
         try { web.destroy(); } catch (Exception ignored) { }
         super.onDestroy();

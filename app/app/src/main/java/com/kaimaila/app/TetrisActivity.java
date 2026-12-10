@@ -37,7 +37,7 @@ import java.util.Random;
  *  - 危险：堆到高处时屏幕边缘红光闪烁
  * 规则：消1行不攻击、2→1、3→2、4→4；白色为对手攻来的垃圾行；队伍制只打敌方。
  */
-public class TetrisActivity extends AppCompatActivity implements Net.Listener {
+public class TetrisActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     // ---------------- 盘面常量 ----------------
     static final int COLS = 10, ROWS = 20;          // 默认（1v1/混战）列数
@@ -199,6 +199,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         }));
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         aliveCount = Math.max(1, getIntent().getIntExtra("count", 1));
 
         // 底部消息区 + 礼物面板
@@ -711,6 +712,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
         if (repeatTask != null) handler.removeCallbacks(repeatTask);
         if (animTask != null) handler.removeCallbacks(animTask);
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
     }
 
     // ------------------------------------------------------------ 服务器消息
@@ -824,9 +826,12 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener {
     }
 
     @Override public void onOpen() { }
-    @Override public void onClosed(String reason) {
-        toast("与服务器断开");
+    private void finishStaleRoomSession() {
+        if (isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，对局已结束");
         finish();
     }
-    @Override public void onError(String reason) { }
+    @Override public void onSessionEnded(String reason) { finishStaleRoomSession(); }
+    @Override public void onClosed(String reason) { finishStaleRoomSession(); }
+    @Override public void onError(String reason) { finishStaleRoomSession(); }
 }

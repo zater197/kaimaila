@@ -46,7 +46,7 @@ import java.util.Set;
  * 视觉：紫色夜空 + 狼影圆月 + 环形座位 + 中心大圆显示板
  * 规则：服务器权威裁判；客户端只负责展示身份、操作面板、聊天与投票。
  */
-public class WerewolfActivity extends AppCompatActivity implements Net.Listener {
+public class WerewolfActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private static final String[] GIFT_NAMES = {
             "🐻 熊熊曲奇", "🍵 小花杯", "🌈 彩虹云朵", "🍔 汉堡", "🌙 月念星湫安", "👍 赞"
@@ -380,6 +380,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         GiftManager.get().requestCatalog();
 
         Net.get().addListener(this);
+        Net.get().addSessionListener(this);
         initTts();
         // 内置法官语音优先；系统 TTS 只作为未内置文案的兜底
         WerewolfVoice.init(getApplicationContext());
@@ -2653,8 +2654,14 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
         // 断线重连后服务端已不记得我的阶段/座位上下文，主动重拉一次，避免界面停在旧状态
         if (Net.get().didRehello()) { send("ww_state", null); send("room_seats", null); }
     }
-    @Override public void onClosed(String reason) { toast("与服务器断开"); }
-    @Override public void onError(String reason) { toast("网络错误: " + reason); }
+    private void finishStaleRoomSession() {
+        if (isFinishing()) return;
+        if (hasWindowFocus()) toast("连接中断，游戏房间会话已结束");
+        finish();
+    }
+    @Override public void onSessionEnded(String reason) { finishStaleRoomSession(); }
+    @Override public void onClosed(String reason) { finishStaleRoomSession(); }
+    @Override public void onError(String reason) { finishStaleRoomSession(); }
 
     @Override protected void onResume() {
         super.onResume();
@@ -2674,6 +2681,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener 
             Net.get().send(new JSONObject("{\"t\":\"room_leave\"}"));
         } catch (Exception ignored) { }
         Net.get().removeListener(this);
+        Net.get().removeSessionListener(this);
         // 一次性撤掉 tick、二次确认倒计时、特效队列等所有延迟任务；
         // 这些 Runnable 都持有 Activity/View，逐个漏掉任何一个都会泄漏已销毁页面。
         handler.removeCallbacksAndMessages(null);
