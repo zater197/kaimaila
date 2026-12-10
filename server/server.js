@@ -266,12 +266,12 @@ class Room {
     return { ok: true, seatLimit: v };
   }
   info() {
-    const LABEL = { chat: '派对房', game: '游戏房', music: '音乐房', ww: '狼人杀',
-      companion: '陪伴房', party: '聚会房', wedding: '婚礼仪式' };
+    const LABEL = { chat: '聊天房', game: '游戏房', music: '派对房', ww: '狼人杀',
+      companion: '陪伴房', party: '派对房', wedding: '婚礼仪式', tr: '方块对战', arcade: '街机房' };
     const fixed = this.kind === 'companion' || this.kind === 'party';
     return {
       id: this.id, name: this.name, kind: this.kind,
-      kindLabel: LABEL[this.kind] || '派对房',
+      kindLabel: LABEL[this.kind] || '房间',
       seatLimit: this.seatLimit,
       seatsFilled: this.seats.filter(Boolean).length,   // 已上座人数（列表显示 x/2、x/17）
       maxMembers: this.maxMembers || 0,                  // 陪伴房=2（满则他人进不来）

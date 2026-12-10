@@ -2024,8 +2024,10 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             String name = r.optString("name", "房间");
             String label = r.optString("kindLabel", "");
             if (label.isEmpty()) {
-                label = "companion".equals(kind) ? "陪伴房" : "party".equals(kind) ? "聚会房"
-                        : "ww".equals(kind) ? "狼人杀" : "派对房";
+                label = "companion".equals(kind) ? "陪伴房" : ("party".equals(kind) || "music".equals(kind)) ? "派对房"
+                        : "ww".equals(kind) ? "狼人杀"
+                        : ("game".equals(kind) || "tr".equals(kind) || "arcade".equals(kind)) ? "游戏房"
+                        : "chat".equals(kind) ? "聊天房" : "房间";
             }
             ((TextView) v.findViewById(R.id.rcName)).setText("[" + label + "] " + name);
             String hostPublicId = r.optString("hostPublicId", "");
