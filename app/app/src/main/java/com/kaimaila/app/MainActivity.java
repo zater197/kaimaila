@@ -149,7 +149,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         resumed = true;
         Net.get().addListener(this);
         if (!Net.get().isOpen()) doConnect();
-        else { send("user_list", null); send("promotion_home", null); }
+        else { send("user_list", null); send("room_list", null); send("promotion_home", null); }
     }
 
     @Override
