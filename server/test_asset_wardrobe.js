@@ -5,9 +5,11 @@ const { spawn } = require('child_process');
 const WebSocket = require('ws');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const net = require('net');
 
 let PORT = 0;
+let dataFile = '';
 let srv = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function freePort() {
@@ -68,10 +70,11 @@ class Client {
 
 (async () => {
   PORT = await freePort();
+  dataFile = path.join(__dirname, 'data', 'test-' + PORT + '.json');
   srv = spawn(process.execPath, ['server.js'], {
     cwd: __dirname,
     env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_TEST_ECONOMY: '1',
-      KM_DATA_FILE: path.join(__dirname, 'data', 'test-' + PORT + '.json') },
+      KM_DATA_FILE: dataFile },
     stdio: 'ignore',
   });
   await waitForServer();
@@ -85,9 +88,24 @@ class Client {
   check('目录由服务端下发且默认头像框已拥有', !!basic && basic.owned && basic.wearing);
   check('目录只返回公开商品字段', !!moon && !('uid' in moon) && !('diamonds' in moon) && moon.price === 199);
 
-  c.send({ t: 'asset_buy', assetId: 'frame_moon' });
+  const assetRequestId = 'asset_purchase_test_0001';
+  c.send({ t: 'asset_buy', assetId: 'frame_moon', clientOrderId: assetRequestId });
   m = await c.wait(x => x.t === 'asset_buy_ok' || x.t === 'err');
   check('购买由服务端扣款并写入拥有权', !!m && m.t === 'asset_buy_ok' && m.asset && m.asset.owned);
+  const purchased = JSON.parse(fs.readFileSync(dataFile, 'utf8')).platform;
+  const uid = purchased.publicIds.byId[c.publicId];
+  check('扣款、流水、请求幂等键和装扮库存同快照提交',
+    !!uid && purchased.walletBuckets[uid].diamonds === 9801
+      && purchased.assetInventories[uid].owned.includes('frame_moon')
+      && purchased.walletLedger.some(row => row.uid === uid && row.reference === `wallet:asset_buy:${uid}:${assetRequestId}:debit`)
+      && !!purchased.walletActions[`${uid}|asset_buy|${assetRequestId}`]);
+  c.send({ t: 'asset_buy', assetId: 'frame_moon', clientOrderId: assetRequestId });
+  m = await c.wait(x => x.t === 'asset_buy_ok' || x.t === 'err');
+  check('购买请求重放返回重复成功且不再次扣款', !!m && m.t === 'asset_buy_ok' && m.duplicate
+    && m.wallet && m.wallet.diamonds === 9801);
+  c.send({ t: 'asset_buy', assetId: 'mount_cloud', clientOrderId: assetRequestId });
+  m = await c.wait(x => x.t === 'asset_buy_ok' || x.t === 'err');
+  check('同一请求号不能换商品重放', !!m && m.t === 'err' && /请求号/.test(m.msg));
 
   c.send({ t: 'asset_wear', slot: 'frame', assetId: 'frame_moon' });
   m = await c.wait(x => x.t === 'asset_wear_ok' || x.t === 'err');

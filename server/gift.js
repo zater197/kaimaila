@@ -17,6 +17,7 @@
  */
 'use strict';
 
+const crypto = require('crypto');
 const store = require('./store');
 const persistence = require('./persistence');
 const events = require('./events');
@@ -119,6 +120,14 @@ const rate = new Map();       // id -> [timestamps]，礼物限流
 
 const EXPIRE_MS = 60 * 24 * 3600 * 1000; // 限时钻石 2 个月回收
 
+function localProfileTickets(id) {
+  if (persistence.remoteAuthoritative === true) return null;
+  const platform = store.state && store.state.platform;
+  const profile = platform && platform.profiles && platform.profiles[String(id)];
+  if (!profile || !Number.isFinite(Number(profile.freeGiftTickets))) return null;
+  return Math.max(0, Math.min(20, Math.trunc(Number(profile.freeGiftTickets))));
+}
+
 function walletOf(id) {
   let w = wallets.get(id);
   if (!w) {
@@ -129,13 +138,19 @@ function walletOf(id) {
     // 新用户首次创建钱包时落云，确保跨重启余额稳定
     persistence.upsertWallet(id, w);
   }
+  const profileTickets = localProfileTickets(id);
+  if (profileTickets !== null && w.freeGiftTickets !== profileTickets) {
+    w.freeGiftTickets = profileTickets;
+    // 本机档案是旧快照券数的迁移期权威；把钱包投影修复到同一数值。
+    persistence.upsertWallet(id, w);
+  }
   return w;
 }
 
 /** 启动时由云适配层恢复钱包（不触发落云写入，避免覆盖） */
 function hydrateWallet(id, data) {
   if (!id || !data) return;
-  wallets.set(String(id), {
+  const wallet = {
     diamonds: Number(data.diamonds) || 0,
     expirable: Number(data.expirable) || 0,
     expireAt: Number(data.expireAt) || 0,
@@ -144,13 +159,19 @@ function hydrateWallet(id, data) {
     giftIncomeDiamonds: Number(data.giftIncomeDiamonds) || 0,
     freeGiftTickets: Number(data.freeGiftTickets) || 0,
     creditRefs: data.creditRefs && typeof data.creditRefs === 'object' ? { ...data.creditRefs } : {},
-  });
+  };
+  const profileTickets = localProfileTickets(String(id));
+  if (profileTickets !== null) wallet.freeGiftTickets = profileTickets;
+  wallets.set(String(id), wallet);
   try {
     const platform = require('./platform');
     if (typeof platform.syncWalletProjection === 'function') {
-      platform.syncWalletProjection(String(id), data, { persist: false });
+      platform.syncWalletProjection(String(id), wallet, { persist: false });
     }
   } catch (_) {}
+  if (profileTickets !== null && profileTickets !== Number(data.freeGiftTickets || 0)) {
+    persistence.upsertWallet(String(id), wallet);
+  }
 }
 
 /** 清理已过期限时钻（惰性：读钱包/扣款时调用） */
@@ -202,6 +223,82 @@ function spendDiamonds(id, amount, reference = '') {
   appendLedger({ uid: id, bucket: 'wallet', delta: -n,
     reference: String(reference || `spend:${id}:${nextOrderId()}`), kind: 'wallet_spend' });
   return { ok: true, cost: n, wallet: view(id) };
+}
+
+/**
+ * 本机单实例的付费权益事务。调用方在同一平台草稿里交付商品/关系权益，
+ * 钱包、不可重复的业务请求、流水与权益通过 store 的原子快照一起提交。
+ */
+function localWalletAction(id, amount, action, requestKey, fingerprint, mutate, options = {}) {
+  const uid = String(id || '').trim();
+  const n = Math.trunc(Number(amount));
+  const kind = String(action || '').trim();
+  const key = String(requestKey || '').trim();
+  if (!uid || !Number.isInteger(n) || n < 0 || n > 100000000
+      || !/^[a-z][a-z0-9_]{1,40}$/.test(kind)
+      || !/^[A-Za-z0-9_-]{8,96}$/.test(key)
+      || typeof mutate !== 'function') {
+    return { ok: false, err: '购买请求无效，请重试' };
+  }
+  if (persistence.remoteAuthoritative === true) {
+    return { ok: false, err: '远端权威模式不能使用本机钱包事务' };
+  }
+  const wallet = walletOf(uid);
+  sweepExpired(wallet, uid);
+  const actionKey = `${uid}|${kind}|${key}`;
+  const spendExpirable = options.spendExpirable !== false;
+  const signature = JSON.stringify({ uid, kind, amount: n, fingerprint: String(fingerprint || ''), spendExpirable });
+  const now = Date.now();
+  const result = store.transactPlatformSync(platform => {
+    platform.walletBuckets = platform.walletBuckets && typeof platform.walletBuckets === 'object'
+      ? platform.walletBuckets : {};
+    platform.walletActions = platform.walletActions && typeof platform.walletActions === 'object'
+      ? platform.walletActions : {};
+    platform.walletLedger = Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
+    const current = { ...wallet };
+    const previous = platform.walletActions[actionKey];
+    if (previous) {
+      if (previous.signature !== signature) return { ok: false, err: '请求号已用于其他操作，请重新发起' };
+      return { ok: true, duplicate: true, wallet: current,
+        ...(previous.result && typeof previous.result === 'object' ? previous.result : {}) };
+    }
+    if ((spendExpirable ? (current.diamonds || 0) + (current.expirable || 0) : (current.diamonds || 0)) < n) {
+      return { ok: false, err: '钻石不足，需' + n + '钻石' };
+    }
+    const nextWallet = { ...current };
+    const fromExpirable = spendExpirable ? Math.min(nextWallet.expirable || 0, n) : 0;
+    nextWallet.expirable -= fromExpirable;
+    nextWallet.diamonds -= n - fromExpirable;
+    if (!nextWallet.expirable) nextWallet.expireAt = 0;
+    let mutationResult = {};
+    try { mutationResult = mutate(platform, nextWallet) || {}; }
+    catch (error) { return { ok: false, err: error.message || '权益发放失败' }; }
+    if (mutationResult.err) return { ok: false, err: String(mutationResult.err) };
+    if (mutationResult.duplicate === true) {
+      return { ok: true, duplicate: true, wallet: current, ...mutationResult };
+    }
+    if (n > 0) {
+      const reference = `wallet:${kind}:${uid}:${key}:debit`;
+      const duplicateEntry = platform.walletLedger.some(row => row && row.uid === uid
+        && row.bucket === 'wallet' && row.reference === reference);
+      if (duplicateEntry) return { ok: false, err: '账本引用冲突，请联系客服核查' };
+      platform.walletLedger.push({
+        ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
+        bucket: 'wallet', delta: -n, reference, kind: `${kind}_purchase`,
+        counterpartUid: '', meta: { action: kind, fingerprint: String(fingerprint || '').slice(0, 128) }, at: now,
+      });
+      if (platform.walletLedger.length > 20000) {
+        platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
+      }
+    }
+    platform.walletBuckets[uid] = nextWallet;
+    let safeResult = {};
+    try { safeResult = JSON.parse(JSON.stringify(mutationResult)); } catch (_) {}
+    platform.walletActions[actionKey] = { signature, result: safeResult, createdAt: now };
+    return { ok: true, duplicate: false, wallet: nextWallet, ...safeResult };
+  });
+  if (result && result.ok && result.wallet) applyRemoteWallet(uid, result.wallet);
+  return result;
 }
 
 function view(id) {
@@ -611,4 +708,4 @@ function roomNameOf(rooms, roomId, uid) {
 
 module.exports = { makeHandler, CATALOG, BY_ID, giftCatalog, giftById, walletOf, view, hydrateWallet,
   syncWalletBalance, grantExpirable, creditDiamonds, spendDiamonds, sweepExpired, available,
-  restoreSeenOrders, recordLedger: appendLedger, EXPIRE_MS, START_DIAMONDS };
+  localWalletAction, restoreSeenOrders, recordLedger: appendLedger, EXPIRE_MS, START_DIAMONDS };

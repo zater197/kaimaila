@@ -42,8 +42,15 @@ ok(Platform.weddingStart(a, wedding.wedding.id).err === '请先确认主持人',
 ok(Platform.weddingRespond(officiant, wedding.wedding.id, true).ok, '主持人确认请柬');
 ok(Platform.weddingStart(a, wedding.wedding.id).ok, '角色齐备后进入婚礼仪式状态');
 
-const buy = Platform.ringBuy(a, 'ring_shop_moon');
+const ringBalanceBefore = Gift.view(a).diamonds;
+const ringRequestId = 'ring_purchase_test_001';
+const buy = Platform.ringBuy(a, 'ring_shop_moon', ringRequestId);
 ok(buy.ok && buy.ring && buy.ring.active, '商城戒指进入服务端库存并带有效期');
+const ringBalanceAfter = Gift.view(a).diamonds;
+const ringReplay = Platform.ringBuy(a, 'ring_shop_moon', ringRequestId);
+ok(ringReplay.ok && ringReplay.duplicate && ringReplay.ring.id === buy.ring.id
+  && Gift.view(a).diamonds === ringBalanceAfter && ringBalanceAfter < ringBalanceBefore,
+  '戒指扣款与权益同快照提交，重放返回原戒指且不重复扣款');
 const bind = Platform.ringBind(a, buy.ring.id, b);
 ok(bind.ok && bind.view.bond.ring && bind.view.bond.ring.id === buy.ring.id, '戒指只能绑定已确认关系');
 const links = Platform.relationshipLinks([a, b]);

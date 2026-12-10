@@ -3,7 +3,7 @@
  * 独立进程 + 独立数据文件，不污染正式数据。
  */
 'use strict';
-process.env.KM_DATA_FILE = process.env.KM_DATA_FILE || require('path').join(__dirname, 'data', 'test_platform.json');
+process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', `test-platform-${process.pid}.json`);
 process.env.KM_CLOUD = '0';
 const WebSocket = require('ws');
 const Platform = require('./platform');
@@ -34,6 +34,12 @@ const ex = Platform.exchange('pUser', 1000);
 ok(ex.ok && ex.gained === 100000 && ex.diamonds === 99000, '双币兑换 1000钻=100000金币');
 ok(Platform.exchange('pUser', 99001).err === '钻石不足', '余额不足拒绝兑换');
 ok(Platform.exchange('pUser', -5).err === '兑换数量无效', '负数兑换拒绝');
+const exchangeReplayFirst = Platform.exchange('exchangeReplay', 10, 'exchange-replay-001');
+const exchangeReplayAgain = Platform.exchange('exchangeReplay', 10, 'exchange-replay-001');
+ok(exchangeReplayFirst.ok && exchangeReplayAgain.ok && exchangeReplayAgain.duplicate
+  && exchangeReplayAgain.gold === exchangeReplayFirst.gold
+  && Gift.walletOf('exchangeReplay').diamonds === Gift.START_DIAMONDS - 10,
+  '钻石兑换扣款、金币发放和请求幂等原子提交');
 
 // --- 一次付费三重回报 ---
 Gift.walletOf('sA').diamonds = 200000;
@@ -135,6 +141,21 @@ ok(Gift.walletOf('guardA').diamonds === 9300, '守护扣款正确');
 ok(Platform.guardView('guardB').some(g => g.fromPublicId && g.toPublicId
   && !Object.prototype.hasOwnProperty.call(g, 'from')), '守护关系只返回公开身份');
 ok(Platform.guardSet('guardA', 'guardB', 2).err === '请选择1/7/30天', '非法天数拒绝');
+Gift.walletOf('guardReplay').diamonds = 10000;
+const guardOnce = Platform.guardSet('guardReplay', 'guardB', 1, 'guard-repeat-0001');
+const guardReplay = Platform.guardSet('guardReplay', 'guardB', 1, 'guard-repeat-0001');
+ok(guardOnce.ok && guardReplay.ok && guardReplay.duplicate
+  && guardReplay.until === guardOnce.until && Gift.walletOf('guardReplay').diamonds === 9900,
+  '守护扣款和期限原子提交且同请求重放不会重复扣款或延长');
+store.state.users.youthGuard = { birthDate: '2014-01-01' };
+Gift.walletOf('youthGuard').diamonds = 10000;
+const youthGuardBefore = Gift.walletOf('youthGuard').diamonds;
+const youthGuardCount = Object.keys(store.state.platform.guards || {}).length;
+const youthGuard = Platform.guardSet('youthGuard', 'guardB', 1, 'youth-guard-0001');
+ok(youthGuard.code === 'youth_relationship_blocked'
+  && Gift.walletOf('youthGuard').diamonds === youthGuardBefore
+  && Object.keys(store.state.platform.guards || {}).length === youthGuardCount,
+  '青少年模式守护关系被服务端拒绝且不扣款');
 
 // --- 称号 ---
 ok(Platform.titleWear('sA', 'home', '送礼达人').ok, '佩戴称号到个人主页');
@@ -148,6 +169,13 @@ const no = Platform.nobleOpen('nobleU');
 ok(no.ok && no.diamonds === 4000, '开通贵族扣6000钻');
 ok(Platform.profile('nobleU').noble === true, '贵族状态生效');
 ok(Platform.nobleOpen('nobleU').err === '已经是贵族', '重复开贵族拒绝');
+Gift.walletOf('nobleReplay').diamonds = 10000;
+const nobleReplayFirst = Platform.nobleOpen('nobleReplay', 'noble-replay-0001');
+const nobleReplayAgain = Platform.nobleOpen('nobleReplay', 'noble-replay-0001');
+ok(nobleReplayFirst.ok && nobleReplayAgain.ok && nobleReplayAgain.duplicate
+  && nobleReplayAgain.signCards === nobleReplayFirst.signCards
+  && Gift.walletOf('nobleReplay').diamonds === 4000,
+  '贵族扣款、身份发放和请求幂等原子提交');
 
 // --- 协议处理器 ---
 const handler = Platform.makeHandler(new Map());
@@ -169,6 +197,20 @@ ok(handler(publicWs, { id: 'sA', name: '发送者', roomId: '' },
   { t: 'intimacy_get', publicId: publicTarget }) === true
   && publicSent[0] && publicSent[0].publicId === publicTarget,
   '亲密关系协议接受公开开麦号');
+const beforeProtocolExchange = Gift.walletOf('pUser').diamonds;
+const beforeProtocolGold = Platform.profile('pUser').gold;
+const protocolStart = publicSent.length;
+handler(publicWs, fakeS, { t: 'wallet_exchange', diamonds: 1 });
+const noRequestId = publicSent[protocolStart];
+handler(publicWs, fakeS, { t: 'wallet_exchange', diamonds: 1, clientOrderId: 'wallet-exchange-protocol-01' });
+handler(publicWs, fakeS, { t: 'wallet_exchange', diamonds: 1, clientOrderId: 'wallet-exchange-protocol-01' });
+const exchangeResponses = publicSent.slice(protocolStart + 1);
+ok(noRequestId && noRequestId.t === 'err'
+  && exchangeResponses.length === 2 && exchangeResponses.every(x => x.t === 'wallet_exchange_ok')
+  && exchangeResponses[1].duplicate === true
+  && Gift.walletOf('pUser').diamonds === beforeProtocolExchange - 1
+  && Platform.profile('pUser').gold === beforeProtocolGold + 100,
+  '本机兑换协议要求请求号，重复网络请求只结算一次');
 
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

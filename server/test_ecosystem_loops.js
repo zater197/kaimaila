@@ -3,7 +3,8 @@
  * 这里验证的是服务端账本和幂等边界，不用客户端自报时长或奖励。
  */
 'use strict';
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', 'test-ecosystem-loops.json');
+const { spawnSync } = require('child_process');
+process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', `test-ecosystem-loops-${process.pid}.json`);
 process.env.KM_CLOUD = '0';
 // 运行在受限工作区时，测试不能覆盖仓库目录下的运行日志；生产默认路径仍由
 // security_log.js 使用 server/data/security-events.jsonl。
@@ -79,11 +80,28 @@ ok(tasks.length >= 8 && tasks.filter(x => x.random).length === 2, '每日任务�
 ok(tasks.some(x => x.id === 'companion5' && x.done), '真实陪伴事件推进固定陪伴任务');
 
 // 4. 免费礼物券每日一次，消耗由服务端扣减。
-reset('loopFree');
-const free = P.freeGiftClaim('loopFree');
-ok(free.ok && free.tickets === 3 && free.giftId === 'daily_rose', '每日可领取3张免费礼物券');
-ok(P.consumeFreeGift('loopFree', 2).ok && P.profile('loopFree').freeGiftTickets === 1, '免费礼物消耗写入服务端账本');
-ok(P.consumeFreeGift('loopFree', 2).err === '免费礼物券不足，请先完成每日任务', '免费礼物券不足时拒绝发送');
+const freeUid = 'loopFree_' + process.pid;
+reset(freeUid);
+const free = P.freeGiftClaim(freeUid);
+ok(free.ok && free.tickets === 3 && free.giftId === 'daily_rose'
+  && Gift.view(freeUid).freeGiftTickets === 3
+  && store.state.platform.walletBuckets[freeUid].freeGiftTickets === 3,
+  '每日免费券领取同时更新档案、钱包投影和余额快照');
+const freeReplay = P.freeGiftClaim(freeUid);
+ok(freeReplay.ok && freeReplay.duplicate && freeReplay.tickets === 3,
+  '每日免费券同请求重放返回原结果且不重复发放');
+const recovered = spawnSync(process.execPath, ['-e',
+  `const P=require('./platform'),G=require('./gift');const u=${JSON.stringify(freeUid)};process.stdout.write(JSON.stringify({profile:P.profile(u).freeGiftTickets,wallet:G.view(u).freeGiftTickets}));`,
+], { cwd: __dirname, env: { ...process.env, KM_CLOUD: '0' }, encoding: 'utf8' });
+let recoveredTickets = null;
+try { recoveredTickets = JSON.parse(recovered.stdout).wallet; } catch (_) {}
+ok(recovered.status === 0 && recoveredTickets === 3,
+  '全新服务进程从落盘快照恢复免费券余额');
+ok(P.consumeFreeGift(freeUid, 2).ok && P.profile(freeUid).freeGiftTickets === 1
+  && Gift.view(freeUid).freeGiftTickets === 1
+  && store.state.platform.walletBuckets[freeUid].freeGiftTickets === 1,
+  '免费礼物消耗同步更新档案、钱包和余额投影');
+ok(P.consumeFreeGift(freeUid, 2).err === '免费礼物券不足，请先完成每日任务', '免费礼物券不足时拒绝发送');
 
 // 5. 火箭红包的创建账本保留内部作者，但所有房间广播读模型只返回红包展示字段。
 const rocketRoom = 'loopRocketRoom';
@@ -134,8 +152,20 @@ ok(P.familyChatSend('loopFamilyHost', '这里有色情服务', 'client-msg-block
   '联盟群聊命中涉黄内容安全闸门');
 ok(P.familyChatSend('loopFree', '不在联盟里不能发言', 'client-msg-out').err === '请先加入联盟',
   '非联盟成员不能写入群聊');
-const spin = P.familySpin(family.id, 'loopFamilyHost');
+const spinKey = 'family-spin-loop-0001';
+const spin = P.familySpin(family.id, 'loopFamilyHost', spinKey);
 ok(spin.ok && spin.reward && spin.family.coins < 20, '联盟扭蛋扣除联盟币并返回服务端奖品');
+const familyTaskAfterSpin = store.state.platform.familyTasks[family.id];
+const walletAfterSpin = Gift.view('loopFamilyHost');
+const spinReplay = P.familySpin(family.id, 'loopFamilyHost', spinKey);
+const walletAfterReplay = Gift.view('loopFamilyHost');
+ok(spinReplay.ok && spinReplay.duplicate
+  && store.state.platform.familyTasks[family.id].coins === familyTaskAfterSpin.coins
+  && store.state.platform.familyTasks[family.id].spins === familyTaskAfterSpin.spins
+  && JSON.stringify(walletAfterReplay) === JSON.stringify(walletAfterSpin)
+  && P.profile('loopFamilyHost').freeGiftTickets === walletAfterReplay.freeGiftTickets
+  && store.state.platform.walletBuckets.loopFamilyHost.freeGiftTickets === walletAfterReplay.freeGiftTickets,
+  '联盟扭蛋奖品、联盟币和钱包同快照提交，同请求重放不再抽奖');
 
 Date.now = realNow;
 console.log(`\n结果: ${pass}/${pass + fail}`);

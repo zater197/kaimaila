@@ -43,8 +43,8 @@ function cloneValue(value) {
 }
 
 /** 新增生态状态都集中在 platform，旧快照启动时由这里惰性补齐。 */
-function ensureStores() {
-  const p = P();
+function ensureStores(targetPlatform = null) {
+  const p = targetPlatform && typeof targetPlatform === 'object' ? targetPlatform : P();
   for (const k of ['profiles', 'relations', 'bonds', 'ringInventories', 'ringDrops', 'assetInventories', 'weddings', 'roomStats', 'giftEvents',
     'fans', 'fanActionRequests', 'mentors', 'mentorCompleteRequests', 'mentorActionRequests', 'families', 'familyChatRequests', 'familyMembershipRequests', 'guards', 'roomLevels', 'familyTasks', 'familySignRequests', 'familyTaskRequests', 'familySpinRequests', 'relationAuctions']) {
     if (!p[k] || typeof p[k] !== 'object') p[k] = {};
@@ -335,9 +335,9 @@ function chestClaim(id, tier) {
 }
 
 // ---------------------------------------------------------------- 档案
-function profile(id) {
+function profile(id, targetPlatform = null) {
   const k = String(id);
-  const platform = ensureStores();
+  const platform = ensureStores(targetPlatform);
   let p = platform.profiles[k];
   if (!p) {
     p = platform.profiles[k] = {
@@ -365,7 +365,7 @@ function profile(id) {
       giftValueReceived: 0,
       totalGiftSent: 0, totalGiftRecv: 0,
     };
-    store.saveSoon();
+    if (!targetPlatform) store.saveSoon();
   }
   // 兼容旧快照：新增字段只由服务端补齐，不相信客户端传入的资产/等级。
   if (!Number.isFinite(Number(p.nobleExp))) p.nobleExp = p.noble ? NOBILITY.price : 0;
@@ -407,8 +407,8 @@ function syncWalletProjection(id, wallet, options = {}) {
 }
 
 // ---------------------------------------------------------------- 装扮资产（目录 / 拥有权 / 穿戴）
-function assetInventoryOf(id) {
-  const platform = ensureStores();
+function assetInventoryOf(id, targetPlatform = null) {
+  const platform = ensureStores(targetPlatform);
   const key = String(id);
   let inv = platform.assetInventories[key];
   if (!inv || typeof inv !== 'object') {
@@ -460,28 +460,33 @@ function assetCatalogView(uid) {
   return assetInventoryView(uid);
 }
 
-function assetBuy(uid, assetId) {
+function assetBuy(uid, assetId, requestKey) {
   const item = assetById(assetId);
   if (!item) return { err: '装扮不存在或已下架' };
+  const key = String(requestKey || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的装扮购买请求号重试' };
+  const result = Gift.localWalletAction(uid, item.price, 'asset_buy', key, item.id, platform => {
+    const inv = assetInventoryOf(uid, platform);
+    if (inv.owned.includes(item.id)) return { duplicate: true };
+    if (item.price > 0) {
+      // 装扮消费与 VIP/荣耀成长和库存发放同快照提交。
+      const p = profile(uid, platform);
+      p.vipExp = Math.min(999999999999, (Number(p.vipExp) || 0) + item.price);
+      if (p.noble) p.nobleExp = Math.min(999999999999, (Number(p.nobleExp) || 0) + item.price);
+      touchActivityProfile(p, 1);
+    }
+    inv.owned.push(item.id);
+    return { assetId: item.id };
+  });
+  if (!result || !result.ok) return { err: result && result.err || '装扮购买失败' };
   const inv = assetInventoryOf(uid);
-  if (inv.owned.includes(item.id)) return { ok: true, duplicate: true, wallet: Gift.view(uid), ...assetInventoryView(uid) };
-  if (item.price > 0) {
-    const charge = Gift.spendDiamonds(uid, item.price);
-    if (!charge.ok) return { err: charge.err };
-    // 装扮消费也沉淀到服务端 VIP/荣耀成长，避免商城与身份系统彼此割裂。
-    const p = profile(uid);
-    p.vipExp = Math.min(999999999999, (Number(p.vipExp) || 0) + item.price);
-    if (p.noble) p.nobleExp = Math.min(999999999999, (Number(p.nobleExp) || 0) + item.price);
-    touchActivity(uid, 1);
-  }
-  inv.owned.push(item.id);
-  store.saveSoon();
-  return { ok: true, asset: assetItemView(item, inv), wallet: Gift.view(uid), ...assetInventoryView(uid) };
+  return { ok: true, duplicate: !!result.duplicate, asset: assetItemView(item, inv),
+    wallet: Gift.view(uid), ...assetInventoryView(uid) };
 }
 
 async function assetBuyAsync(uid, assetId, requestKey) {
   if (persistence.remoteAuthoritative !== true || typeof persistence.atomicAssetBuy !== 'function') {
-    return assetBuy(uid, assetId);
+    return assetBuy(uid, assetId, requestKey);
   }
   const id = String(uid || ''), key = String(requestKey || '').trim();
   const item = assetById(assetId);
@@ -612,10 +617,10 @@ function bondOf(a, b) {
   ensureStores();
   return P().bonds[key2(a, b)] || null;
 }
-function inventoryOf(id) {
-  ensureStores();
+function inventoryOf(id, targetPlatform = null) {
+  const platform = ensureStores(targetPlatform);
   const k = String(id);
-  return P().ringInventories[k] || (P().ringInventories[k] = { items: [], fragments: 0 });
+  return platform.ringInventories[k] || (platform.ringInventories[k] = { items: [], fragments: 0 });
 }
 function ringOf(owner, ringId) {
   const inv = inventoryOf(owner);
@@ -832,19 +837,22 @@ function ringCatalogView() {
   })), grades: RING_GRADES.map(x => ({ grade: x, name: RING_GRADE_NAMES[x] })), upgradeCost: RING_UPGRADE_COST.slice() };
 }
 function nextRingId(uid) { return 'ring_' + String(uid).slice(-8) + '_' + Date.now().toString(36) + '_' + crypto.randomBytes(6).toString('hex'); }
-function ringBuy(uid, skuId) {
+function ringBuy(uid, skuId, requestKey) {
   const ageGate = AgePolicy.relationshipGate(store, uid, '');
   if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
   const sku = ringShopCatalog().find(x => x.skuId === String(skuId));
   if (!sku) return { err: '戒指商品不存在' };
-  const paid = Gift.spendDiamonds(uid, sku.price);
-  if (!paid.ok) return { err: paid.err || '钻石不足' };
-  const ring = { id: nextRingId(uid), name: sku.name, grade: sku.grade, level: 0,
-    source: 'shop', owner: String(uid), boundTo: '', fragments: 0,
-    expiresAt: Date.now() + sku.durationDays * 86400000, createdAt: Date.now() };
-  inventoryOf(uid).items.push(ring);
-  store.saveSoon();
-  return { ok: true, ring: ringView(ring), wallet: Gift.view(uid) };
+  const key = String(requestKey || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的购买请求号重试' };
+  const result = Gift.localWalletAction(uid, sku.price, 'ring_buy', key, sku.skuId, platform => {
+    const ring = { id: nextRingId(uid), name: sku.name, grade: sku.grade, level: 0,
+      source: 'shop', owner: String(uid), boundTo: '', fragments: 0,
+      expiresAt: Date.now() + sku.durationDays * 86400000, createdAt: Date.now() };
+    inventoryOf(uid, platform).items.push(ring);
+    return { ring };
+  });
+  if (!result || !result.ok) return { err: result && result.err || '戒指购买失败' };
+  return { ok: true, duplicate: !!result.duplicate, ring: ringView(result.ring), wallet: Gift.view(uid) };
 }
 
 async function ringBuyRemote(uid, skuId, requestKey) {
@@ -1565,24 +1573,28 @@ function publicProfile(id) {
 }
 
 // ---------------------------------------------------------------- 双币兑换
-function exchange(id, diamonds) {
+function exchange(id, diamonds, requestKey, options = {}) {
   const n = Math.trunc(Number(diamonds));
   if (!Number.isInteger(n) || n < 1 || n > 100000) return { err: '兑换数量无效' };
-  const w = Gift.walletOf(id);
-  if (w.diamonds < n) return { err: '钻石不足' };
-  w.diamonds -= n;
-  const p = profile(id);
-  p.gold += n * 100;
-  Gift.recordLedger({ uid: id, bucket: 'wallet', delta: -n,
-    reference: `exchange:${id}:${Date.now()}:${n}`, kind: 'diamond_exchange' });
-  require('./persistence').upsertWallet(id, w);
-  store.saveSoon();
-  return { ok: true, diamonds: w.diamonds, gold: p.gold, gained: n * 100 };
+  const key = String(requestKey || '').trim() || (options.requireRequestKey
+    ? '' : 'internal_' + crypto.randomBytes(16).toString('hex'));
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的兑换请求号重试' };
+  const result = Gift.localWalletAction(id, n, 'wallet_exchange', key, String(n * 100), (platform, wallet) => {
+    const p = profile(id, platform);
+    p.gold = (Number(p.gold) || 0) + n * 100;
+    return { gold: p.gold, gained: n * 100 };
+  }, { spendExpirable: false });
+  if (!result || !result.ok) {
+    const err = result && result.err || '兑换失败';
+    return { err: err.startsWith('钻石不足') ? '钻石不足' : err };
+  }
+  return { ok: true, duplicate: !!result.duplicate, diamonds: result.wallet.diamonds,
+    gold: Number(result.gold) || 0, gained: Number(result.gained) || n * 100 };
 }
 
 async function exchangeAsync(id, diamonds, requestKey) {
   if (persistence.remoteAuthoritative !== true || typeof persistence.atomicExchange !== 'function') {
-    return exchange(id, diamonds);
+    return exchange(id, diamonds, requestKey, { requireRequestKey: true });
   }
   const uid = String(id || ''), key = String(requestKey || '').trim();
   if (!uid) return { err: '用户身份无效' };
@@ -1937,13 +1949,37 @@ async function dailyRewardAsync(id, operation, subject, requestId) {
 
 // 每日免费礼物：领取和消耗都是服务器账本操作，客户端不能直接改券数。
 function freeGiftClaim(id) {
-  const p = profile(id), day = dayKey();
-  if (p.freeGiftDay === day) return { err: '今天已经领取过免费礼物了', tickets: p.freeGiftTickets };
-  p.freeGiftDay = day;
-  p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + 3);
-  touchActivity(id, 1);
-  store.saveSoon();
-  return { ok: true, tickets: p.freeGiftTickets, giftId: 'daily_rose' };
+  const uid = String(id || '').trim(), day = dayKey();
+  if (!uid) return { err: '用户无效' };
+  const result = Gift.localWalletAction(uid, 0, 'free_gift_claim', day, 'daily_rose:3', (platform, wallet) => {
+    const p = profile(uid, platform);
+    if (p.freeGiftDay === day) return { err: '今天已经领取过免费礼物了' };
+    const before = Math.max(0, Math.min(20, Math.trunc(Number(p.freeGiftTickets) || 0)));
+    p.freeGiftTickets = Math.min(20, before + 3);
+    p.freeGiftDay = day;
+    wallet.freeGiftTickets = p.freeGiftTickets;
+    touchActivityProfile(p, 1);
+    const delta = p.freeGiftTickets - before;
+    if (delta > 0) {
+      platform.walletLedger = Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
+      const reference = `free_gift_claim:${uid}:${day}`;
+      if (platform.walletLedger.some(row => row && row.uid === uid
+          && row.bucket === 'free_gift_ticket' && row.reference === reference)) {
+        return { err: '免费礼物领取账本冲突，请联系客服核查' };
+      }
+      platform.walletLedger.push({
+        ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
+        bucket: 'free_gift_ticket', delta, reference, kind: 'daily_free_gift_claim',
+        counterpartUid: '', meta: { giftId: 'daily_rose', day }, at: Date.now(),
+      });
+      if (platform.walletLedger.length > 20000) {
+        platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
+      }
+    }
+    return { tickets: p.freeGiftTickets, giftId: 'daily_rose' };
+  });
+  if (!result || !result.ok) return { err: result && result.err || '免费礼物领取失败' };
+  return { ok: true, duplicate: !!result.duplicate, tickets: result.tickets, giftId: 'daily_rose' };
 }
 
 async function freeGiftClaimRemote(id) {
@@ -2045,11 +2081,12 @@ function enqueueActivityMutation(uid, work) {
   return next;
 }
 function consumeFreeGift(id, count) {
-  const n = Math.trunc(Number(count) || 0), p = profile(id);
+  const n = Math.trunc(Number(count) || 0), p = profile(id), wallet = Gift.walletOf(id);
   if (!Number.isInteger(n) || n < 1 || n > 99) return { ok: false, err: '免费礼物数量无效' };
   if ((Number(p.freeGiftTickets) || 0) < n) return { ok: false, err: '免费礼物券不足，请先完成每日任务' };
   p.freeGiftTickets -= n;
-  store.saveSoon();
+  wallet.freeGiftTickets = p.freeGiftTickets;
+  persistence.upsertWallet(id, wallet);
   return { ok: true, tickets: p.freeGiftTickets };
 }
 
@@ -2862,9 +2899,10 @@ function familyOf(uid) {
   const id = String(uid || '');
   return Object.values(P().families || {}).find(f => f && Array.isArray(f.members) && f.members.includes(id)) || null;
 }
-function familyTaskState(familyId) {
+function familyTaskState(familyId, targetPlatform = null) {
   const id = String(familyId || ''), day = taskDayKey();
-  const all = P().familyTasks || (P().familyTasks = {});
+  const platform = ensureStores(targetPlatform);
+  const all = platform.familyTasks || (platform.familyTasks = {});
   let s = all[id] || (all[id] = { day, coins: 0, signins: {}, members: {}, spins: 0 });
   if (s.day !== day) {
     s.day = day; s.signins = {}; s.members = {};
@@ -2995,31 +3033,54 @@ function familyHome(uid) {
   const f = familyOf(uid);
   return f ? familyView(f.id, uid) : null;
 }
-function familySpin(familyId, uid) {
-  const f = P().families[String(familyId)], user = String(uid || '');
-  if (!f || !f.members.includes(user)) return { err: '你不在这个联盟中' };
-  const s = familyTaskState(f.id), required = Math.max(1, Math.ceil(f.members.length * 0.5));
-  const signedCount = f.members.filter(x => !!s.signins[x]).length;
-  if (signedCount < required) return { err: `今日签到人数不足，需要${required}人` };
-  if (s.coins < FAMILY_SPIN_COST) return { err: '联盟币不足，请先完成联盟任务' };
-  s.coins -= FAMILY_SPIN_COST;
-  const roll = crypto.randomInt(10000);
-  let cursor = 0, reward = FAMILY_SPIN_REWARDS[FAMILY_SPIN_REWARDS.length - 1];
-  for (const item of FAMILY_SPIN_REWARDS) { cursor += item.bps; if (roll < cursor) { reward = item; break; } }
-  let granted = {};
-  if (reward.kind === 'diamonds') {
-    const g = Gift.grantExpirable(user, reward.amount);
-    granted = { expirable: g.expirable, expireAt: g.expireAt };
-  } else if (reward.kind === 'tickets') {
-    const p = profile(user); p.freeGiftTickets = Math.min(20, (Number(p.freeGiftTickets) || 0) + reward.amount);
-    granted = { tickets: p.freeGiftTickets };
-  } else if (reward.kind === 'badge') {
-    const p = profile(user);
-    p.temporaryAssets.family_badge = { id: 'family_badge', name: '联盟徽章', type: 'badge', expiresAt: Date.now() + reward.amount };
-    granted = { asset: p.temporaryAssets.family_badge };
-  }
-  s.spins += 1; store.saveSoon();
-  return { ok: true, reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, ...granted, family: familyView(f.id, user) };
+function familySpin(familyId, uid, requestId) {
+  const id = String(familyId || ''), user = String(uid || '');
+  if (!id || !user) return { err: '联盟或用户无效' };
+  const key = String(requestId || '').trim() || 'internal_' + crypto.randomBytes(16).toString('hex');
+  const result = Gift.localWalletAction(user, 0, 'family_spin', key, id, (platform, wallet) => {
+    const target = ensureStores(platform), family = target.families[id];
+    if (!family || !Array.isArray(family.members) || !family.members.includes(user)) return { err: '你不在这个联盟中' };
+    const s = familyTaskState(id, target), required = Math.max(1, Math.ceil(family.members.length * 0.5));
+    const signedCount = family.members.filter(memberId => !!s.signins[memberId]).length;
+    if (signedCount < required) return { err: `今日签到人数不足，需要${required}人` };
+    if (s.coins < FAMILY_SPIN_COST) return { err: '联盟币不足，请先完成联盟任务' };
+    s.coins -= FAMILY_SPIN_COST;
+    const roll = crypto.randomInt(10000);
+    let cursor = 0, reward = FAMILY_SPIN_REWARDS[FAMILY_SPIN_REWARDS.length - 1];
+    for (const item of FAMILY_SPIN_REWARDS) { cursor += item.bps; if (roll < cursor) { reward = item; break; } }
+    const p = profile(user, target);
+    let granted = {};
+    if (reward.kind === 'diamonds') {
+      wallet.expirable = (Number(wallet.expirable) || 0) + reward.amount;
+      if (!wallet.expireAt) wallet.expireAt = Date.now() + Gift.EXPIRE_MS;
+      target.walletLedger = Array.isArray(target.walletLedger) ? target.walletLedger : [];
+      target.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid: user,
+        bucket: 'expirable', delta: reward.amount,
+        reference: `family_spin:${id}:${key}:reward`, kind: 'family_spin_reward',
+        counterpartUid: '', meta: { rewardId: reward.id }, at: Date.now() });
+      granted = { expirable: wallet.expirable, expireAt: wallet.expireAt };
+    } else if (reward.kind === 'tickets') {
+      const before = Math.max(0, Math.min(20, Math.trunc(Number(p.freeGiftTickets) || 0)));
+      p.freeGiftTickets = Math.min(20, before + reward.amount);
+      wallet.freeGiftTickets = p.freeGiftTickets;
+      const delta = p.freeGiftTickets - before;
+      if (delta > 0) {
+        target.walletLedger = Array.isArray(target.walletLedger) ? target.walletLedger : [];
+        target.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid: user,
+          bucket: 'free_gift_ticket', delta, reference: `family_spin:${id}:${key}:reward`,
+          kind: 'family_spin_reward', counterpartUid: '', meta: { rewardId: reward.id }, at: Date.now() });
+      }
+      granted = { tickets: p.freeGiftTickets };
+    } else if (reward.kind === 'badge') {
+      p.temporaryAssets.family_badge = { id: 'family_badge', name: '联盟徽章', type: 'badge', expiresAt: Date.now() + reward.amount };
+      granted = { asset: p.temporaryAssets.family_badge };
+    }
+    s.spins += 1;
+    if (target.walletLedger.length > 20000) target.walletLedger.splice(0, target.walletLedger.length - 20000);
+    return { reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, ...granted };
+  });
+  if (!result || !result.ok) return { err: result && result.err || '联盟扭蛋失败' };
+  return { ...result, duplicate: !!result.duplicate, family: familyView(id, user) };
 }
 
 function familySpinRequestKey(familyId, uid) {
@@ -3080,28 +3141,32 @@ async function familySpinRemote(familyId, uid, requestId) {
 }
 
 // ---------------------------------------------------------------- 守护
-function guardSet(from, to, days) {
+function guardSet(from, to, days, requestKey, options = {}) {
   if (!from || !to || String(from) === String(to)) return { err: '守护对象无效' };
   const d = Math.trunc(Number(days));
   if (![1, 7, 30].includes(d)) return { err: '请选择1/7/30天' };
+  const ageGate = AgePolicy.relationshipGate(store, from, to);
+  if (!ageGate.ok) return { err: ageGate.err, code: ageGate.code };
+  const key = String(requestKey || '').trim() || (options.requireRequestKey
+    ? '' : 'internal_' + crypto.randomBytes(16).toString('hex'));
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的守护请求号重试' };
   const cost = d * 100;
-  const w = Gift.walletOf(from);
-  if (w.diamonds < cost) return { err: '钻石不足' };
-  w.diamonds -= cost;
-  const k = key2(from, to);
-  const g = P().guards[k] || (P().guards[k] = { from: String(from), to: String(to), until: 0 });
-  g.until = Math.max(g.until, Date.now()) + d * 86400000;
-  Gift.recordLedger({ uid: from, bucket: 'wallet', delta: -cost,
-    reference: `guard:${from}:${to}:${g.until}`, kind: 'guard_purchase', counterpartUid: to,
-    meta: { days: d } });
-  require('./persistence').upsertWallet(from, w);
-  store.saveSoon();
-  return { ok: true, until: g.until, cost };
+  const result = Gift.localWalletAction(from, cost, 'guard_set', key, `${String(to)}:${d}`,
+    (platform, wallet) => {
+      const target = ensureStores(platform), relationKey = key2(from, to);
+      const current = target.guards[relationKey] || { from: String(from), to: String(to), until: 0 };
+      current.until = Math.max(Number(current.until) || 0, Date.now()) + d * 86400000;
+      target.guards[relationKey] = current;
+      return { until: current.until, cost };
+    }, { spendExpirable: false });
+  if (!result || !result.ok) return { err: result && result.err || '守护设置失败' };
+  return { ok: true, duplicate: !!result.duplicate, until: Number(result.until) || 0,
+    cost, wallet: result.wallet || Gift.view(from) };
 }
 
 async function guardSetAsync(from, to, days, requestKey) {
   if (persistence.remoteAuthoritative !== true || typeof persistence.atomicGuardSet !== 'function') {
-    return guardSet(from, to, days);
+    return guardSet(from, to, days, requestKey, { requireRequestKey: true });
   }
   const a = String(from || ''), b = String(to || ''), key = String(requestKey || '').trim();
   if (!a || !b || a === b) return { err: '守护对象无效' };
@@ -3148,25 +3213,29 @@ function titleGrant(id, title) {
 }
 
 // ---------------------------------------------------------------- 贵族
-function nobleOpen(id) {
-  const p = profile(id);
-  if (p.noble) return { err: '已经是贵族' };
-  const w = Gift.walletOf(id);
-  if (w.diamonds < NOBILITY.price) return { err: '钻石不足，需' + NOBILITY.price };
-  w.diamonds -= NOBILITY.price;
-  p.noble = true;
-  p.nobleExp = Math.max(Number(p.nobleExp) || 0, NOBILITY.price);
-  p.sign.cards = Math.min(10, p.sign.cards + 2);
-  Gift.recordLedger({ uid: id, bucket: 'wallet', delta: -NOBILITY.price,
-    reference: `noble:${id}:${p.nobleExp}`, kind: 'noble_purchase' });
-  require('./persistence').upsertWallet(id, w);
-  store.saveSoon();
-  return { ok: true, diamonds: w.diamonds, signCards: p.sign.cards };
+function nobleOpen(id, requestKey, options = {}) {
+  const key = String(requestKey || '').trim() || (options.requireRequestKey
+    ? '' : 'internal_' + crypto.randomBytes(16).toString('hex'));
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(key)) return { err: '请使用新的贵族开通请求号重试' };
+  const current = profile(id);
+  const prior = P().walletActions && P().walletActions[`${String(id)}|noble_open|${key}`];
+  if (current.noble && !prior) return { err: '已经是贵族' };
+  const result = Gift.localWalletAction(id, NOBILITY.price, 'noble_open', key, 'nobility_v1', (platform, wallet) => {
+    const current = profile(id, platform);
+    if (current.noble) return { err: '已经是贵族' };
+    current.noble = true;
+    current.nobleExp = Math.max(Number(current.nobleExp) || 0, NOBILITY.price);
+    current.sign.cards = Math.min(10, (Number(current.sign.cards) || 0) + 2);
+    return { signCards: current.sign.cards, nobleExp: current.nobleExp, diamonds: wallet.diamonds };
+  }, { spendExpirable: false });
+  if (!result || !result.ok) return { err: result && result.err || '贵族开通失败' };
+  return { ok: true, duplicate: !!result.duplicate, diamonds: result.wallet.diamonds,
+    signCards: result.signCards, nobleExp: result.nobleExp };
 }
 
 async function nobleOpenAsync(id, requestKey) {
   if (persistence.remoteAuthoritative !== true || typeof persistence.atomicNobleOpen !== 'function') {
-    return nobleOpen(id);
+    return nobleOpen(id, requestKey, { requireRequestKey: true });
   }
   const uid = String(id || ''), key = String(requestKey || '').trim();
   if (!uid) return { err: '用户身份无效' };
@@ -3336,7 +3405,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'wallet_exchange_failed', msg: '兑换失败' }));
           s.exchangeTail = (s.exchangeTail || Promise.resolve()).then(work);
         } else {
-          const r = exchange(s.id, m.diamonds);
+          const r = exchange(s.id, m.diamonds, m.clientOrderId || m.requestId, { requireRequestKey: true });
           send(r.err ? { t: 'err', msg: r.err } : { t: 'wallet_exchange_ok', ...r });
         }
         return true;
@@ -3530,8 +3599,8 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         send({ t: 'ring_inventory', ...ringInventoryView(s.id) });
         return true;
       case 'ring_buy': {
+        const requestKey = String(m.clientOrderId || m.requestId || '');
         if (persistence.remoteAuthoritative === true) {
-          const requestKey = String(m.clientOrderId || m.requestId || '');
           ringBuyRemote(s.id, m.skuId, requestKey).then(r => {
             send(r.err ? { t: 'err', code: 'ring_buy_failed', msg: r.err } : { t: 'ring_buy_ok', ...r });
           }).catch(error => {
@@ -3540,7 +3609,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
           });
           return true;
         }
-        const r = ringBuy(s.id, m.skuId);
+        const r = ringBuy(s.id, m.skuId, requestKey);
         send(r.err ? { t: 'err', msg: r.err } : { t: 'ring_buy_ok', ...r });
         return true;
       }
@@ -3581,15 +3650,10 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         send({ t: 'asset_inventory', ...assetInventoryView(s.id) });
         return true;
       case 'asset_buy': {
-        if (persistence.remoteAuthoritative === true) {
-          const work = () => assetBuyAsync(s.id, m.assetId, m.clientOrderId || m.requestId)
-            .then(r => send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r }))
-            .catch(() => send({ t: 'err', code: 'asset_buy_failed', msg: '装扮购买失败' }));
-          s.assetBuyTail = (s.assetBuyTail || Promise.resolve()).then(work);
-        } else {
-          const r = assetBuy(s.id, m.assetId);
-          send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r });
-        }
+        const work = () => assetBuyAsync(s.id, m.assetId, m.clientOrderId || m.requestId)
+          .then(r => send(r.err ? { t: 'err', code: 'asset_buy_failed', msg: r.err } : { t: 'asset_buy_ok', ...r }))
+          .catch(() => send({ t: 'err', code: 'asset_buy_failed', msg: '装扮购买失败' }));
+        s.assetBuyTail = (s.assetBuyTail || Promise.resolve()).then(work);
         return true;
       }
       case 'asset_wear': {
@@ -3848,7 +3912,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'family_spin_failed', msg: '联盟扭蛋失败，请稍后重试' }));
           enqueueActivityMutation(s.id, work);
         } else {
-          const r = familySpin(familyId, s.id);
+          const r = familySpin(familyId, s.id, m.requestId || m.clientOrderId);
           send(r.err ? { t: 'err', msg: r.err } : { t: 'family_spin_ok', ...r });
         }
         return true;
@@ -3960,7 +4024,8 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'guard_set_failed', msg: '守护设置失败' }));
           s.guardSetTail = (s.guardSetTail || Promise.resolve()).then(work);
         } else {
-          const r = guardSet(s.id, targetUser(), m.days);
+          const r = guardSet(s.id, targetUser(), m.days, m.clientOrderId || m.requestId,
+            { requireRequestKey: true });
           send(r.err ? { t: 'err', msg: r.err } : { t: 'guard_set_ok', ...r });
         }
         return true;
@@ -3977,7 +4042,7 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
             .catch(() => send({ t: 'err', code: 'noble_open_failed', msg: '贵族开通失败' }));
           s.nobleOpenTail = (s.nobleOpenTail || Promise.resolve()).then(work);
         } else {
-          const r = nobleOpen(s.id);
+          const r = nobleOpen(s.id, m.clientOrderId || m.requestId, { requireRequestKey: true });
           send(r.err ? { t: 'err', msg: r.err } : { t: 'noble_open_ok', ...r });
         }
         return true;

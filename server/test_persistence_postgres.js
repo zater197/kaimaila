@@ -64,11 +64,15 @@ const fake = {
     && calls.some(x => x.sql.includes('BEGIN'))
     && calls.some(x => x.sql.includes('COMMIT')), '流水写入包含事务边界和事务头');
 
-  const saved = await adapter.saveState({ users: {}, moments: [], platform: { walletBuckets: { shouldNotPersist: {} }, walletLedger: [], orders: {}, safe: true } });
+  const saved = await adapter.saveState({ users: {}, moments: [], platform: {
+    walletBuckets: { shouldNotPersist: {} }, walletLedger: [], orders: {},
+    walletActions: { shouldNotPersist: { signature: 'private' } }, safe: true,
+  } });
   ok(saved && saved.ok !== false, '关系/动态/运营状态通过统一投影保存');
   const projectionCall = calls.find(x => x.sql.includes('km_state_projections') && x.sql.includes('INSERT'));
-  ok(projectionCall && !String(projectionCall.params[1]).includes('shouldNotPersist'),
-    '状态投影不复制规范化钱包桶');
+  ok(projectionCall && !String(projectionCall.params[1]).includes('shouldNotPersist')
+    && !String(projectionCall.params[1]).includes('walletActions'),
+    '状态投影不复制规范化钱包桶或本地动作幂等缓存');
   await adapter.flush();
   ok(true, '待写事务可 flush 且错误不静默丢失');
 

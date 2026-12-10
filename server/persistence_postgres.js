@@ -174,6 +174,7 @@ function publicState(snapshot) {
     delete out.platform.walletBuckets;
     delete out.platform.walletLedger;
     delete out.platform.orders;
+    delete out.platform.walletActions;
     delete out.platform.eventOutbox;
   }
   return out;
