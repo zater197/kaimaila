@@ -760,17 +760,40 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         for (int i = 0; i < count && i < 24; i++) {
             JSONObject x = waiting.optJSONObject(i);
             if (x == null) continue;
-            String id = x.optString("id", ""), name = x.optString("name", "玩家");
+            String publicId = x.optString("publicId", x.optString("id", ""));
+            String name = x.optString("name", "玩家");
             String av = x.optString("avatar", "");
-            TextView v = new TextView(this);
-            // 麦下名单可横向浏览；限制单次创建的头像数，避免异常大房间拖慢界面。
-            v.setTextSize(20);
-            v.setGravity(android.view.Gravity.CENTER);
-            v.setContentDescription(name + " · 等候中");
-            Avatar.apply(v, name, av);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            waitingAvatars.addView(v, lp);
+            if (TextUtils.isEmpty(av)) av = Avatar.of(publicId);
+            TextView avatarView = new TextView(this);
+            avatarView.setTextSize(20);
+            avatarView.setGravity(android.view.Gravity.CENTER);
+            Avatar.apply(avatarView, name, av);
+
+            FrameLayout touchTarget = new FrameLayout(this);
+            touchTarget.setContentDescription(TextUtils.isEmpty(publicId)
+                    ? name + " · 麦下"
+                    : name + " · 麦下 · 点击查看资料和互动");
+            if (!TextUtils.isEmpty(publicId)) {
+                final String targetId = publicId;
+                final String targetName = name;
+                final String targetAvatar = av;
+                touchTarget.setClickable(true);
+                touchTarget.setFocusable(true);
+                touchTarget.setOnClickListener(view ->
+                        showRoomChatUserMenu(targetId, targetName, targetAvatar));
+                android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
+                mask.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                mask.setColor(Color.WHITE);
+                touchTarget.setForeground(new android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(0x55FFFFFF), null, mask));
+            }
+            FrameLayout.LayoutParams avatarLp = new FrameLayout.LayoutParams(
+                    dp(34), dp(34), android.view.Gravity.CENTER);
+            touchTarget.addView(avatarView, avatarLp);
+            // 麦下头像保持 34dp 视觉尺寸，并给出 44dp 可触控区域。
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            lp.setMargins(0, 0, dp(2), 0);
+            waitingAvatars.addView(touchTarget, lp);
         }
         waitingStrip.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
         if (giftPanel != null && giftPanel.getVisibility() == View.VISIBLE) renderGiftTargets();
