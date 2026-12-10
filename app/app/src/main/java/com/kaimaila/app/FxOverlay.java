@@ -89,9 +89,12 @@ public final class FxOverlay {
         fxRoot.setVisibility(View.INVISIBLE); // INVISIBLE 仍参与 layout，保证宽高有效
         fxRoot.setOnClickListener(v -> {
             seq++; playing = false;
+            fxRoot.clearAnimation();
+            fxRoot.setClickable(false);
             fxRoot.setVisibility(View.INVISIBLE);
             nextFx();
         });
+        fxRoot.setClickable(false);
 
         // ---- 全服飘屏条（顶部，横向滚动） ----
         barrageRoot = new FrameLayout(act);
@@ -257,7 +260,11 @@ public final class FxOverlay {
         synchronized (fxQueue) { item = fxQueue.poll(); }
         if (item == null || act.isFinishing()) {
             playing = false;
-            if (fxRoot != null) fxRoot.setVisibility(View.INVISIBLE);
+            if (fxRoot != null) {
+                fxRoot.clearAnimation();
+                fxRoot.setClickable(false);
+                fxRoot.setVisibility(View.INVISIBLE);
+            }
             return;
         }
         playing = true;
@@ -267,6 +274,8 @@ public final class FxOverlay {
         try { fxTitle.setBackgroundColor(Color.parseColor(item[3])); }
         catch (Exception e) { fxTitle.setBackgroundColor(0xFFB8860B); }
         fxSub.setText(item[2]);
+        fxRoot.clearAnimation();
+        fxRoot.setClickable(true);
         fxRoot.setVisibility(View.VISIBLE);
         fxRoot.bringToFront();
 
@@ -281,6 +290,8 @@ public final class FxOverlay {
             fxRoot.startAnimation(fade);
             h.postDelayed(() -> {
                 if (mySeq != seq) return;
+                fxRoot.clearAnimation();
+                fxRoot.setClickable(false);
                 fxRoot.setVisibility(View.INVISIBLE);
                 nextFx();
             }, 430);
