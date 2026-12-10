@@ -3989,16 +3989,20 @@ function create(pool, options = {}) {
     const clientOrderId = text(source.clientOrderId, 64);
     const giftId = text(source.giftId, 160);
     const count = integer(source.count);
+    const unitPrice = integer(source.unitPrice);
     const cost = integer(source.cost);
     const free = source.free === true;
     const ticketCost = free ? count : 0;
     const income = Math.max(0, integer(source.receiverIncomeDiamonds));
+    const expectedIncome = receiverUid && receiverUid !== senderUid && !free
+      ? Math.floor(cost * 0.5) : 0;
     const eventRef = text(source.eventRef, 192);
     const eventPayload = clone(source.eventPayload && typeof source.eventPayload === 'object'
       ? source.eventPayload : {});
     if (!senderUid || !clientOrderId || !giftId || !eventRef || count < 1 || count > 99
-      || cost < 0 || (!free && cost < 1) || (free && cost !== 0)
-      || (receiverUid && receiverUid === senderUid && income > 0)) {
+      || unitPrice < 0 || cost !== unitPrice * count
+      || (!free && unitPrice < 1) || (free && unitPrice !== 0)
+      || (receiverUid && receiverUid === senderUid) || income !== expectedIncome) {
       return { ok: false, err: 'atomic gift input invalid' };
     }
     if (!Object.keys(eventPayload || {}).length) return { ok: false, err: 'gift event payload required' };
@@ -4035,7 +4039,9 @@ function create(pool, options = {}) {
       if (!sender) throw new Error('sender wallet unavailable');
       const senderWallet = walletViewRow(sender);
       let nextDiamonds = senderWallet.diamonds;
-      let nextExpirable = senderWallet.expirable;
+      const expiredExpirable = senderWallet.expireAt > 0 && now >= senderWallet.expireAt
+        ? senderWallet.expirable : 0;
+      let nextExpirable = senderWallet.expirable - expiredExpirable;
       let nextTickets = senderWallet.freeGiftTickets;
       let debitBucket = '';
       let debitDelta = 0;
@@ -4089,6 +4095,10 @@ function create(pool, options = {}) {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, to_timestamp($9 / 1000.0))`,
           [entryId, txId, uid, bucket, delta, reference, counterpart || null, metadata, now]);
       };
+      if (expiredExpirable > 0) {
+        await addEntry('wl_' + hash(orderKey + ':expired'), senderUid, 'expirable', -expiredExpirable,
+          `${orderKey}:expired`, '');
+      }
       await addEntry('wl_' + hash(orderKey + ':debit'), senderUid, debitBucket, debitDelta,
         `${orderKey}:debit`, receiverUid);
       if (receiverUid && receiverUid !== senderUid && income > 0) {

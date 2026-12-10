@@ -56,7 +56,7 @@ def results():
     add('资料贯穿', 'Avatar.isAi 只认 bot_ id，不再误判真人昵称', 2,
         'return id != null && id.startsWith("bot_");' in a and 'name.startsWith("AI")' not in a)
     add('资料贯穿', '朋友圈头像缓存按公开作者号登记', 1,
-        ('String uid = o.optString("fromPublicId", o.optString("from"));' in a
+        ('String uid = o.optString("fromPublicId", o.optString("publicId", o.optString("from")));' in a
          or 'String uid = o.optString("from");' in a))
     add('资料贯穿', 'RoomActivity 用成员卡/资料修补座位快照', 2,
         'patchSeatSnapshot(' in r and 'case "room_members":' in r)

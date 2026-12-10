@@ -5,8 +5,8 @@ const assert = require('assert');
 const Contract = require('./persistence_contract');
 const Adapter = require('./persistence_postgres');
 
-let pass = 0;
-function ok(value, name) { assert.ok(value, name); pass++; console.log('  ✓ ' + name); }
+let pass = 0, total = 0;
+function ok(value, name) { total++; assert.ok(value, name); pass++; console.log('  ✓ ' + name); }
 
 const calls = [];
 let ledgerInsertCount = 0;
@@ -38,7 +38,8 @@ const fake = {
 
 (async () => {
   console.log('==== PostgreSQL 持久化适配器边界 ===');
-  const adapter = Adapter.create(fake, { available: true, applicationAtomicFlows: true });
+  const adapter = Adapter.create(fake, { available: true, applicationAtomicFlows: true,
+    birthDateKey: Buffer.alloc(32, 0x5a) });
   const inspected = Contract.inspect(adapter);
   ok(inspected.ok, '完整适配器满足生产能力契约');
   const unavailable = Adapter.fromEnv({});
@@ -48,10 +49,12 @@ const fake = {
   let hydratedWallet = null;
   const hydrated = await adapter.hydrate({ state }, (uid, wallet) => { hydratedWallet = { uid, wallet }; });
   ok(hydrated.ok && hydrated.adapter === 'postgres', '从远端投影和钱包规范化表恢复状态');
-  ok(state.users.u1.name === '远端用户' && state.platform.walletBuckets.stale.diamonds === 1,
-    '远端 JSON 投影写入运行态');
-  ok(hydratedWallet && hydratedWallet.uid === 'u1' && hydratedWallet.wallet.diamonds === 88
-    && hydratedWallet.wallet.expirable === 12, '远端钱包桶交给服务端钱包模块');
+  ok(state.users.u1.name === '远端用户'
+    && !Object.prototype.hasOwnProperty.call(state.platform.walletBuckets, 'stale'),
+    '远端通用投影写入运行态且不会注入第二份钱包余额');
+  ok(hydratedWallet && hydratedWallet.uid === 'u1' && hydratedWallet.wallet
+    && hydratedWallet.wallet.diamonds === 88 && hydratedWallet.wallet.expirable === 12,
+    '远端钱包桶交给服务端钱包模块');
 
   const first = await adapter.appendWalletLedger({ uid: 'u1', bucket: 'wallet', delta: -5, reference: 'gift:r1' });
   const second = await adapter.appendWalletLedger({ uid: 'u1', bucket: 'wallet', delta: -5, reference: 'gift:r1' });
@@ -162,22 +165,32 @@ const fake = {
   const payload = { eventRef: 'gift:uA|atomic-1', from: 'uA', to: 'uB', giftId: 'tea', cost: 30, count: 3 };
   const posted = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
     receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
-    count: 3, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
+    count: 3, unitPrice: 10, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
     eventRef: payload.eventRef, eventPayload: payload });
   ok(posted.ok && !posted.duplicate && posted.wallet.diamonds === 70
     && posted.receiverWallet.diamonds === 25, '礼物扣款与收礼分成在同一事务提交');
   const replay = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
     receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
-    count: 3, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
+    count: 3, unitPrice: 10, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
     eventRef: payload.eventRef, eventPayload: payload });
   ok(replay.ok && replay.duplicate && accounts.get('uA').diamonds === 70,
     '跨重试订单由服务端唯一幂等，不重复扣款');
   const freePayload = { eventRef: 'gift:uA|atomic-free', from: 'uA', giftId: 'daily_rose', cost: 0, count: 1 };
   const free = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
-    clientOrderId: 'atomic-free', giftId: 'daily_rose', count: 1, cost: 0, free: true,
+    clientOrderId: 'atomic-free', giftId: 'daily_rose', count: 1, unitPrice: 0, cost: 0, free: true,
     eventRef: freePayload.eventRef, eventPayload: freePayload });
   ok(free.ok && free.wallet.freeGiftTickets === 1 && accounts.get('uA').diamonds === 70,
     '免费礼物只消耗服务端券，不触碰钻石余额');
+  const tamperedShare = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
+    receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'bad-share', giftId: 'tea',
+    count: 3, unitPrice: 10, cost: 30, receiverIncomeDiamonds: 30,
+    eventRef: 'gift:uA|bad-share', eventPayload: { eventRef: 'gift:uA|bad-share' } });
+  ok(!tamperedShare.ok, '账务适配器拒绝不符合服务端返钻比例的输入');
+  const selfTarget = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
+    receiverUid: 'uA', receiverPublicId: '100001', clientOrderId: 'self-target', giftId: 'tea',
+    count: 1, unitPrice: 10, cost: 10, receiverIncomeDiamonds: 0,
+    eventRef: 'gift:uA|self-target', eventPayload: { eventRef: 'gift:uA|self-target' } });
+  ok(!selfTarget.ok, '账务适配器拒绝自送礼订单');
   let asyncDrainFinished = false;
   const drained = await atomicAdapter.drainOutbox(async () => {
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -206,5 +219,5 @@ const fake = {
     '关系戒指发放与钱包扣款在同一事务提交');
   ok(ringReplay.ok && ringReplay.duplicate && accounts.get('uA').diamonds === 50,
     '关系戒指购买请求重放不会重复扣款或重复发放');
-  console.log(`\n结果: ${pass}/20`);
+  console.log(`\n结果: ${pass}/${total}`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

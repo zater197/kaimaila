@@ -298,6 +298,9 @@ function applyRemoteWallet(uid, data) {
   if (Number.isFinite(Number(source.freeGiftTickets))) {
     w.freeGiftTickets = Math.max(0, Math.trunc(Number(source.freeGiftTickets)));
   }
+  for (const field of ['sent', 'received', 'giftIncomeDiamonds']) {
+    if (Number.isFinite(Number(source[field]))) w[field] = Math.max(0, Math.trunc(Number(source[field])));
+  }
   return w;
 }
 
@@ -323,12 +326,13 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
     price: gift.price, cost, count: Math.trunc(Number(m.count || 1)), free: !!gift.free,
     roomId: s.roomId || '',
   };
-  const receiverIncomeDiamonds = gift.free ? 0
-    : Math.floor(cost * 0.5);
+  const receiverIncomeDiamonds = to && to !== s.id && !gift.free
+    ? Math.floor(cost * 0.5) : 0;
   const result = await persistence.atomicGift({
     senderUid: s.id, senderPublicId: fromPublicId,
     receiverUid: to, receiverPublicId: toPublicId,
-    clientOrderId, giftId: gift.id, count: eventPayload.count, cost,
+    clientOrderId, giftId: gift.id, count: eventPayload.count,
+    unitPrice: gift.price, cost,
     free: !!gift.free, receiverIncomeDiamonds, roomId: s.roomId || '',
     eventRef, eventPayload, at: Date.now(),
   });
@@ -336,8 +340,22 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
     ws.send(JSON.stringify({ t: 'err', msg: result && result.err || '礼物暂时无法送出' }));
     return;
   }
-  const w = applyRemoteWallet(s.id, result.wallet);
-  if (to && result.receiverWallet) applyRemoteWallet(to, result.receiverWallet);
+  const settledIncome = Number.isFinite(Number(result.receiverIncomeDiamonds))
+    ? Number(result.receiverIncomeDiamonds) : receiverIncomeDiamonds;
+  const senderPrior = wallets.get(s.id) || {};
+  const senderSnapshot = persistence.remoteAuthoritative === true
+    ? { ...result.wallet, sent: (Number(senderPrior.sent) || 0) + eventPayload.count }
+    : result.wallet;
+  const w = applyRemoteWallet(s.id, senderSnapshot);
+  if (to && result.receiverWallet) {
+    const receiverPrior = wallets.get(to) || {};
+    const receiverSnapshot = persistence.remoteAuthoritative === true
+      ? { ...result.receiverWallet,
+        received: (Number(receiverPrior.received) || 0) + eventPayload.count,
+        giftIncomeDiamonds: (Number(receiverPrior.giftIncomeDiamonds) || 0) + settledIncome }
+      : result.receiverWallet;
+    applyRemoteWallet(to, receiverSnapshot);
+  }
   try {
     const platform = require('./platform');
     if (typeof platform.syncWalletProjection === 'function') {
@@ -356,13 +374,13 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
   seenOrders.set(orderKey, Date.now());
   const orderId = s.id + '|' + nextOrderId();
   recordOrder({ id: orderId, clientOrderId, from: s.id, to, giftId: gift.id,
-    cost, count: eventPayload.count, receiverIncomeDiamonds, at: Date.now() });
+    cost, count: eventPayload.count, receiverIncomeDiamonds: settledIncome, at: Date.now() });
   const payload = {
     t: 'gift_broadcast', id: orderId, giftId: gift.id, name: gift.name,
     emoji: gift.emoji, effect: gift.effect, fxStyle: gift.fxStyle || 'spark',
     color: gift.color || '#FFC107', price: gift.price, count: eventPayload.count,
     free: !!gift.free, fromPublicId, fromName: s.name, fromLevel, fromNoble,
-    fromTitle, receiverIncomeDiamonds, toPublicId,
+    fromTitle, receiverIncomeDiamonds: settledIncome, toPublicId,
     toName: to ? roomNameOf(rooms, s.roomId, to) : '',
     avatar: store.getProfile(s.id)?.avatar || '',
   };
@@ -371,8 +389,14 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
     if (room) room.broadcast(payload); else ws.send(JSON.stringify(payload));
   } catch (error) { console.error('[gift] remote broadcast failed:', error.message); }
   try {
-    await persistence.drainOutbox((type, event) =>
-      typeof events.emitAsync === 'function' ? events.emitAsync(type, event) : events.emit(type, event));
+    if (persistence.remoteAuthoritative === true) {
+      await persistence.drainOutbox((type, event) =>
+        typeof events.emitAsync === 'function' ? events.emitAsync(type, event) : events.emit(type, event));
+    } else {
+      // 本机 JSON 模式的 outbox 随钱包订单一起原子落盘；提交后再派发，
+      // 服务重启也能从 pending 状态恢复平台经验/亲密度等后置事件。
+      EventOutbox.recoverPending();
+    }
   } catch (error) {
     // 钱货已经提交；outbox 保持 pending/retry，重启恢复时继续处理，不能向客户端谎报扣款失败。
     try { require('./security_log').record('remote_outbox_drain_failed', 'critical', null, { eventRef }); } catch (_) {}
@@ -381,7 +405,7 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
   ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, cost,
     balance: (w.diamonds || 0) + (w.expirable || 0),
     permanent: w.diamonds || 0, expirable: w.expirable || 0,
-    freeGiftTickets: w.freeGiftTickets || 0, receiverIncomeDiamonds }));
+    freeGiftTickets: w.freeGiftTickets || 0, receiverIncomeDiamonds: settledIncome }));
 }
 
 /**
@@ -452,12 +476,20 @@ function makeHandler(rooms) {
           try { require('./security_log').record(ageGate.code, 'warn', ws, { uid: s.id, target: to || '' }); } catch (_) {}
           ws.send(JSON.stringify({ t: 'err', code: ageGate.code, msg: ageGate.err })); return true;
         }
+        if (to && to === s.id) {
+          ws.send(JSON.stringify({ t: 'err', code: 'self_gift_forbidden', msg: '不能给自己送礼物' })); return true;
+        }
         if (!allowSend(s.id)) {
           ws.send(JSON.stringify({ t: 'err', msg: '送礼太快了，请稍等一下' })); return true;
         }
 
         const cost = gift.price * count;
-        if (persistence.remoteAuthoritative === true) {
+        if (persistence.remoteAuthoritative === true || persistence.localGiftAtomic === true) {
+          if (persistence.localGiftAtomic === true) {
+            const senderWallet = walletOf(s.id);
+            sweepExpired(senderWallet, s.id);
+            if (to) walletOf(to);
+          }
           handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost).catch(error => {
             try { require('./security_log').record('remote_gift_flow_failed', 'critical', null, { uid: s.id }); } catch (_) {}
             try { ws.send(JSON.stringify({ t: 'err', msg: '礼物处理失败，请稍后重试' })); } catch (_) {}

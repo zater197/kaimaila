@@ -27,6 +27,7 @@ function emptyPlatform() {
 
 let state = load();
 let timer = null;
+let stateRevision = 0;
 
 function securityEvent(type, detail) {
   try {
@@ -133,6 +134,7 @@ async function backupSnapshot() {
 }
 
 function save() {
+  const revision = stateRevision;
   writeChain = writeChain.then(async () => {
     try {
       const dir = path.dirname(FILE);
@@ -161,7 +163,21 @@ function save() {
       }
       const tmp = FILE + '.tmp';
       await fs.promises.writeFile(tmp, JSON.stringify(snapshot), 'utf8');
+      // A critical wallet commit may have replaced the snapshot while this
+      // debounced write was in flight. Never let its older view win.
+      if (revision !== stateRevision) {
+        await fs.promises.unlink(tmp).catch(() => {});
+        return;
+      }
       await fs.promises.rename(tmp, FILE);
+      // Close the narrow rename race where a critical commit happened after
+      // the revision check but before the asynchronous rename completed.
+      if (revision !== stateRevision) {
+        const repairTmp = FILE + '.repair.tmp';
+        const latest = JSON.stringify(snapshotState());
+        fs.writeFileSync(repairTmp, latest, 'utf8');
+        fs.renameSync(repairTmp, FILE);
+      }
       try { await backupSnapshot(); }
       catch (backupError) { console.error('[store] backup failed', backupError.message); }
       // 平台资产镜像上云：整包单行，云不可用时 upsertPlatform 内部直接返回，不影响本地落盘。
@@ -174,9 +190,78 @@ function save() {
 }
 
 function saveSoon() {
+  stateRevision += 1;
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => { timer = null; save(); }, 120);
   if (timer.unref) timer.unref();
+}
+
+function snapshotState(platformOverride = state.platform) {
+  return {
+    users: state.users,
+    follows: state.follows,
+    playHistory: state.playHistory,
+    blocks: state.blocks,
+    reports: state.reports.slice(-2000),
+    notifications: state.notifications,
+    notificationSeq: state.notificationSeq,
+    platform: platformOverride,
+    moments: state.moments.map(m => ({
+      id: m.id, from: m.from, name: m.name, text: m.text, time: m.time,
+      likes: [...(m.likes instanceof Set ? m.likes : new Set(Array.isArray(m.likes) ? m.likes : []))],
+      comments: m.comments, moderation: m.moderation || null,
+    })),
+  };
+}
+
+/**
+ * 本机单实例模式的关键钱包事务：在内存副本上完成全部改动，先 fsync 临时
+ * 快照并原子替换，再切换内存状态。失败时旧余额和旧流水都保持不变。
+ */
+function transactPlatformSync(mutator) {
+  if (persistence.remoteAuthoritative === true) {
+    return { ok: false, err: 'remote authoritative store cannot use local transaction' };
+  }
+  if (typeof mutator !== 'function') return { ok: false, err: 'transaction callback required' };
+  let draft;
+  try { draft = JSON.parse(JSON.stringify(state.platform || {})); }
+  catch (_) { return { ok: false, err: 'platform snapshot clone failed' }; }
+  let result;
+  try { result = mutator(draft); }
+  catch (error) { return { ok: false, err: error.message || 'transaction rejected' }; }
+  if (!result || result.ok !== true) return result || { ok: false, err: 'transaction rejected' };
+
+  const previous = state.platform;
+  const nextRevision = stateRevision + 1;
+  const tmp = FILE + '.critical.tmp';
+  let fd = null;
+  try {
+    if (timer) { clearTimeout(timer); timer = null; }
+    fs.mkdirSync(path.dirname(FILE), { recursive: true });
+    const serialized = JSON.stringify(snapshotState(draft));
+    fd = fs.openSync(tmp, 'w');
+    fs.writeFileSync(fd, serialized, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = null;
+    fs.renameSync(tmp, FILE);
+    state.platform = draft;
+    stateRevision = nextRevision;
+    // Other unsaved state changes made before this transaction are included in
+    // its snapshot. Changes made afterward will schedule their own save.
+    try { persistence.upsertPlatform(state.platform); } catch (_) {}
+    return result;
+  } catch (error) {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} }
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (_) {}
+    state.platform = previous;
+    stateRevision = nextRevision;
+    try { require('./security_log').record('critical_wallet_snapshot_failed', 'critical', null, {
+      reason: String(error && error.message || error).slice(0, 160),
+    }); } catch (_) {}
+    // Preserve a retry path for unrelated pending snapshot state.
+    saveSoon();
+    return { ok: false, err: '钱包交易未能安全保存，请稍后重试' };
+  }
 }
 
 function getProfile(id) {
@@ -389,7 +474,7 @@ function saveMoments(moments, onlyId) {
 }
 
 module.exports = {
-  state, save, saveSoon, FILE,
+  state, save, saveSoon, transactPlatformSync, FILE,
   getProfile, touchUser, setPublicId, setAvatar,
   follow, unfollow, isFollowing, followingOf, followersOf, friendsOf, statsFor,
   block, unblock, isBlocked, addReport,

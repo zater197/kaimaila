@@ -31,7 +31,128 @@ function noop() {}
 function upsertPlatform() {}
 function loadState() { return Promise.resolve(null); }
 function saveState() { return Promise.resolve({ ok: true, local: true }); }
-function atomicGift() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic gift flow' }); }
+function atomicGift(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const senderUid = String(source.senderUid || '').trim().slice(0, 128);
+  const receiverUid = String(source.receiverUid || '').trim().slice(0, 128);
+  const clientOrderId = String(source.clientOrderId || '').trim().slice(0, 64);
+  const giftId = String(source.giftId || '').trim().slice(0, 160);
+  const count = Math.trunc(Number(source.count));
+  const unitPrice = Math.trunc(Number(source.unitPrice));
+  const cost = Math.trunc(Number(source.cost));
+  const free = source.free === true;
+  const eventRef = String(source.eventRef || '').trim().slice(0, 192);
+  let payload = null;
+  try { payload = source.eventPayload && JSON.parse(JSON.stringify(source.eventPayload)); } catch (_) {}
+  if (!senderUid || !clientOrderId || !/^[A-Za-z0-9_-]{1,64}$/.test(clientOrderId)
+      || !giftId || !eventRef || !payload || count < 1 || count > 99
+      || unitPrice < 0 || cost !== unitPrice * count
+      || (free ? unitPrice !== 0 : unitPrice < 1)) {
+    return { ok: false, err: 'atomic gift input invalid' };
+  }
+  if (receiverUid && receiverUid === senderUid) return { ok: false, err: '不能给自己送礼物' };
+  const expectedIncome = receiverUid && !free ? Math.floor(cost * 0.5) : 0;
+  const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+  const orderKey = `${senderUid}|${clientOrderId}`;
+  const eventDigest = crypto.createHash('sha256').update(eventRef, 'utf8').digest('hex').slice(0, 24);
+
+  return storeRef().transactPlatformSync(platform => {
+    platform.walletBuckets = platform.walletBuckets && typeof platform.walletBuckets === 'object'
+      ? platform.walletBuckets : {};
+    platform.profiles = platform.profiles && typeof platform.profiles === 'object'
+      ? platform.profiles : {};
+    platform.orders = platform.orders && typeof platform.orders === 'object' ? platform.orders : {};
+    platform.walletLedger = Array.isArray(platform.walletLedger) ? platform.walletLedger : [];
+    platform.eventOutbox = platform.eventOutbox && typeof platform.eventOutbox === 'object'
+      ? platform.eventOutbox : {};
+    const sender = { ...(platform.walletBuckets[senderUid] || {}) };
+    const senderProfile = { ...(platform.profiles[senderUid] || {}) };
+    const receiver = receiverUid ? { ...(platform.walletBuckets[receiverUid] || {}) } : null;
+    const receiverProfile = receiverUid ? { ...(platform.profiles[receiverUid] || {}) } : null;
+    const walletView = row => ({
+      diamonds: Math.max(0, Math.trunc(Number(row && row.diamonds) || 0)),
+      expirable: Math.max(0, Math.trunc(Number(row && row.expirable) || 0)),
+      expireAt: Math.max(0, Number(row && row.expireAt) || 0),
+      freeGiftTickets: Math.max(0, Math.trunc(Number(row && row.freeGiftTickets) || 0)),
+      sent: Math.max(0, Math.trunc(Number(row && row.sent) || 0)),
+      received: Math.max(0, Math.trunc(Number(row && row.received) || 0)),
+      giftIncomeDiamonds: Math.max(0, Math.trunc(Number(row && row.giftIncomeDiamonds) || 0)),
+    });
+    const existing = platform.orders[orderKey];
+    if (existing) return { ok: true, duplicate: true, order: existing, wallet: walletView(sender) };
+
+    const senderWallet = walletView(sender);
+    const receiverWallet = receiver ? walletView(receiver) : null;
+    const tickets = Math.max(0, Math.trunc(Number(senderProfile.freeGiftTickets != null
+      ? senderProfile.freeGiftTickets : senderWallet.freeGiftTickets) || 0));
+    const expired = senderWallet.expireAt > 0 && at >= senderWallet.expireAt
+      ? senderWallet.expirable : 0;
+    let nextDiamonds = senderWallet.diamonds;
+    let nextExpirable = senderWallet.expirable - expired;
+    if (free) {
+      if (tickets < count) return { ok: false, err: '免费礼物券不足，请先完成每日任务' };
+    } else {
+      if (nextDiamonds + nextExpirable < cost) return { ok: false, err: '钻石不足，无法送出这份礼物' };
+      const fromExpirable = Math.min(nextExpirable, cost);
+      nextExpirable -= fromExpirable;
+      nextDiamonds -= cost - fromExpirable;
+    }
+    const nextSender = {
+      ...sender, diamonds: nextDiamonds, expirable: nextExpirable,
+      expireAt: nextExpirable > 0 ? senderWallet.expireAt : 0,
+      freeGiftTickets: free ? tickets - count : tickets,
+      sent: senderWallet.sent + count,
+    };
+    const nextReceiver = receiverWallet ? {
+      ...receiver, diamonds: receiverWallet.diamonds + expectedIncome,
+      received: receiverWallet.received + count,
+      giftIncomeDiamonds: receiverWallet.giftIncomeDiamonds + expectedIncome,
+    } : null;
+    const metadata = { giftId, count, roomId: String(source.roomId || '').slice(0, 96) };
+    const addLedger = (uid, bucket, delta, reference, kind, counterpartUid) => {
+      if (!delta || platform.walletLedger.some(row => row && row.uid === uid
+          && row.bucket === bucket && row.reference === reference)) return;
+      platform.walletLedger.push({
+        ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid, bucket, delta,
+        reference, kind, counterpartUid: counterpartUid || '', meta: metadata, at,
+      });
+    };
+    if (expired > 0) addLedger(senderUid, 'expirable', -expired,
+      `expire:${senderUid}:${senderWallet.expireAt}`, 'expirable_expired', '');
+    if (free) addLedger(senderUid, 'free_gift_ticket', -count,
+      `gift:${orderKey}:ticket`, 'gift_ticket_spend', receiverUid);
+    else addLedger(senderUid, 'wallet', -cost,
+      `gift:${orderKey}:debit`, 'gift_debit', receiverUid);
+    if (receiverUid && expectedIncome > 0) addLedger(receiverUid, 'diamonds', expectedIncome,
+      `gift:${orderKey}:income:${receiverUid}`, 'gift_income', senderUid);
+    if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
+
+    platform.walletBuckets[senderUid] = nextSender;
+    senderProfile.freeGiftTickets = nextSender.freeGiftTickets;
+    platform.profiles[senderUid] = senderProfile;
+    if (receiverUid) {
+      platform.walletBuckets[receiverUid] = nextReceiver;
+      platform.profiles[receiverUid] = receiverProfile;
+    }
+    const order = {
+      order_id: orderKey, uid: senderUid, to_uid: receiverUid,
+      gift_id: giftId, cost, cnt: count, receiver_income_diamonds: expectedIncome,
+      room_id: String(source.roomId || '').slice(0, 96), created_at: at,
+    };
+    platform.orders[orderKey] = order;
+    if (!platform.eventOutbox[eventRef]) platform.eventOutbox[eventRef] = {
+      eventRef, eventRefHash: eventDigest, type: 'gift', status: 'pending',
+      payload, attempts: 0, createdAt: at, updatedAt: at, lastErrorHash: '',
+    };
+    const orderRows = Object.entries(platform.orders);
+    if (orderRows.length > 5000) {
+      orderRows.sort((a, b) => (Number(a[1].created_at) || 0) - (Number(b[1].created_at) || 0));
+      for (const [key] of orderRows.slice(0, orderRows.length - 5000)) delete platform.orders[key];
+    }
+    return { ok: true, duplicate: false, order, wallet: { ...nextSender },
+      receiverWallet: nextReceiver && { ...nextReceiver }, receiverIncomeDiamonds: expectedIncome };
+  });
+}
 function atomicFreeGiftClaim() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic free gift claim' }); }
 function atomicRingBuy() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database atomic ring purchase' }); }
 function atomicRechargeCreate() { return Promise.resolve({ ok: false, err: 'local adapter does not provide database recharge flow' }); }
@@ -83,6 +204,7 @@ function upsertWallet(uid, wallet) {
     sent: Math.max(0, Math.trunc(Number(wallet.sent) || 0)),
     received: Math.max(0, Math.trunc(Number(wallet.received) || 0)),
     giftIncomeDiamonds: Math.max(0, Math.trunc(Number(wallet.giftIncomeDiamonds) || 0)),
+    freeGiftTickets: Math.max(0, Math.trunc(Number(wallet.freeGiftTickets) || 0)),
   };
   store.saveSoon();
 }
@@ -168,6 +290,7 @@ function loadOrderKeys() {
 const localAdapter = {
   available: false, local: true, remoteAuthoritative: false,
   transactional: false, outboxAtomic: false, accountLocks: false,
+  localGiftAtomic: true,
   uniqueIdempotency: false, applicationAtomicFlows: false,
   hydrate, flush, loadState, saveState, loadOrderKeys, atomicGift, atomicFreeGiftClaim, atomicRingBuy,
   atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,

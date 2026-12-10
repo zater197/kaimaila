@@ -10,6 +10,7 @@ process.env.SOCIAL_BOTS = '0';
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const net = require('net');
 
 let PORT = Number(process.env.KM_TEST_PORT || 0);
@@ -126,6 +127,15 @@ async function waitHealth() {
     check('收礼人获得礼物价值50%的钻石', receiverWallet.wallet.diamonds === 10002
         && receiverWallet.wallet.giftIncomeDiamonds === 2,
         'wallet=' + JSON.stringify(receiverWallet.wallet));
+    const committed = JSON.parse(fs.readFileSync(process.env.KM_DATA_FILE, 'utf8')).platform;
+    const debitEntry = committed.walletLedger.find(row => row.uid === 'giftA'
+      && row.reference === 'gift:giftA|o1:debit');
+    const incomeEntry = committed.walletLedger.find(row => row.uid === 'giftB'
+      && row.reference === 'gift:giftA|o1:income:giftB');
+    check('本机模式将扣款、收礼入账、流水和订单同快照提交',
+      !!debitEntry && !!incomeEntry && !!committed.orders['giftA|o1']
+        && !!committed.eventOutbox['gift:giftA|o1'],
+      `debit=${!!debitEntry}, income=${!!incomeEntry}, order=${!!committed.orders['giftA|o1']}`);
 
     // 3.6 目标校验必须先于扣款：失效开麦号不能产生扣款或订单幂等占用
     a.drain();
@@ -136,6 +146,11 @@ async function waitHealth() {
     const afterBadTarget = await a.wait('wallet');
     check('失效收礼目标不会扣除钻石', afterBadTarget.wallet.diamonds === initial - 5,
         'diamonds=' + afterBadTarget.wallet.diamonds);
+
+    // 3.7 自送礼不允许借助 50%返钻套利
+    a.send({ t: 'gift_send', giftId: 'tea', to: a.id, count: 1, clientOrderId: 'self-gift' });
+    const selfGift = await a.wait('err');
+    check('自送礼被拒绝且不会触发返钻套利', selfGift.code === 'self_gift_forbidden', JSON.stringify(selfGift));
 
     // 4. 幂等：同一订单号重发不重复扣款
     a.drain();
