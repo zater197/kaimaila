@@ -22,11 +22,12 @@ public final class GiftManager {
     public static class Gift {
         public final String id, name, emoji, effect, fxStyle;
         public final int price;
-        Gift(String id, String name, String emoji, String effect, String fxStyle, int price) {
+        public final boolean free;
+        Gift(String id, String name, String emoji, String effect, String fxStyle, int price, boolean free) {
             this.id = id; this.name = name; this.emoji = emoji;
-            this.effect = effect; this.fxStyle = fxStyle; this.price = price;
+            this.effect = effect; this.fxStyle = fxStyle; this.price = price; this.free = free;
         }
-        public String label() { return emoji + " " + name + " · " + price + "钻"; }
+        public String label() { return name + (free ? " · 赠礼券礼物" : " · " + price + "钻"); }
     }
 
     public interface Listener {
@@ -36,7 +37,7 @@ public final class GiftManager {
     }
 
     private final List<Gift> gifts = new ArrayList<>();
-    private int diamonds = 0, sent = 0, received = 0;
+    private int diamonds = 0, freeGiftTickets = 0, sent = 0, received = 0;
     private Listener listener;
     private static GiftManager inst;
     /**  pending order：连点/重试复用同一个订单号，服务端幂等去重，不会多扣钻 */
@@ -53,6 +54,7 @@ public final class GiftManager {
     public void setListener(Listener l) { listener = l; }
     public List<Gift> gifts() { return gifts; }
     public int diamonds() { return diamonds; }
+    public int freeGiftTickets() { return freeGiftTickets; }
     public int sent() { return sent; }
     public int received() { return received; }
     public boolean isPending() { return pendingOrderId != null; }
@@ -105,7 +107,7 @@ public final class GiftManager {
                                 g.optString("id"), g.optString("name"),
                                 g.optString("emoji"), g.optString("effect", "float"),
                                 g.optString("fxStyle", "spark"),
-                                g.optInt("price")));
+                                g.optInt("price"), g.optBoolean("free", false)));
                     }
                     applyWallet(m.optJSONObject("wallet"));
                     if (listener != null) listener.onCatalog(gifts, diamonds, sent, received);
@@ -119,6 +121,8 @@ public final class GiftManager {
                     pendingOrderId = null;
                     int bal = m.optInt("balance", -1);
                     if (bal >= 0) diamonds = bal;
+                    int tickets = m.optInt("freeGiftTickets", -1);
+                    if (tickets >= 0) freeGiftTickets = tickets;
                     if (listener != null) listener.onGiftResult(true, null, diamonds);
                     break;
                 }
@@ -155,6 +159,7 @@ public final class GiftManager {
     private void applyWallet(JSONObject w) {
         if (w == null) return;
         diamonds = w.optInt("diamonds", diamonds);
+        freeGiftTickets = w.optInt("freeGiftTickets", freeGiftTickets);
         sent = w.optInt("sent", sent);
         received = w.optInt("received", received);
     }

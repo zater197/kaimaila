@@ -301,15 +301,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         giftListener = new GiftManager.Listener() {
             @Override public void onCatalog(List<GiftManager.Gift> gifts, int diamonds,
                                             int sentGifts, int received) {
-                txtDiamonds.setText("💎 余额 " + diamonds);
+                txtDiamonds.setText("💎 " + diamonds + " · 赠礼券 " + GiftManager.get().freeGiftTickets());
                 refreshGiftPanel();
+                updateGiftSummary();
             }
             @Override public void onGiftResult(boolean ok, String msg, int balance) {
                 Button send = findViewById(R.id.vrSendGift);
                 if (send != null) { send.setEnabled(true); updateGiftSummary(); }
                 if (!ok) toast(msg);
                 else {
-                    if (balance >= 0) txtDiamonds.setText("💎 余额 " + balance);
+                    if (balance >= 0) txtDiamonds.setText("💎 " + balance + " · 赠礼券 " + GiftManager.get().freeGiftTickets());
                     // 送礼会改变 VIP/经验/称号/房间贡献；房间页也要立即以服务端资料刷新，
                     // 不等用户返回大厅，避免“钻石扣了但身份展示没变”的断链。
                     PlatformManager.get().refresh();
@@ -1035,6 +1036,12 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             if (selectedGift < 0) { toast("请先选择一个礼物"); return; }
             List<GiftManager.Gift> gs = GiftManager.get().gifts();
             if (selectedGift >= gs.size()) { toast("礼物列表加载中"); return; }
+            GiftManager.Gift selected = gs.get(selectedGift);
+            if (selected.free && GiftManager.get().freeGiftTickets() < giftCount) {
+                toast("赠礼券不足，完成每日任务可领取");
+                startActivity(new Intent(this, GrowthActivity.class));
+                return;
+            }
             if (!TextUtils.isEmpty(giftTargetPublicId)) {
                 GiftManager.get().sendGiftPublicId(gs.get(selectedGift), giftTargetPublicId, giftCount);
             } else {
@@ -2885,17 +2892,30 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
     private void updateGiftSummary() {
         List<GiftManager.Gift> gs = GiftManager.get().gifts();
+        Button sendButton = findViewById(R.id.vrSendGift);
+        boolean pending = GiftManager.get().isPending();
         if (selectedGift < 0 || selectedGift >= gs.size()) {
-            giftHint.setText("选一份礼物，让你的心意在房间里被看见");
+            giftHint.setText("选礼物");
             giftCost.setText("合计 0 钻");
-            ((Button) findViewById(R.id.vrSendGift)).setText("选择礼物后送出");
+            sendButton.setText("选择礼物后送出");
+            sendButton.setEnabled(!pending);
             return;
         }
         GiftManager.Gift g = gs.get(selectedGift);
+        if (g.free) {
+            int tickets = GiftManager.get().freeGiftTickets();
+            boolean enough = tickets >= giftCount;
+            giftHint.setText(g.name + " · 赠礼券 ×" + giftCount);
+            giftCost.setText(enough ? "可用券 " + tickets : "缺券 · 可用 " + tickets);
+            sendButton.setText(enough ? "免费送出 " + g.name : "去任务领券");
+            sendButton.setEnabled(!pending);
+            return;
+        }
         int cost = g.price * giftCount;
-        giftHint.setText(g.emoji + "  " + g.name + " · " + g.price + "钻/个");
+        giftHint.setText(g.name + " · " + g.price + "钻/个");
         giftCost.setText("合计 " + cost + " 钻");
-        ((Button) findViewById(R.id.vrSendGift)).setText("送出 " + g.name + " · " + cost + "钻");
+        sendButton.setText("送出 " + g.name + " · " + cost + "钻");
+        sendButton.setEnabled(!pending);
     }
 
     /** 礼物目标用小头像选择：不再让用户从长文字名单里找人。 */
@@ -2939,13 +2959,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         chip.setPadding(dp(3), dp(2), dp(3), dp(2));
         chip.setContentDescription("礼物目标 " + name);
         chip.setBackgroundResource(id.equals(giftTargetId) ? R.drawable.bg_gift_item_selected : R.drawable.bg_gift_item);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(54), dp(60));
-        cp.setMargins(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(54), dp(48));
+        cp.setMargins(dp(2), 0, dp(2), 0);
         chip.setLayoutParams(cp);
 
         TextView avatarView = new TextView(this);
         avatarView.setGravity(android.view.Gravity.CENTER);
-        avatarView.setTextSize(18);
+        avatarView.setTextSize(16);
         avatarView.setContentDescription("选择 " + name);
         if (global) {
             avatarView.setText("🌐");
@@ -2953,7 +2973,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         } else {
             Avatar.apply(avatarView, name, avatar);
         }
-        chip.addView(avatarView, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        chip.addView(avatarView, new LinearLayout.LayoutParams(dp(28), dp(28)));
         TextView label = new TextView(this);
         label.setText(name);
         label.setTextColor(0xFFF6F7FB);
@@ -2961,7 +2981,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         label.setGravity(android.view.Gravity.CENTER);
         label.setMaxLines(1);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        chip.addView(label, new LinearLayout.LayoutParams(-1, dp(18)));
+        chip.addView(label, new LinearLayout.LayoutParams(-1, dp(15)));
         chip.setOnClickListener(v -> {
             giftTargetId = id;
             giftTargetPublicId = publicId == null ? "" : publicId;
@@ -3059,7 +3079,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             card.setGravity(android.view.Gravity.CENTER);
             card.setPadding(dp(1), dp(1), dp(1), dp(1));
             // 礼物名和价格必须可读；用卡片高度换取层级，不用 8sp 小字硬塞。
-            card.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(58)));
+            card.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(54)));
             if (giftIndexes.isEmpty()) {
                 card.setBackgroundResource(R.drawable.bg_gift_item);
                 TextView loading = new TextView(RoomActivity.this);
@@ -3077,11 +3097,19 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             card.setSelected(selected);
             card.setContentDescription(g.label());
 
-            TextView icon = new TextView(RoomActivity.this);
-            icon.setText(g.emoji);
-            icon.setGravity(android.view.Gravity.CENTER);
-            icon.setTextSize(25);
-            card.addView(icon, new LinearLayout.LayoutParams(-1, dp(24)));
+            int artwork = giftArtworkResource(g.id);
+            if (artwork != 0) {
+                ImageView icon = new ImageView(RoomActivity.this);
+                icon.setImageResource(artwork);
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                card.addView(icon, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            } else {
+                TextView icon = new TextView(RoomActivity.this);
+                icon.setText(g.emoji);
+                icon.setGravity(android.view.Gravity.CENTER);
+                icon.setTextSize(22);
+                card.addView(icon, new LinearLayout.LayoutParams(-1, dp(26)));
+            }
 
             TextView name = new TextView(RoomActivity.this);
             name.setText(g.name);
@@ -3090,15 +3118,41 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setTextColor(selected ? 0xFF080B17 : 0xFFF6F7FB);
             name.setTextSize(11);
-            card.addView(name, new LinearLayout.LayoutParams(-1, dp(15)));
+            card.addView(name, new LinearLayout.LayoutParams(-1, dp(14)));
 
             TextView price = new TextView(RoomActivity.this);
-            price.setText(g.price + "钻");
+            int freeTickets = GiftManager.get().freeGiftTickets();
+            price.setText(g.free ? (freeTickets > 0 ? "券 " + freeTickets + "张" : "需做任务") : g.price + "钻");
             price.setGravity(android.view.Gravity.CENTER);
-            price.setTextColor(selected ? 0xFF0E584E : 0xFFFFD166);
+            price.setTextColor(selected ? 0xFF0E584E : g.free && freeTickets == 0 ? 0xFFB7C2D8 : 0xFFFFD166);
             price.setTextSize(11);
             card.addView(price, new LinearLayout.LayoutParams(-1, dp(12)));
             return card;
+        }
+    }
+
+    private int giftArtworkResource(String giftId) {
+        if (giftId == null) return 0;
+        switch (giftId) {
+            case "daily_rose": return R.drawable.gift_art_daily_flower;
+            case "cookie": return R.drawable.gift_art_cookie;
+            case "tea": return R.drawable.gift_art_tea;
+            case "candy": return R.drawable.gift_art_candy;
+            case "flower": return R.drawable.gift_art_rose;
+            case "rainbow": return R.drawable.gift_art_rainbow;
+            case "burger": return R.drawable.gift_art_burger;
+            case "cake": return R.drawable.gift_art_cake;
+            case "heart": return R.drawable.gift_art_heart;
+            case "moon": return R.drawable.gift_art_moon;
+            case "star": return R.drawable.gift_art_star;
+            case "crown": return R.drawable.gift_art_crown;
+            case "rocket": return R.drawable.gift_art_rocket;
+            case "castle": return R.drawable.gift_art_castle;
+            case "superman": return R.drawable.gift_art_hero;
+            case "yacht": return R.drawable.gift_art_yacht;
+            case "plane": return R.drawable.gift_art_plane;
+            case "galaxy": return R.drawable.gift_art_galaxy;
+            default: return 0;
         }
     }
 
@@ -3127,6 +3181,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         // 狼人页 onDestroy 会把 GiftManager listener 置空，返回房间必须重设，
         // 否则余额/送礼回执/礼物广播全部不再回调，礼物面板失效。
         if (giftListener != null) GiftManager.get().setListener(giftListener);
+        if (giftPanel != null && giftPanel.getVisibility() == View.VISIBLE) GiftManager.get().requestWallet();
         voice.setSpeakingListener(speakingCb);
         voice.setSpeakingChannel("room");
     }

@@ -1056,7 +1056,7 @@
         </LinearLayout>
         <HorizontalScrollView
             android:layout_width="match_parent"
-            android:layout_height="64dp"
+            android:layout_height="52dp"
             android:layout_marginHorizontal="8dp"
             android:layout_marginTop="4dp"
             android:scrollbars="none">
@@ -1073,7 +1073,7 @@
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="8dp"
             android:layout_marginTop="2dp"
-            android:text="选一份礼物，让你的心意在房间里被看见"
+            android:text="选礼物"
             android:textColor="@color/faint"
             android:textSize="11sp" />
         <LinearLayout
@@ -1121,7 +1121,7 @@
         <GridView
             android:id="@+id/vrGiftGrid"
             android:layout_width="match_parent"
-            android:layout_height="94dp"
+            android:layout_height="112dp"
             android:layout_marginHorizontal="8dp"
             android:layout_marginTop="4dp"
             android:numColumns="4"
@@ -1190,6 +1190,7 @@
             android:layout_height="38dp"
             android:layout_marginHorizontal="8dp"
             android:layout_marginTop="2dp"
+            android:layout_marginBottom="8dp"
             android:background="@drawable/au_grad_btn"
             android:text="选择礼物后送出"
             android:textColor="#FF0A0B14"
