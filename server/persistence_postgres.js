@@ -13,6 +13,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const AgePolicy = require('./age_policy');
 
 function text(value, max = 256) {
   return String(value == null ? '' : value).trim().slice(0, max);
@@ -97,6 +98,7 @@ function unavailable(reason) {
     atomicRechargeCreate: reject, atomicRechargeCredit: reject, atomicRechargeRefund: reject,
     getRechargeOrder: reject, atomicRingBind: reject, atomicRingUpgrade: reject, atomicRingDrop: reject,
     atomicAuctionBid: reject, atomicAuctionCancel: reject, atomicAuctionSettle: reject,
+    atomicAuctionClaim: reject, atomicAuctionRespond: reject,
     atomicGuardSet: reject,
     atomicNobleOpen: reject,
     atomicAssetBuy: reject,
@@ -1141,6 +1143,191 @@ function create(pool, options = {}) {
          ON CONFLICT (event_ref) DO NOTHING`,
         [`auction_settle:${auctionId}`, JSON.stringify({ auctionId, winnerUid: row.winnerUid, targetUid: row.targetUid || '', at })]);
       return { ok: true, auction: clone(row) };
+    });
+  }
+
+  async function lockedRelationshipAgeGate(client, fromUid, toUid) {
+    const profiles = {};
+    for (const uid of [...new Set([String(fromUid), String(toUid)])].sort()) {
+      const found = await client.query(
+        `SELECT birth_date_ciphertext, birth_date_key_version
+           FROM km_profiles WHERE user_id = $1 FOR SHARE`, [uid]);
+      const row = found.rows && found.rows[0];
+      if (!row) return { ok: false, err: '年龄资料不可用，请完善资料后重试', code: 'age_profile_required' };
+      const birthDate = decryptBirthDate(row.birth_date_ciphertext, row.birth_date_key_version, uid);
+      if (!AgePolicy.birthInfo(birthDate)) {
+        return { ok: false, err: '年龄资料不可用，请完善资料后重试', code: 'age_profile_required' };
+      }
+      profiles[uid] = { birthDate };
+    }
+    return AgePolicy.relationshipGate({ getProfile: uid => profiles[String(uid)] || null }, fromUid, toUid);
+  }
+
+  async function atomicAuctionClaim(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const auctionId = text(source.auctionId, 96);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !auctionId || !requestKey || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '关系领取请求无效' };
+    }
+    const idempotencyKey = `auction_claim:${auctionId}:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId || uid);
+      const payload = await lockedAppProjection(client);
+      const rows = payload.platform.relationAuctions;
+      const row = rows && rows[auctionId];
+      if (!row || !row.claim) return { ok: false, err: '没有可领取的关系凭证' };
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'auction_claim' AND actor_user_id = $1 AND request_key = $2 FOR UPDATE`,
+        [uid, idempotencyKey]);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, auction: clone(row), waiting: row.claim.status === 'PENDING_TARGET_CONSENT' };
+      }
+      if (String(row.winnerUid || row.claim.winnerUid || '') !== uid) {
+        return { ok: false, err: '只有竞得者可以领取' };
+      }
+      if (String(row.status) !== 'SETTLED' || String(row.claim.winnerUid || '') !== uid) {
+        return { ok: false, err: '拍卖结算状态已变化，请刷新后重试' };
+      }
+      if (String(row.claim.status) === 'PENDING_TARGET_CONSENT') {
+        return { ok: true, auction: clone(row), waiting: true };
+      }
+      if (String(row.claim.status) === 'CLAIMED') {
+        return { ok: true, auction: clone(row), idempotent: true, waiting: false };
+      }
+      if (!['READY', 'CONSENTED', 'ACCEPTED'].includes(String(row.claim.status))) {
+        return { ok: false, err: '关系凭证当前不可领取' };
+      }
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('auction_claim', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(auctionId + ':' + uid + ':claim', 64)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '领取请求冲突，请刷新后重试' };
+      row.claim.status = 'CLAIMED';
+      row.claim.claimedAt = at;
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'auction_claimed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`auction_claim:${auctionId}:${requestKey}`,
+          JSON.stringify({ auctionId, actorPublicId: publicId, at }), at]);
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, auction: clone(row), waiting: false };
+    });
+  }
+
+  async function atomicAuctionRespond(input = {}) {
+    const source = input && typeof input === 'object' ? input : {};
+    const uid = text(source.uid, 128);
+    const publicId = text(source.publicId, 128);
+    const auctionId = text(source.auctionId, 96);
+    const requestKey = text(source.requestKey || source.clientOrderId, 96);
+    const accept = source.accept === true;
+    const at = Number(source.at) > 0 ? Number(source.at) : Date.now();
+    if (!uid || !auctionId || !requestKey || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) {
+      return { ok: false, err: '关系邀请响应无效' };
+    }
+    const idempotencyKey = `auction_respond:${auctionId}:${accept ? 'accept' : 'decline'}:${requestKey}`;
+    return transaction(async client => {
+      await ensureUser(client, uid, publicId || uid);
+      const payload = await lockedAppProjection(client);
+      const auctions = payload.platform.relationAuctions;
+      const row = auctions && auctions[auctionId];
+      if (!row || !row.claim) return { ok: false, err: '关系邀请不存在' };
+      const already = await client.query(
+        `SELECT request_key FROM km_idempotency_keys
+          WHERE scope = 'auction_respond' AND actor_user_id = $1 AND request_key = $2 FOR UPDATE`,
+        [uid, idempotencyKey]);
+      if (already.rows && already.rows[0]) {
+        return { ok: true, duplicate: true, auction: clone(row), bond: null };
+      }
+      const claim = row.claim;
+      const winnerUid = text(claim.winnerUid, 128);
+      const targetUid = text(claim.targetUid, 128);
+      const relationType = text(claim.relationType, 24);
+      if (String(row.status) !== 'SETTLED' || targetUid !== uid || !winnerUid
+        || winnerUid === targetUid || winnerUid !== text(row.winnerUid, 128)
+        || targetUid !== text(row.targetUid, 128) || relationType !== text(row.relationType, 24)
+        || String(claim.status) !== 'PENDING_TARGET_CONSENT') {
+        return { ok: false, err: '这份关系邀请已处理或状态已变化' };
+      }
+
+      let bond = null;
+      let bondKey = '';
+      if (accept) {
+        const ageGate = await lockedRelationshipAgeGate(client, winnerUid, targetUid);
+        if (!ageGate.ok) return ageGate;
+        if (['cp', 'brother'].includes(relationType)) {
+          if (!payload.platform.bonds || typeof payload.platform.bonds !== 'object') payload.platform.bonds = {};
+          if (!payload.platform.relations || typeof payload.platform.relations !== 'object') payload.platform.relations = {};
+          const bonds = payload.platform.bonds;
+          const pair = [winnerUid, targetUid].sort();
+          bondKey = pair.join('|');
+          const follows = payload.follows && typeof payload.follows === 'object' ? payload.follows : {};
+          const blocks = payload.blocks && typeof payload.blocks === 'object' ? payload.blocks : {};
+          const followsBoth = Array.isArray(follows[winnerUid]) && follows[winnerUid].map(String).includes(targetUid)
+            && Array.isArray(follows[targetUid]) && follows[targetUid].map(String).includes(winnerUid);
+          const blocked = (from, to) => Array.isArray(blocks[from]) && blocks[from].map(String).includes(to);
+          const score = Number(payload.platform.relations[bondKey] && payload.platform.relations[bondKey].score) || 0;
+          const rule = RELATION_BOND_RULES[relationType];
+          const currentBond = bonds[bondKey] && typeof bonds[bondKey] === 'object' ? bonds[bondKey] : null;
+          const hasActiveCp = id => Object.values(bonds).some(item => item && item.status === 'active'
+            && item.type === 'cp' && (!item.expiresAt || Number(item.expiresAt) > at)
+            && (String(item.requester) === id || String(item.target) === id));
+          if (!rule || !followsBoth || blocked(winnerUid, targetUid) || blocked(targetUid, winnerUid)
+            || score < rule.minScore) return { ok: false, err: '关系申请条件已变化，请刷新后重试' };
+          if (currentBond && currentBond.status === 'active'
+            && (!currentBond.expiresAt || Number(currentBond.expiresAt) > at)) {
+            return { ok: false, err: '你们已经有确认关系' };
+          }
+          if (currentBond && currentBond.status === 'pending') return { ok: false, err: '这段关系已经在等待确认' };
+          if (relationType === 'cp' && (hasActiveCp(winnerUid) || hasActiveCp(targetUid))) {
+            return { ok: false, err: '每人只能有一段CP关系' };
+          }
+          bond = { key: bondKey, requester: winnerUid, target: targetUid, type: relationType,
+            status: 'active', createdAt: at, acceptedAt: at, expiresAt: at + 30 * 86400000 };
+          bonds[bondKey] = bond;
+        }
+        claim.status = 'ACCEPTED';
+        claim.acceptedAt = at;
+        claim.respondedAt = at;
+      } else {
+        claim.status = 'DECLINED';
+        claim.respondedAt = at;
+      }
+
+      const inserted = await client.query(
+        `INSERT INTO km_idempotency_keys (scope, actor_user_id, request_key, response_digest)
+         VALUES ('auction_respond', $1, $2, $3)
+         ON CONFLICT (scope, actor_user_id, request_key) DO NOTHING
+         RETURNING request_key`, [uid, idempotencyKey, hash(auctionId + ':' + accept + ':' + requestKey, 64)]);
+      if (!inserted.rows || !inserted.rows[0]) return { ok: false, err: '关系响应请求冲突，请刷新后重试' };
+      await client.query(
+        `INSERT INTO km_event_outbox
+           (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+         VALUES ($1, 'auction_consent', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+         ON CONFLICT (event_ref) DO NOTHING`,
+        [`auction_respond:${auctionId}:${requestKey}`,
+          JSON.stringify({ auctionId, targetPublicId: publicId, decision: accept ? 'accepted' : 'declined', at }), at]);
+      if (bond) {
+        await client.query(
+          `INSERT INTO km_event_outbox
+             (event_ref, event_type, status, payload, attempts, occurred_at, available_at)
+           VALUES ($1, 'relationship_changed', 'pending', $2::jsonb, 0, to_timestamp($3 / 1000.0), now())
+           ON CONFLICT (event_ref) DO NOTHING`,
+          [`auction_relationship:${auctionId}:${requestKey}`,
+            JSON.stringify({ auctionId, type: relationType, actorPublicId: publicId,
+              targetPublicId: text(payload.platform.publicIds && payload.platform.publicIds.byUid
+                ? payload.platform.publicIds.byUid[winnerUid] : '', 128), at }), at]);
+      }
+      await saveLockedAppProjection(client, payload);
+      return { ok: true, duplicate: false, auction: clone(row), bond: clone(bond) };
     });
   }
 
@@ -4213,7 +4400,7 @@ function create(pool, options = {}) {
     atomicGift, atomicFreeGiftClaim, atomicRingBuy,
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
     atomicRingBind, atomicRingUpgrade, atomicRingDrop,
-    atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle,
+    atomicAuctionBid, atomicAuctionCancel, atomicAuctionSettle, atomicAuctionClaim, atomicAuctionRespond,
     atomicGuardSet, atomicNobleOpen, atomicAssetBuy, atomicExchange, atomicProfileUpdate, atomicActivityReward, atomicDailyReward, atomicCompanionReward, atomicRoomLike, atomicRoomLikeChestClaim, atomicRedPacketOpen, atomicMentorAction, atomicFanAction, atomicSocialRelationAction, atomicMomentAction, atomicReportCreate, atomicMentorComplete, atomicFamilyCreate, atomicFamilyJoin, atomicFamilyMemberAction, atomicRelationshipAction, atomicWeddingAction, atomicFamilySign, atomicFamilyTaskTick, atomicFamilyChatSend, atomicFamilySpin,
     drainOutbox,
     ping, close: () => pool.end(),

@@ -43,6 +43,8 @@ const REQUIRED_METHODS = [
   'atomicAuctionBid',
   'atomicAuctionCancel',
   'atomicAuctionSettle',
+  'atomicAuctionClaim',
+  'atomicAuctionRespond',
   'atomicGuardSet',
   'atomicNobleOpen',
   'atomicAssetBuy',

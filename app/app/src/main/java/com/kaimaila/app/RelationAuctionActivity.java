@@ -141,13 +141,15 @@ public class RelationAuctionActivity extends AppCompatActivity implements Net.Li
     }
 
     private void claim(JSONObject row) {
-        try { Net.get().send(new JSONObject().put("t", "auction_claim").put("auctionId", row.optString("auctionId"))); }
+        try { Net.get().send(new JSONObject().put("t", "auction_claim").put("auctionId", row.optString("auctionId"))
+                .put("requestId", UUID.randomUUID().toString())); }
         catch (Exception ignored) { }
     }
 
     private void respond(JSONObject row, boolean accept) {
         try { Net.get().send(new JSONObject().put("t", "auction_offer_respond")
-                .put("auctionId", row.optString("auctionId")).put("accept", accept)); }
+                .put("auctionId", row.optString("auctionId")).put("accept", accept)
+                .put("requestId", UUID.randomUUID().toString())); }
         catch (Exception ignored) { }
     }
 

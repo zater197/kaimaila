@@ -30,6 +30,7 @@ const SUITES = [
   ['远端充值协议桥接', 'test_recharge_remote_handler.js'],
   ['PostgreSQL 关系戒指事务', 'test_ring_assets_postgres.js'],
   ['PostgreSQL 关系拍卖资金事务', 'test_auction_postgres.js'],
+  ['关系拍卖远端领取/同意路由', 'test_auction_remote_handler.js'],
   ['PostgreSQL 守护关系事务', 'test_guard_postgres.js'],
   ['PostgreSQL 贵族首开事务', 'test_noble_postgres.js'],
   ['PostgreSQL 装扮购买事务', 'test_asset_postgres.js'],

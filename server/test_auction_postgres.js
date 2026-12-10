@@ -2,6 +2,7 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const Adapter = require('./persistence_postgres');
 
 let pass = 0;
@@ -14,7 +15,23 @@ const wallets = new Map([
 const idempotency = new Set();
 const outbox = [];
 const ledger = [];
-const state = { platform: { relationAuctions: {
+const profileKey = Buffer.alloc(32, 0x5a);
+function encryptBirthDate(uid, birthDate) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', profileKey, iv);
+  cipher.setAAD(Buffer.from(`km_profiles:${uid}:birth_date:test_v1`, 'utf8'));
+  const body = Buffer.concat([cipher.update(birthDate, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]);
+}
+const privateProfiles = new Map(['u_bidder_a', 'u_target'].map(uid => [uid, {
+  birth_date_ciphertext: encryptBirthDate(uid, uid === 'u_target' ? '1993-06-01' : '1990-01-01'),
+  birth_date_key_version: 'test_v1',
+}]));
+const pairKey = ['u_bidder_a', 'u_target'].sort().join('|');
+const state = { follows: { u_bidder_a: ['u_target'], u_target: ['u_bidder_a'] }, blocks: {},
+  platform: { bonds: {}, relations: { [pairKey]: { score: 800 } }, publicIds: { byUid: {
+    u_bidder_a: '100001', u_target: '100003',
+  } }, relationAuctions: {
   ra_cancel: { auctionId: 'ra_cancel', title: '取消测试', relationType: 'title', status: 'ACTIVE',
     startAt: 1, endAt: 9999999999999, minBid: 100, step: 20, currentBid: 0,
     currentBidderUid: '', hold: null, history: [], targetUid: '' },
@@ -28,6 +45,10 @@ const pool = {
     const q = String(sql).replace(/\s+/g, ' ').trim();
     if (/^(BEGIN|COMMIT|ROLLBACK)/.test(q)) return { rows: [] };
     if (q.includes('INSERT INTO km_users')) return { rows: [] };
+    if (q.includes('FROM km_profiles') && q.includes('birth_date_ciphertext')) {
+      const profile = privateProfiles.get(String(params[0]));
+      return { rows: profile ? [{ ...profile, user_id: String(params[0]) }] : [] };
+    }
     if (q.includes('INSERT INTO km_wallet_accounts')) {
       const uid = String(params[0]);
       if (!wallets.has(uid)) wallets.set(uid, { diamonds: 0, expirable_diamonds: 0, free_gift_tickets: 0, expire_at: 0 });
@@ -67,7 +88,8 @@ const pool = {
 
 (async () => {
   console.log('==== PostgreSQL 关系拍卖资金事务 ===');
-  const adapter = Adapter.create(pool, { available: true, applicationAtomicFlows: true });
+  const adapter = Adapter.create(pool, { available: true, applicationAtomicFlows: true,
+    birthDateKey: profileKey, birthDateKeyVersion: 'test_v1' });
   const first = await adapter.atomicAuctionBid({ uid: 'u_bidder_a', publicId: '100001', auctionId: 'ra_cancel', amount: 120, clientOrderId: 'bid-a-1', at: 1000 });
   ok(first.ok && !first.duplicate && first.auction.currentBid === 120 && wallets.get('u_bidder_a').diamonds === 180,
     '首次竞价冻结金额并推进拍卖投影');
@@ -91,13 +113,41 @@ const pool = {
   const settled = await adapter.atomicAuctionSettle({ auctionId: 'ra_settle', at: 10000000000000 });
   ok(settled.ok && settled.auction.status === 'SETTLED' && settled.auction.winnerUid === 'u_bidder_a'
     && settled.auction.claim.status === 'PENDING_TARGET_CONSENT', '到期结算保留赢家冻结并生成目标同意凭证');
+  const pendingClaim = await adapter.atomicAuctionClaim({ uid: 'u_bidder_a', publicId: '100001',
+    auctionId: 'ra_settle', requestKey: 'claim-pending-001', at: 10000000000001 });
+  ok(pendingClaim.ok && pendingClaim.waiting
+    && pendingClaim.auction.claim.status === 'PENDING_TARGET_CONSENT', '目标未同意时赢家只能等待，不能提前领取关系');
+  privateProfiles.set('u_target', { birth_date_ciphertext: encryptBirthDate('u_target', '2010-01-01'),
+    birth_date_key_version: 'test_v1' });
+  const youthConsent = await adapter.atomicAuctionRespond({ uid: 'u_target', publicId: '100003',
+    auctionId: 'ra_settle', requestKey: 'respond-youth-001', accept: true, at: 10000000000002 });
+  ok(!youthConsent.ok && youthConsent.code === 'youth_relationship_blocked'
+    && state.platform.relationAuctions.ra_settle.claim.status === 'PENDING_TARGET_CONSENT',
+    '未成年人同意关系被服务端密文年龄策略拒绝');
+  privateProfiles.set('u_target', { birth_date_ciphertext: encryptBirthDate('u_target', '1993-06-01'),
+    birth_date_key_version: 'test_v1' });
+  const consent = await adapter.atomicAuctionRespond({ uid: 'u_target', publicId: '100003',
+    auctionId: 'ra_settle', requestKey: 'respond-accept-001', accept: true, at: 10000000000003 });
+  ok(consent.ok && consent.auction.claim.status === 'ACCEPTED' && consent.bond
+    && consent.bond.status === 'active' && state.platform.bonds[pairKey].requester === 'u_bidder_a',
+    'CP 同意、关系创建和拍卖凭证在同一数据库事务完成');
+  const consentReplay = await adapter.atomicAuctionRespond({ uid: 'u_target', publicId: '100003',
+    auctionId: 'ra_settle', requestKey: 'respond-accept-001', accept: true, at: 10000000000004 });
+  ok(consentReplay.ok && consentReplay.duplicate && state.platform.bonds[pairKey].status === 'active',
+    '同意请求重放不会重复创建关系或重复写状态');
+  const claimed = await adapter.atomicAuctionClaim({ uid: 'u_bidder_a', publicId: '100001',
+    auctionId: 'ra_settle', requestKey: 'claim-after-consent-001', at: 10000000000005 });
+  ok(claimed.ok && !claimed.waiting && claimed.auction.claim.status === 'CLAIMED', '双方同意后赢家才可领取关系凭证');
   const settleReplay = await adapter.atomicAuctionSettle({ auctionId: 'ra_settle', at: 10000000000001 });
   ok(settleReplay.ok && settleReplay.idempotent && wallets.get('u_bidder_a').diamonds === 200,
     '结算重放不重复扣款或改变赢家');
   ok(outbox.some(x => x.ref === 'auction_bid:ra_cancel:bid-b-1')
     && outbox.some(x => x.ref === 'auction_cancel:ra_cancel')
     && outbox.some(x => x.ref === 'auction_settle:ra_settle')
+    && outbox.some(x => x.ref === 'auction_respond:ra_settle:respond-accept-001')
+    && outbox.some(x => x.ref === 'auction_relationship:ra_settle:respond-accept-001')
+    && outbox.some(x => x.ref === 'auction_claim:ra_settle:claim-after-consent-001')
     && ledger.some(x => x.bucket === 'diamonds' && x.delta === 120),
-    '竞价、退款、结算均写入 outbox 与不可变流水');
-  console.log(`\n结果: ${pass}/10`);
+    '竞价、退款、结算、同意和关系创建均写入 outbox 与不可变流水');
+  console.log(`\n结果: ${pass}/15`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

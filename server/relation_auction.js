@@ -423,6 +423,53 @@ async function settleAsync(auctionIdValue, at, force = false) {
   return result;
 }
 
+async function claimAsync(uid, auctionIdValue, requestKeyValue, at) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicAuctionClaim !== 'function') {
+    return claim(uid, auctionIdValue);
+  }
+  const userId = text(uid, 128);
+  const id = text(auctionIdValue, 96);
+  const providedKey = text(requestKeyValue, 96);
+  const requestKey = providedKey || ('claim_' + crypto.createHash('sha256')
+    .update(`${userId}:${id}:claim`).digest('hex').slice(0, 32));
+  if (!userId || !id || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { err: '领取请求无效，请重试' };
+  const result = await persistence.atomicAuctionClaim({
+    uid: userId, publicId: publicId(userId), auctionId: id, requestKey, at,
+  });
+  if (!result || !result.ok) return { err: result && result.err || '关系领取失败，请稍后重试' };
+  if (result.auction) platform().relationAuctions[id] = result.auction;
+  store.saveSoon();
+  const auction = publicAuction(result.auction || get(id));
+  return { ok: true, duplicate: !!result.duplicate, waiting: !!result.waiting,
+    auction, claim: auction && auction.claim };
+}
+
+async function respondAsync(uid, auctionIdValue, acceptValue, requestKeyValue, at) {
+  if (!persistence.remoteAuthoritative || typeof persistence.atomicAuctionRespond !== 'function') {
+    return respond(uid, auctionIdValue, acceptValue !== false);
+  }
+  const userId = text(uid, 128);
+  const id = text(auctionIdValue, 96);
+  const accept = acceptValue !== false;
+  const providedKey = text(requestKeyValue, 96);
+  const requestKey = providedKey || ('respond_' + crypto.createHash('sha256')
+    .update(`${userId}:${id}:${accept ? 'accept' : 'decline'}`).digest('hex').slice(0, 32));
+  if (!userId || !id || !/^[A-Za-z0-9:_-]{8,96}$/.test(requestKey)) return { err: '关系响应请求无效，请重试' };
+  const result = await persistence.atomicAuctionRespond({
+    uid: userId, publicId: publicId(userId), auctionId: id, accept, requestKey, at,
+  });
+  if (!result || !result.ok) return { err: result && result.err || '关系邀请处理失败，请稍后重试', code: result && result.code };
+  if (result.auction) platform().relationAuctions[id] = result.auction;
+  if (result.bond && result.bond.key) {
+    if (!platform().bonds || typeof platform().bonds !== 'object') platform().bonds = {};
+    platform().bonds[result.bond.key] = result.bond;
+  }
+  store.saveSoon();
+  const auction = publicAuction(result.auction || get(id));
+  return { ok: true, duplicate: !!result.duplicate, auction, claim: auction && auction.claim,
+    relationshipCreated: !!result.bond };
+}
+
 function claim(uid, auctionIdValue) {
   const row = get(auctionIdValue);
   const userId = text(uid, 128);
@@ -472,6 +519,7 @@ function adminView(auctionIdValue) {
 
 module.exports = {
   RELATION_TYPES, STATUSES, MAX_DURATION_MS,
-  list, getPublic, createDraft, publish, cancel, settle, bid, bidAsync, cancelAsync, settleAsync, claim, respond,
+  list, getPublic, createDraft, publish, cancel, settle, bid, bidAsync, cancelAsync, settleAsync,
+  claim, claimAsync, respond, respondAsync,
   adminList, adminView, publicAuction,
 };

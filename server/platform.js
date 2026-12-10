@@ -3419,11 +3419,28 @@ function makeHandler(rooms, sessions, injectedActivityEngine, options = {}) {
         return true;
       }
       case 'auction_claim': {
-        const r = RelationAuction.claim(s.id, m.auctionId);
-        send(r.err ? { t: 'err', code: 'auction_claim_failed', msg: r.err } : { t: 'auction_claim_ok', ...r });
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => RelationAuction.claimAsync(s.id, m.auctionId, m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'auction_claim_failed', msg: r.err }
+              : { t: 'auction_claim_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'auction_claim_failed', msg: '关系领取失败，请稍后重试' }));
+          s.auctionConsentTail = (s.auctionConsentTail || Promise.resolve()).then(work);
+        } else {
+          const r = RelationAuction.claim(s.id, m.auctionId);
+          send(r.err ? { t: 'err', code: 'auction_claim_failed', msg: r.err } : { t: 'auction_claim_ok', ...r });
+        }
         return true;
       }
       case 'auction_offer_respond': {
+        if (persistence.remoteAuthoritative === true) {
+          const work = () => RelationAuction.respondAsync(s.id, m.auctionId, m.accept !== false,
+            m.clientOrderId || m.requestId)
+            .then(r => send(r.err ? { t: 'err', code: 'auction_offer_failed', msg: r.err }
+              : { t: 'auction_offer_respond_ok', ...r }))
+            .catch(() => send({ t: 'err', code: 'auction_offer_failed', msg: '关系邀请处理失败，请稍后重试' }));
+          s.auctionConsentTail = (s.auctionConsentTail || Promise.resolve()).then(work);
+          return true;
+        }
         const r = RelationAuction.respond(s.id, m.auctionId, m.accept !== false, ({ winnerUid, targetUid, relationType }) => {
           // CP/兄弟仍复用原有互关、亲密和“一人一段”的关系规则；
           // 拍卖只提供邀请来源，不能绕过这些约束。其它关系类型先完成
