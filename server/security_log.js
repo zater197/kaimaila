@@ -15,6 +15,8 @@ const LOG_FILE = path.resolve(process.env.KM_SECURITY_LOG
   || path.join(__dirname, 'data', 'security-events.jsonl'));
 const ALERT_LOG_FILE = path.resolve(process.env.KM_ALERT_LOG
   || path.join(__dirname, 'data', 'security-alerts.jsonl'));
+const ALERT_DELIVERY_FILE = path.resolve(process.env.KM_ALERT_DELIVERY_FILE
+  || path.join(path.dirname(ALERT_LOG_FILE), path.basename(ALERT_LOG_FILE, path.extname(ALERT_LOG_FILE)) + '.delivery.json'));
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALERT_MAX_BYTES = 2 * 1024 * 1024;
 const THROTTLE_MS = 15 * 1000;
@@ -23,11 +25,15 @@ const events = [];
 const alerts = [];
 const alertBuckets = new Map();
 const alertLastAt = new Map();
+const alertDeliveries = new Map();
+const deliveryTimers = new Map();
+const deliveriesInFlight = new Set();
 const ALERT_WINDOW_MS = 5 * 60 * 1000;
 const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
 const ALERT_WEBHOOK_URL = String(process.env.KM_ALERT_WEBHOOK_URL || '').trim();
 const ALERT_WEBHOOK_SECRET = String(process.env.KM_ALERT_WEBHOOK_SECRET || '').trim();
 const ALERT_WEBHOOK_TIMEOUT_MS = 3000;
+const ALERT_RETRY_DELAYS_MS = [1000, 5000, 30000, 120000, 600000, 900000];
 const ALERT_RULES = Object.freeze({
   auth_bad_credentials: { threshold: 5, severity: 'critical' },
   auth_rate_limited: { threshold: 2, severity: 'critical' },
@@ -57,6 +63,66 @@ function loadPersistedAlerts() {
   } catch (_) { /* 告警恢复失败不阻塞主业务，下一次新告警仍会尝试落盘 */ }
 }
 
+function loadDeliveryState() {
+  try {
+    if (!fs.existsSync(ALERT_DELIVERY_FILE)) return;
+    const snapshot = JSON.parse(fs.readFileSync(ALERT_DELIVERY_FILE, 'utf8'));
+    if (!snapshot || snapshot.version !== 1 || !snapshot.deliveries
+        || typeof snapshot.deliveries !== 'object') return;
+    for (const [id, raw] of Object.entries(snapshot.deliveries)) {
+      if (!/^sa_[a-f0-9]{16}$/.test(id) || !raw || typeof raw !== 'object') continue;
+      const status = ['pending', 'delivered'].includes(raw.status) ? raw.status : '';
+      if (!status) continue;
+      alertDeliveries.set(id, {
+        status,
+        attempt: Math.max(0, Math.min(100000, Number(raw.attempt) || 0)),
+        nextAt: Math.max(0, Number(raw.nextAt) || 0),
+        lastAttemptAt: Math.max(0, Number(raw.lastAttemptAt) || 0),
+        deliveredAt: Math.max(0, Number(raw.deliveredAt) || 0),
+        lastError: String(raw.lastError || '').slice(0, 48),
+        lastHttpStatus: Math.max(0, Math.min(999, Number(raw.lastHttpStatus) || 0)),
+        at: Math.max(0, Number(raw.at) || 0),
+        level: String(raw.level || '').slice(0, 24),
+        type: String(raw.type || '').slice(0, 80),
+        count: Math.max(0, Math.min(1000000, Number(raw.count) || 0)),
+        fingerprint: /^[a-f0-9]{24}$/.test(String(raw.fingerprint || '')) ? raw.fingerprint : '',
+      });
+    }
+  } catch (error) {
+    console.error('[SECURITY_ALERT_DELIVERY_STATE_READ_FAILED]', error && error.code || 'invalid_state');
+  }
+}
+
+function trimDeliveredHistory() {
+  if (alertDeliveries.size <= 1500) return;
+  for (const [id, row] of alertDeliveries.entries()) {
+    if (alertDeliveries.size <= 1000) break;
+    if (row.status === 'delivered') alertDeliveries.delete(id);
+  }
+}
+
+function persistDeliveryState() {
+  let fd = null;
+  const temp = ALERT_DELIVERY_FILE + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(ALERT_DELIVERY_FILE), { recursive: true });
+    trimDeliveredHistory();
+    const deliveries = Object.fromEntries(alertDeliveries.entries());
+    const serialized = JSON.stringify({ version: 1, updatedAt: Date.now(), deliveries });
+    fd = fs.openSync(temp, 'w');
+    fs.writeFileSync(fd, serialized, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = null;
+    fs.renameSync(temp, ALERT_DELIVERY_FILE);
+    return true;
+  } catch (error) {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} }
+    try { if (fs.existsSync(temp)) fs.unlinkSync(temp); } catch (_) {}
+    console.error('[SECURITY_ALERT_DELIVERY_STATE_WRITE_FAILED]', error && error.code || 'write_failed');
+    return false;
+  }
+}
+
 function persistAlert(alert) {
   try {
     fs.mkdirSync(path.dirname(ALERT_LOG_FILE), { recursive: true });
@@ -67,7 +133,15 @@ function persistAlert(alert) {
   } catch (error) {
     console.error('[SECURITY_ALERT_WRITE_FAILED]', error.message);
   }
-  dispatchAlert(alert);
+  alertDeliveries.set(alert.id, {
+    status: 'pending', attempt: 0, nextAt: Date.now(), lastAttemptAt: 0,
+    deliveredAt: 0, lastError: '', lastHttpStatus: 0,
+    at: Number(alert.at) || Date.now(), level: String(alert.level || 'critical'),
+    type: String(alert.type || 'unknown'), count: Number(alert.count) || 0,
+    fingerprint: crypto.createHash('sha256').update(String(alert.bucketKey || ''), 'utf8').digest('hex').slice(0, 24),
+  });
+  persistDeliveryState();
+  scheduleDelivery(alert, 0);
 }
 
 /*
@@ -75,11 +149,64 @@ function persistAlert(alert) {
  * webhook 只收到告警摘要和不可逆指纹，不把内部 UID、IP、token 或原始请求带出。
  * 签名覆盖 timestamp.body，接收方必须校验时间窗和 HMAC，避免伪造/重放。
  */
-function dispatchAlert(alert) {
-  if (!ALERT_WEBHOOK_URL || !ALERT_WEBHOOK_SECRET || typeof globalThis.fetch !== 'function') return;
+function webhookEndpoint() {
+  if (!ALERT_WEBHOOK_URL || !ALERT_WEBHOOK_SECRET || typeof globalThis.fetch !== 'function') {
+    return { error: 'webhook_not_configured' };
+  }
   let endpoint;
-  try { endpoint = new URL(ALERT_WEBHOOK_URL); } catch (_) { return; }
-  if (!['http:', 'https:'].includes(endpoint.protocol)) return;
+  try { endpoint = new URL(ALERT_WEBHOOK_URL); } catch (_) { return { error: 'invalid_endpoint' }; }
+  const loopback = endpoint.hostname === 'localhost' || endpoint.hostname === '::1'
+    || /^127(?:\.\d{1,3}){3}$/.test(endpoint.hostname);
+  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback)) {
+    return { error: 'https_required' };
+  }
+  return { endpoint };
+}
+
+function retryDelay(attempt) {
+  return ALERT_RETRY_DELAYS_MS[Math.min(Math.max(0, attempt - 1), ALERT_RETRY_DELAYS_MS.length - 1)];
+}
+
+function scheduleDelivery(alert, delayMs) {
+  const current = alertDeliveries.get(alert.id);
+  if (!current || current.status === 'delivered' || deliveryTimers.has(alert.id)
+      || deliveriesInFlight.has(alert.id)) return;
+  const route = webhookEndpoint();
+  if (route.error) {
+    current.lastError = route.error;
+    current.nextAt = 0;
+    persistDeliveryState();
+    return;
+  }
+  const timer = setTimeout(() => {
+    deliveryTimers.delete(alert.id);
+    deliverAlert(alert);
+  }, Math.max(0, Number(delayMs) || 0));
+  if (typeof timer.unref === 'function') timer.unref();
+  deliveryTimers.set(alert.id, timer);
+}
+
+async function deliverAlert(alert) {
+  const current = alertDeliveries.get(alert.id);
+  if (!current || current.status === 'delivered' || deliveriesInFlight.has(alert.id)) return;
+  const route = webhookEndpoint();
+  if (route.error) {
+    current.lastError = route.error;
+    current.nextAt = 0;
+    persistDeliveryState();
+    return;
+  }
+  deliveriesInFlight.add(alert.id);
+  const attempt = current.attempt + 1;
+  const startedAt = Date.now();
+  current.status = 'pending';
+  current.attempt = attempt;
+  current.lastAttemptAt = startedAt;
+  current.nextAt = startedAt + retryDelay(attempt);
+  current.lastError = '';
+  current.lastHttpStatus = 0;
+  persistDeliveryState(); // 写盘后再发，进程重启时可以恢复待投任务。
+
   const timestamp = String(Date.now());
   const payload = JSON.stringify({
     id: String(alert.id || ''),
@@ -87,32 +214,71 @@ function dispatchAlert(alert) {
     level: String(alert.level || 'critical'),
     type: String(alert.type || 'unknown'),
     count: Number(alert.count) || 0,
-    fingerprint: crypto.createHash('sha256').update(String(alert.bucketKey || ''), 'utf8').digest('hex').slice(0, 24),
+    fingerprint: String(alert.fingerprint || '') || crypto.createHash('sha256')
+      .update(String(alert.bucketKey || ''), 'utf8').digest('hex').slice(0, 24),
   });
   const signature = crypto.createHmac('sha256', ALERT_WEBHOOK_SECRET)
     .update(timestamp + '.' + payload, 'utf8').digest('hex');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ALERT_WEBHOOK_TIMEOUT_MS);
-  Promise.resolve(globalThis.fetch(endpoint.toString(), {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-kaimaila-alert-timestamp': timestamp,
-      'x-kaimaila-alert-signature': signature,
-      'x-kaimaila-alert-id': String(alert.id || ''),
-    },
-    body: payload,
-    signal: controller.signal,
-  })).then((response) => {
-    if (!response || !response.ok) {
-      console.error('[SECURITY_ALERT_WEBHOOK_FAILED]', response && response.status || 'no_response');
+  try {
+    const response = await globalThis.fetch(route.endpoint.toString(), {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        'x-kaimaila-alert-timestamp': timestamp,
+        'x-kaimaila-alert-signature': signature,
+        'x-kaimaila-alert-id': String(alert.id || ''),
+      },
+      body: payload,
+      signal: controller.signal,
+    });
+    current.lastHttpStatus = Number(response && response.status) || 0;
+    if (response && response.body && !response.bodyUsed) {
+      try { await response.body.cancel(); } catch (_) { /* 响应体不参与业务判断 */ }
     }
-  }).catch((error) => {
-    console.error('[SECURITY_ALERT_WEBHOOK_FAILED]', error && error.code === 'ABORT_ERR' ? 'timeout' : error.message);
-  }).finally(() => clearTimeout(timer));
+    if (!response || !response.ok) throw Object.assign(new Error('webhook rejected'), { code: 'http_' + current.lastHttpStatus });
+    current.status = 'delivered';
+    current.deliveredAt = Date.now();
+    current.nextAt = 0;
+    current.lastError = '';
+    persistDeliveryState();
+  } catch (error) {
+    current.status = 'pending';
+    current.lastError = error && error.name === 'AbortError' ? 'timeout'
+      : /^http_\d{3}$/.test(String(error && error.code || '')) ? error.code
+        : error && error.code === 'ENOTFOUND' ? 'dns_error' : 'network_error';
+    current.nextAt = Date.now() + retryDelay(attempt);
+    persistDeliveryState();
+    console.error('[SECURITY_ALERT_WEBHOOK_FAILED]', JSON.stringify({
+      id: alert.id, attempt, error: current.lastError, httpStatus: current.lastHttpStatus,
+    }));
+  } finally {
+    clearTimeout(timer);
+    deliveriesInFlight.delete(alert.id);
+  }
+  if (current.status !== 'delivered') scheduleDelivery(alert, Math.max(0, current.nextAt - Date.now()));
 }
 
 loadPersistedAlerts();
+loadDeliveryState();
+for (const alert of alerts) {
+  const delivery = alertDeliveries.get(alert.id);
+  // Alerts from before the durable queue cannot be safely replayed: the receiver may
+  // already have accepted them. Only explicit pending records are retried.
+  if (delivery && delivery.status === 'pending') {
+    scheduleDelivery(alert, Math.max(0, delivery.nextAt - Date.now()));
+  }
+}
+const restoredAlertIds = new Set(alerts.map(row => row.id));
+for (const [id, delivery] of alertDeliveries.entries()) {
+  if (delivery.status !== 'pending' || restoredAlertIds.has(id)
+      || !delivery.type || !delivery.fingerprint) continue;
+  scheduleDelivery({ id, at: delivery.at, level: delivery.level || 'critical',
+    type: delivery.type, count: delivery.count, fingerprint: delivery.fingerprint },
+  Math.max(0, delivery.nextAt - Date.now()));
+}
 
 function digest(value) {
   return crypto.createHash('sha256').update(String(value || ''), 'utf8')
@@ -206,4 +372,11 @@ function listAlerts(limit = 100) {
   return alerts.slice(-n).reverse().map(x => ({ ...x }));
 }
 
-module.exports = { record, logFile: () => LOG_FILE, recentEvents, listAlerts };
+function deliveryStatus(alertId) {
+  const row = alertDeliveries.get(String(alertId || ''));
+  if (!row) return { status: 'unknown', attempt: 0, nextAt: 0, deliveredAt: 0, lastError: '' };
+  return { status: row.status, attempt: row.attempt, nextAt: row.nextAt,
+    deliveredAt: row.deliveredAt, lastError: row.lastError };
+}
+
+module.exports = { record, logFile: () => LOG_FILE, recentEvents, listAlerts, deliveryStatus };

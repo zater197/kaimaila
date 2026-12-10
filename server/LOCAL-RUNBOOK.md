@@ -232,7 +232,7 @@ adb reverse tcp:3000 tcp:3000
 Get-Content .\data\security-events.jsonl -Wait
 ```
 
-达到阈值的安全告警另外写入 `data/security-alerts.jsonl`，服务重启后会恢复最近告警，运营后台仍通过 `/ops/security/alerts` 读取；快照自动恢复和恢复失败分别记录 `snapshot_recovered` / `snapshot_recovery_failed`，便于值班人员及时发现数据层异常。两类日志都自动限流和轮转，不记录密码、会话 token、支付签名或原始请求体。启动脚本会拒绝占位符/弱身份密钥、弱后台令牌以及生产模式下的 console 短信调试配置。购买正式服务器后，应把这两类 JSONL 接入日志采集、值班告警和备份系统。
+达到阈值的安全告警写入 `data/security-alerts.jsonl`，待投状态与重试时间通过 fsync + 原子替换保存在 `data/security-alerts.delivery.json`。外部 webhook 使用稳定告警 ID，异步重试间隔从 1 秒逐步增长到最多 15 分钟；服务重启后会恢复显式待投任务，后台 `/ops/security/alerts` 显示“已送达 / 重试中 / 仅本机留存 / 通道配置错误”和尝试次数。接收端应按告警 ID 幂等去重；HTTP 仅允许 loopback 测试地址，外部地址必须 HTTPS。历史上没有投递状态的告警标记“历史状态未知”，不会冒险重复补投。快照自动恢复和恢复失败分别记录 `snapshot_recovered` / `snapshot_recovery_failed`，便于值班人员发现数据层异常。安全日志与告警会限流和轮转，不记录密码、会话 token、支付签名或原始请求体。购买正式服务器后，应把这些记录接入日志采集、值班告警和备份系统。
 
 ## 支付边界
 

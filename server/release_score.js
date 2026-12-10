@@ -130,6 +130,8 @@ const SUITES = [
   ['房间经营闭环', 'test_room_economy.js'],
   ['俄罗斯方块准备页协议', 'test_tetris_lobby.js'],
   ['安全告警外部投递', 'test_security_alert_webhook.js'],
+  ['安全告警传输协议', 'test_security_alert_transport_policy.js'],
+  ['安全告警失败恢复与重试', 'test_security_alert_delivery_retry.js'],
   ['本机事件 outbox', 'test_event_outbox.js'],
   ['婚礼仪式房协议', 'test_wedding_room.js'],
 ];

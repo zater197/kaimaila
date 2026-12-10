@@ -1036,7 +1036,15 @@ class OpsCenter {
     const acks = this.state.securityAlertAcks || {};
     const alerts = Security.listAlerts(limit).map(row => {
       const ack = acks[row.id];
+      const delivery = Security.deliveryStatus(row.id);
+      const deliveryLabel = delivery.status === 'delivered' ? '已送达'
+        : delivery.status === 'unknown' ? '历史状态未知'
+          : delivery.lastError === 'webhook_not_configured' ? '仅本机留存'
+            : ['invalid_endpoint', 'https_required'].includes(delivery.lastError) ? '通道配置错误'
+              : '重试中';
       return { ...securityAlertView(row),
+        deliveryLabel,
+        deliveryAttempts: delivery.attempt,
         acknowledged: !!ack,
         acknowledgedAt: ack ? Number(ack.at) || 0 : 0,
         acknowledgedBy: ack ? text(ack.adminId, 128) : '',

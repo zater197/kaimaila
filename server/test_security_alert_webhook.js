@@ -22,8 +22,10 @@ function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 (async () => {
   const log = path.join(os.tmpdir(), 'kaimaila-security-webhook-' + process.pid + '.jsonl');
   const alerts = path.join(os.tmpdir(), 'kaimaila-security-webhook-alerts-' + process.pid + '.jsonl');
+  const delivery = path.join(os.tmpdir(), 'kaimaila-security-webhook-delivery-' + process.pid + '.json');
   process.env.KM_SECURITY_LOG = log;
   process.env.KM_ALERT_LOG = alerts;
+  process.env.KM_ALERT_DELIVERY_FILE = delivery;
   process.env.KM_ALERT_WEBHOOK_SECRET = secret;
 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
