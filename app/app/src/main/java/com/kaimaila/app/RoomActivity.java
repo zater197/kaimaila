@@ -59,7 +59,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private EditText edtMsg;
     private ImageButton btnMic;
     private Button btnSpeaker, btnSeatAction, btnQueueAction, btnMore, btnRoomManage, btnReportRoom, btnRoomStats;
-    private TextView txtMicLabel, txtSeatPermission, txtRelationshipHint, roomRocketBanner, roomLikeChestBanner, waitingCount;
+    private TextView txtMicLabel, txtRelationshipHint, roomRocketBanner, roomLikeChestBanner, waitingCount;
     private TextView roomActivityText;
     private LinearLayout waitingStrip, waitingAvatars;
     private View roomActivityPanel;
@@ -202,7 +202,6 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         btnRoomStats = findViewById(R.id.vrRoomStats);
         btnReportRoom = findViewById(R.id.vrReportRoom);
         roomMorePanel = findViewById(R.id.roomMorePanel);
-        txtSeatPermission = findViewById(R.id.seatPermissionHint);
         if (btnRoomLike != null) btnRoomLike.setOnClickListener(v -> send("room_like", null));
         if (btnRoomStats != null) btnRoomStats.setOnClickListener(v -> send("room_stats", null));
         if (roomRocketBanner != null) roomRocketBanner.setOnClickListener(v -> openPendingRocket());
@@ -598,9 +597,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void updatePermissionHint() {
-        if (txtSeatPermission == null) return;
-        txtSeatPermission.setText(isHost ? "房主可管理麦位" : isModerator ? "管理员可管理麦位" : "文明开麦");
-        txtSeatPermission.setTextColor(isModerator ? 0xFFFFC65C : 0xFF2FE6A7);
+        // 房主/管理员能力从头像菜单和房间工具进入，标题区不再重复显示说明文字。
         if (btnRoomManage != null) btnRoomManage.setVisibility(isModerator ? View.VISIBLE : View.GONE);
     }
 
@@ -1895,9 +1892,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         }
         VoiceService.start(this);
         updateMicIcon();
-        toast(micOn
-                ? (zegoOn ? "ZEGO 语音已启用 · 戴耳机可听到自己" : "已开麦")
-                : "未上座只能打字 · 点一个空座位上麦后即可说话");
+        // 进房时麦克风状态已由图标和无障碍标签表达，不再用 Toast 覆盖公屏/输入栏。
     }
 
     private void updateMicIcon() {
@@ -2697,9 +2692,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             if (seatNames[idx] == null) {
                 avatar.setText("+");
                 avatar.setBackgroundResource(R.drawable.voice_seat_empty);
-                name.setText("空位 " + (idx + 1));
-                status.setText("上麦");
-                status.setTextColor(0xFF8A92B2);
+                name.setText(Integer.toString(idx + 1));
+                name.setTextColor(0xFF8A92B2);
+                status.setVisibility(View.GONE);
                 crown.setVisibility(View.GONE);
                 mic.setVisibility(View.GONE);
                 muted.setVisibility(View.GONE);
@@ -2710,6 +2705,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             } else {
                 Avatar.applySeat(avatar, seatIds[idx], seatNames[idx], seatAvatars[idx], idx);
                 name.setText(seatNames[idx]);
+                name.setTextColor(0xFFEDE4FF);
+                status.setVisibility(View.VISIBLE);
                 if (speaking) {
                     status.setText("发言中");
                     status.setTextColor(0xFF2DE2A8);

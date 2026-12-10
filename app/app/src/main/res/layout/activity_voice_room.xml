@@ -313,21 +313,6 @@
             android:textColor="@color/txt"
             android:textSize="13sp"
             android:textStyle="bold" />
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/kai_block_gap"
-            android:layout_weight="1"
-            android:text="点击空位上麦，点击头像查看操作"
-            android:textColor="@color/faint"
-            android:textSize="@dimen/kai_micro_size" />
-        <TextView
-            android:id="@+id/seatPermissionHint"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="房间秩序"
-            android:textColor="@color/green"
-            android:textSize="@dimen/kai_micro_size" />
     </LinearLayout>
 
     <TextView
@@ -423,8 +408,8 @@
         android:id="@+id/roomTable"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:minHeight="270dp"
+        android:layout_weight="1.3"
+        android:minHeight="220dp"
         android:background="@android:color/transparent"
         android:layout_marginHorizontal="0dp"
         android:layout_marginTop="@dimen/kai_item_gap"
@@ -461,7 +446,7 @@
             android:id="@+id/relationStage"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@drawable/bg_relation_stage"
+            android:background="@android:color/transparent"
             android:clickable="false"
             android:focusable="false" />
 
@@ -660,7 +645,7 @@
         android:id="@+id/vrChatPanel"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="0.7"
+        android:layout_weight="1"
         android:minHeight="118dp"
         android:orientation="vertical"
         android:layout_marginHorizontal="@dimen/kai_card_edge"
