@@ -773,6 +773,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             waitingAvatars.addView(v, lp);
         }
         waitingStrip.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        if (giftPanel != null && giftPanel.getVisibility() == View.VISIBLE) renderGiftTargets();
         if (waitingCount != null) {
             waitingCount.setText(count > 0 ? count + "人" : "");
             waitingCount.setContentDescription(count + "人在麦下听房");
@@ -1454,6 +1455,40 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         return -1;
     }
 
+    private JSONObject findWaitingMember(String publicId) {
+        if (TextUtils.isEmpty(publicId) || lastWaitingMembers == null) return null;
+        for (int i = 0; i < lastWaitingMembers.length(); i++) {
+            JSONObject member = lastWaitingMembers.optJSONObject(i);
+            if (member == null) continue;
+            String memberPublicId = member.optString("publicId", member.optString("id", ""));
+            if (publicId.equals(memberPublicId)) return member;
+        }
+        return null;
+    }
+
+    private void openGiftForRoomMember(String publicId, String name) {
+        int seat = findSeatByPublicId(publicId);
+        if (seat > 0) {
+            openGiftForSeat(seat);
+            return;
+        }
+        JSONObject member = findWaitingMember(publicId);
+        if (member == null) {
+            toast("对方已离开房间");
+            return;
+        }
+        giftTargetId = publicId;
+        giftTargetPublicId = publicId;
+        giftTargetName = member.optString("name", name);
+        giftTarget.setText("送给" + giftTargetName + " ▾");
+        renderGiftTargets();
+        setGiftPanelVisible(true);
+        setBottomPanelVisible(tetrisBar, false);
+        setBottomPanelVisible(screenBar, false);
+        roomMorePanel.setVisibility(View.GONE);
+        GiftManager.get().requestWallet();
+    }
+
     private void showRoomChatUserMenu(String publicId, String name, String avatar) {
         if (TextUtils.isEmpty(publicId)) return;
         if (TextUtils.isEmpty(name)) name = "玩家";
@@ -1464,11 +1499,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         actions.add(new RoomSheetAction("👤", "资料",
                 () -> showRoomChatProfile(publicId, targetName, avatar)));
         if (!self) {
-            if (seat > 0) actions.add(new RoomSheetAction("🎁", "送礼", () -> {
-                int currentSeat = findSeatByPublicId(publicId);
-                if (currentSeat > 0) openGiftForSeat(currentSeat);
-                else toast("对方已下麦，暂时不能从麦位送礼");
-            }));
+            actions.add(new RoomSheetAction("🎁", "送礼",
+                    () -> openGiftForRoomMember(publicId, targetName)));
             actions.add(new RoomSheetAction("＋", "关注", () -> sendFollow(publicId)));
             actions.add(new RoomSheetAction("✉", "私信", () -> showPrivateMessage(publicId, targetName)));
             actions.add(new RoomSheetAction("⛔", "拉黑", () -> confirmBlock(publicId, targetName), true));
@@ -2811,6 +2843,18 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             addGiftTargetChip(id, publicId, name, seatAvatars[i], false);
             if (id.equals(giftTargetId)) selectedStillPresent = true;
         }
+        for (int i = 0; i < lastWaitingMembers.length(); i++) {
+            JSONObject member = lastWaitingMembers.optJSONObject(i);
+            if (member == null) continue;
+            String publicId = member.optString("publicId", member.optString("id", ""));
+            if (TextUtils.isEmpty(publicId) || publicId.equals(myPublicId)
+                    || findSeatByPublicId(publicId) > 0) continue;
+            String name = member.optString("name", "玩家");
+            String avatar = member.optString("avatar", "");
+            if (TextUtils.isEmpty(avatar)) avatar = Avatar.of(publicId);
+            addGiftTargetChip(publicId, publicId, name, avatar, false);
+            if (publicId.equals(giftTargetId)) selectedStillPresent = true;
+        }
         if (!selectedStillPresent) {
             giftTargetId = "";
             giftTargetPublicId = "";
@@ -2872,6 +2916,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             names.add((i + 1) + "号麦 · " + seatNames[i]);
             ids.add(seatIds[i]);
             publicIds.add(seatPublicIds[i] == null ? "" : seatPublicIds[i]);
+        }
+        for (int i = 0; i < lastWaitingMembers.length(); i++) {
+            JSONObject member = lastWaitingMembers.optJSONObject(i);
+            if (member == null) continue;
+            String publicId = member.optString("publicId", member.optString("id", ""));
+            if (TextUtils.isEmpty(publicId) || publicId.equals(myPublicId)
+                    || findSeatByPublicId(publicId) > 0) continue;
+            names.add("麦下 · " + member.optString("name", "玩家"));
+            ids.add(publicId);
+            publicIds.add(publicId);
         }
         int checked = ids.indexOf(giftTargetId);
         if (checked < 0) checked = 0;
