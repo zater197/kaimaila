@@ -862,8 +862,8 @@ class OpsCenter {
     return this.promotions.home(uid, options);
   }
 
-  recordPromotionEvent(uid, promotionId, event) {
-    const result = this.promotions.track(uid, promotionId, event);
+  recordPromotionEvent(uid, promotionId, event, context = {}) {
+    const result = this.promotions.track(uid, promotionId, event, Date.now(), context);
     if (result.ok && !result.duplicate) this.persist();
     return result;
   }

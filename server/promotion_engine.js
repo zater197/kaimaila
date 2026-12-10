@@ -12,6 +12,7 @@ const crypto = require('crypto');
 
 const ACTIONS = new Set(['rooms', 'growth', 'room']);
 const EVENTS = new Set(['impression', 'click']);
+const PLACEMENTS = new Set(['home_banner', 'room_quicklinks']);
 
 function text(value, max = 128) {
   return String(value == null ? '' : value).trim().slice(0, max);
@@ -48,6 +49,8 @@ function makePromotionEngine(state = {}) {
   function validate(input = {}) {
     const actionType = text(input.actionType || input.action || 'rooms', 24);
     if (!ACTIONS.has(actionType)) return { err: '推广动作不受支持' };
+    const placement = text(input.placement || 'home_banner', 32);
+    if (!PLACEMENTS.has(placement)) return { err: '推广展示位置不受支持' };
     const title = text(input.title, 28);
     if (!title) return { err: '推广标题不能为空' };
     const subtitle = text(input.subtitle || input.description, 64);
@@ -64,6 +67,7 @@ function makePromotionEngine(state = {}) {
       subtitle,
       badge: text(input.badge || '推荐', 12),
       actionType,
+      placement,
       roomId,
       accent: /^#[0-9A-Fa-f]{6}$/.test(String(input.accent || '')) ? String(input.accent) : '#2FE6A7',
       startsAt,
@@ -112,6 +116,7 @@ function makePromotionEngine(state = {}) {
   function publicView(row) {
     return {
       id: row.id,
+      placement: PLACEMENTS.has(row.placement) ? row.placement : 'home_banner',
       title: row.title,
       subtitle: row.subtitle,
       badge: row.badge,
@@ -128,8 +133,11 @@ function makePromotionEngine(state = {}) {
     const now = Number(options.now || Date.now());
     const tenantId = text(options.tenantId, 64);
     const orgId = text(options.orgId, 64);
+    const placement = text(options.placement || 'home_banner', 32);
+    if (!PLACEMENTS.has(placement)) return [];
     return Object.values(state.promotions)
       .filter(row => isLive(row, now))
+      .filter(row => (PLACEMENTS.has(row.placement) ? row.placement : 'home_banner') === placement)
       .filter(row => !row.tenantId || !tenantId || row.tenantId === tenantId)
       .filter(row => !row.orgId || !orgId || row.orgId === orgId)
       .sort((a, b) => Number(b.priority) - Number(a.priority) || Number(b.publishedAt) - Number(a.publishedAt))
@@ -137,12 +145,20 @@ function makePromotionEngine(state = {}) {
       .map(publicView);
   }
 
-  function track(uid, id, event, now = Date.now()) {
+  function track(uid, id, event, now = Date.now(), options = {}) {
+    if (now && typeof now === 'object') { options = now; now = Date.now(); }
     const userId = text(uid, 128);
     const promotionId = safeId(id);
     const type = text(event, 24);
     const row = get(promotionId);
-    if (!userId || !row || !EVENTS.has(type) || !isLive(row, now)) return { ok: false, err: '推广事件无效' };
+    const placement = text(options.placement, 32);
+    const version = Number(options.version || 0);
+    const rowPlacement = row && PLACEMENTS.has(row.placement) ? row.placement : 'home_banner';
+    if (!userId || !row || !EVENTS.has(type) || !isLive(row, now)
+        || (placement && (!PLACEMENTS.has(placement) || placement !== rowPlacement))
+        || (version > 0 && version !== Number(row.version || 1))) {
+      return { ok: false, err: '推广事件无效' };
+    }
     const day = dayKey(now);
     const userDay = state.dedupe[day] || (state.dedupe[day] = {});
     const userEvents = userDay[userId] || (userDay[userId] = {});
@@ -172,4 +188,4 @@ function makePromotionEngine(state = {}) {
   return { state, get, publish, archive, home, track, list, isLive, publicView };
 }
 
-module.exports = { makePromotionEngine, ACTIONS, EVENTS };
+module.exports = { makePromotionEngine, ACTIONS, EVENTS, PLACEMENTS };

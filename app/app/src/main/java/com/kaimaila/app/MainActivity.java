@@ -964,7 +964,9 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 }
                 case "promotion_home":
-                    renderPromotionHome(m.optJSONArray("promotions"));
+                    if (!"room_quicklinks".equals(m.optString("placement"))) {
+                        renderPromotionHome(m.optJSONArray("promotions"));
+                    }
                     break;
                 case "promotion_event_ok":
                     // 曝光/点击由服务端按用户和自然日去重，客户端不自行累计。
@@ -1267,6 +1269,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                             : (tetrisRoom ? TetrisLobbyActivity.class : RoomActivity.class);
                     Intent it = new Intent(this, target);
                     it.putExtra("room", m.toString());
+                    if (target == RoomActivity.class) it.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     it.putExtra("overlay", pendingOverlay == null ? "" : pendingOverlay);
                     if (pendingArcadeGame != null) it.putExtra("arcadeGame", pendingArcadeGame);
                     pendingOverlay = null;
@@ -1796,6 +1799,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             JSONObject impression = new JSONObject();
             impression.put("promotionId", p.optString("id", ""));
             impression.put("event", "impression");
+            impression.put("placement", "home_banner");
+            impression.put("version", p.optInt("version", 0));
             send("promotion_event", impression);
         } catch (Exception ignored) { }
         banner.setOnClickListener(v -> {
@@ -1803,6 +1808,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                 JSONObject click = new JSONObject();
                 click.put("promotionId", p.optString("id", ""));
                 click.put("event", "click");
+                click.put("placement", "home_banner");
+                click.put("version", p.optInt("version", 0));
                 send("promotion_event", click);
             } catch (Exception ignored) { }
             if ("growth".equals(actionType)) openGrowth();

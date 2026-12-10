@@ -9,6 +9,7 @@ public class KaimailaApp extends Application {
         super.onCreate();
         inst = this;
         ThemeApplier.init(this);
+        RoomSessionMiniPlayer.install(this);
     }
 
     public static KaimailaApp instance() {

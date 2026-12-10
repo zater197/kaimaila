@@ -5,6 +5,8 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
@@ -15,6 +17,7 @@ import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -32,6 +35,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -46,7 +50,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
     private static final int REQ_MIC = 1;
 
-    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtMembers, txtQuality, txtChat, txtDiamonds;
+    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChat, txtDiamonds;
     private TextView roomMoodTag, roomMoodTitle, roomMoodSub;
     private ImageView roomMoodCover;
     private GiftManager.Listener giftListener;
@@ -57,6 +61,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private TextView roomActivityText;
     private LinearLayout waitingStrip, waitingAvatars;
     private View roomActivityPanel;
+    private FrameLayout roomQuickLinks;
+    private View roomQuickLinkCard, roomQuickLinkClose;
+    private TextView roomQuickLinkBadge, roomQuickLinkTitle, roomQuickLinkSub, roomQuickLinkDots;
+    private final ArrayList<JSONObject> roomPromotions = new ArrayList<>();
+    private final HashSet<String> roomPromotionImpressions = new HashSet<>();
+    private int currentRoomPromotion = 0;
+    private boolean roomPromosDismissed = false;
+    private boolean roomQuickLinksResumed = false;
+    private Runnable roomPromotionRotationTask;
+    private Runnable roomPromotionImpressionTask;
     private Button btnRoomLike;
     private GridView gridSeats, gridGifts;
     private RelationStageView relationStage;
@@ -121,6 +135,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private boolean isModerator = false;
     private boolean roomLocked = false;
     private int lastMemberCount = 0, lastSpectatorCount = 0;
+    private JSONArray lastWaitingMembers = new JSONArray();
     private String pendingPacketId = "", pendingPacketRoomId = "";
     private boolean queued = false;
     private int queueCount = 0;
@@ -138,9 +153,12 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         txtTitle = findViewById(R.id.vrTitle);
         txtRoomNo = findViewById(R.id.vrRoomNo);
         txtRoomLevel = findViewById(R.id.vrRoomLevel);
-        txtMembers = findViewById(R.id.vrMembers);
         txtQuality = findViewById(R.id.vrQuality);
         txtChat = findViewById(R.id.vrChat);
+        txtRoomOnline = findViewById(R.id.roomOnline);
+        txtMicCount = findViewById(R.id.micCount);
+        txtRoomOnline.setOnClickListener(v -> showRoomRoster());
+        txtChat.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         txtDiamonds = findViewById(R.id.vrDiamonds);
         btnRoomLike = findViewById(R.id.roomLikeBtn);
         txtRelationshipHint = findViewById(R.id.roomRelationshipHint);
@@ -148,6 +166,15 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         roomLikeChestBanner = findViewById(R.id.roomLikeChestBanner);
         roomActivityPanel = findViewById(R.id.roomActivityPanel);
         roomActivityText = findViewById(R.id.roomActivityText);
+        roomQuickLinks = findViewById(R.id.roomQuickLinks);
+        roomQuickLinkCard = findViewById(R.id.roomQuickLinkCard);
+        roomQuickLinkClose = findViewById(R.id.roomQuickLinkClose);
+        roomQuickLinkBadge = findViewById(R.id.roomQuickLinkBadge);
+        roomQuickLinkTitle = findViewById(R.id.roomQuickLinkTitle);
+        roomQuickLinkSub = findViewById(R.id.roomQuickLinkSub);
+        roomQuickLinkDots = findViewById(R.id.roomQuickLinkDots);
+        roomQuickLinkCard.setOnClickListener(v -> openCurrentRoomPromotion());
+        roomQuickLinkClose.setOnClickListener(v -> dismissRoomPromotions());
         waitingStrip = findViewById(R.id.waitingStrip);
         waitingAvatars = findViewById(R.id.waitingAvatars);
         waitingCount = findViewById(R.id.waitingCount);
@@ -376,6 +403,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         Net.get().addListener(this);
         send("room_seats", null);   // 拉取当前麦位快照
         send("room_activity", null); // 拉取服务端统一房间动态
+        requestRoomPromotions();
 
         // 从大厅「一起看电影 / 街机 / 屏幕共享」进来时，房间已建好，
         // 这里自动打开对应功能页；过去这些入口直接进空壳页，服务端拒绝所有操作。
@@ -659,25 +687,62 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void updateMemberSummary() {
-        if (txtMembers == null) return;
-        int total = lastMemberCount > 0 ? lastMemberCount : seatedCount;
         int waiting = Math.max(0, lastSpectatorCount);
-        txtMembers.setText("本房间 " + total + " 人 · " + seatedCount + "/" + seatLimit + " 麦位"
-                + (waiting > 0 ? " · 等候 " + waiting : spectator ? " · 满员仅打字" : " · 点空位上麦"));
+        int total = Math.max(Math.max(0, lastMemberCount), seatedCount + waiting);
+        if (txtRoomOnline != null) {
+            txtRoomOnline.setText(total + "人  ›");
+            txtRoomOnline.setContentDescription("房间在线 " + total + " 人，点击查看麦上和麦下成员");
+        }
+        if (txtMicCount != null) {
+            txtMicCount.setText("麦上 " + Math.max(0, seatedCount) + "/" + Math.max(0, seatLimit));
+            txtMicCount.setContentDescription("麦上 " + Math.max(0, seatedCount)
+                    + " 人，共 " + Math.max(0, seatLimit) + " 个麦位");
+        }
+    }
+
+    private void showRoomRoster() {
+        ArrayList<String> rows = new ArrayList<>();
+        if (lastSeats != null) {
+            for (int i = 0; i < lastSeats.length(); i++) {
+                JSONObject person = lastSeats.optJSONObject(i);
+                if (person == null) continue;
+                int seat = person.optInt("seat", i + 1);
+                String name = person.optString("name", "玩家");
+                if (TextUtils.isEmpty(name)) name = "玩家";
+                rows.add("🎙 " + seat + "号麦  ·  " + name);
+            }
+        }
+        for (int i = 0; i < lastWaitingMembers.length(); i++) {
+            JSONObject person = lastWaitingMembers.optJSONObject(i);
+            if (person == null) continue;
+            String name = person.optString("name", "玩家");
+            if (TextUtils.isEmpty(name)) name = "玩家";
+            rows.add("◦  " + name + "  ·  麦下");
+        }
+        if (rows.isEmpty()) {
+            toast("房间成员信息正在同步");
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("房间成员 · " + rows.size() + "人")
+                .setItems(rows.toArray(new String[0]), null)
+                .setPositiveButton("关闭", null)
+                .show();
     }
 
     private void updateWaiting(JSONArray waiting) {
+        lastWaitingMembers = waiting == null ? new JSONArray() : waiting;
         if (waitingStrip == null || waitingAvatars == null) return;
         waitingAvatars.removeAllViews();
         int count = waiting == null ? 0 : waiting.length();
         lastSpectatorCount = count;
-        for (int i = 0; i < count && i < 12; i++) {
+        for (int i = 0; i < count && i < 24; i++) {
             JSONObject x = waiting.optJSONObject(i);
             if (x == null) continue;
             String id = x.optString("id", ""), name = x.optString("name", "玩家");
             String av = x.optString("avatar", "");
             TextView v = new TextView(this);
-            // 等候区头像是房间关系链的一部分，不能因为压缩空间而退化成看不清的字母。
+            // 麦下名单可横向浏览；限制单次创建的头像数，避免异常大房间拖慢界面。
             v.setTextSize(20);
             v.setGravity(android.view.Gravity.CENTER);
             v.setContentDescription(name + " · 等候中");
@@ -687,7 +752,10 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             waitingAvatars.addView(v, lp);
         }
         waitingStrip.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
-        if (waitingCount != null) waitingCount.setText(count > 0 ? count + "人在等候" : "");
+        if (waitingCount != null) {
+            waitingCount.setText(count > 0 ? count + "人" : "");
+            waitingCount.setContentDescription(count + "人在麦下听房");
+        }
         updateMemberSummary();
     }
 
@@ -824,10 +892,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void bindClicks() {
-        findViewById(R.id.vrLeave).setOnClickListener(v -> {
-            try { Net.get().send(new JSONObject("{\"t\":\"room_leave\"}")); } catch (Exception ignored) { }
-            finish();
-        });
+        findViewById(R.id.vrLeave).setOnClickListener(v -> RoomSessionMiniPlayer.minimize(this));
         btnMic.setOnClickListener(v -> {
             // 陪伴房/聚会房：未上座（含满员旁观者）不能开麦，只能打字
             if ((("companion".equals(roomKind) || "party".equals(roomKind)))
@@ -1678,12 +1743,167 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         }
     }
 
+    private void requestRoomPromotions() {
+        if (TextUtils.isEmpty(roomId)) return;
+        try {
+            send("promotion_home", new JSONObject().put("placement", "room_quicklinks"));
+        } catch (Exception ignored) { }
+    }
+
+    private void renderRoomPromotions(JSONArray rows) {
+        cancelRoomPromotionTimers();
+        roomPromotions.clear();
+        if (rows != null) {
+            for (int i = 0; i < rows.length() && roomPromotions.size() < 3; i++) {
+                JSONObject promotion = rows.optJSONObject(i);
+                if (promotion == null || TextUtils.isEmpty(promotion.optString("id", ""))) continue;
+                String action = promotion.optString("actionType", "");
+                if (!"rooms".equals(action) && !"growth".equals(action) && !"room".equals(action)) continue;
+                if ("room".equals(action) && TextUtils.isEmpty(promotion.optString("roomId", ""))) continue;
+                roomPromotions.add(promotion);
+            }
+        }
+        if (roomQuickLinks == null || roomPromosDismissed || roomPromotions.isEmpty()) {
+            if (roomQuickLinks != null) roomQuickLinks.setVisibility(View.GONE);
+            return;
+        }
+        currentRoomPromotion = Math.min(currentRoomPromotion, roomPromotions.size() - 1);
+        roomQuickLinks.setVisibility(View.VISIBLE);
+        showRoomPromotion(currentRoomPromotion);
+    }
+
+    private void showRoomPromotion(int index) {
+        if (index < 0 || index >= roomPromotions.size()) return;
+        currentRoomPromotion = index;
+        JSONObject promotion = roomPromotions.get(index);
+        String title = promotion.optString("title", "开麦精选");
+        String subtitle = promotion.optString("subtitle", "");
+        String badge = promotion.optString("badge", "精选");
+        int accent = promotionAccent(promotion);
+        if (roomQuickLinkTitle != null) roomQuickLinkTitle.setText(title);
+        if (roomQuickLinkSub != null) roomQuickLinkSub.setText(subtitle);
+        if (roomQuickLinkBadge != null) {
+            roomQuickLinkBadge.setText(badge);
+            roomQuickLinkBadge.setTextColor(accent);
+        }
+        if (roomQuickLinkCard != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xF51A2030);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), accent);
+            roomQuickLinkCard.setBackground(bg);
+            roomQuickLinkCard.setContentDescription(title + "，" + subtitle + "，点击查看");
+        }
+        if (roomQuickLinkDots != null) {
+            StringBuilder dots = new StringBuilder();
+            for (int i = 0; i < roomPromotions.size(); i++) {
+                dots.append(i == index ? "●" : "○");
+                if (i + 1 < roomPromotions.size()) dots.append("  ");
+            }
+            roomQuickLinkDots.setText(dots.toString());
+            roomQuickLinkDots.setTextColor(accent);
+        }
+        scheduleRoomPromotionImpression();
+        scheduleRoomPromotionRotation();
+    }
+
+    private int promotionAccent(JSONObject promotion) {
+        try {
+            String value = promotion.optString("accent", "#2FE6A7");
+            if (value.matches("#[0-9A-Fa-f]{6}")) return Color.parseColor(value);
+        } catch (Exception ignored) { }
+        return 0xFF2FE6A7;
+    }
+
+    private void trackRoomPromotion(JSONObject promotion, String event) {
+        if (promotion == null) return;
+        JSONObject packet = new JSONObject();
+        try {
+            packet.put("promotionId", promotion.optString("id", ""));
+            packet.put("event", event);
+            packet.put("placement", "room_quicklinks");
+            packet.put("version", promotion.optInt("version", 0));
+            send("promotion_event", packet);
+        } catch (Exception ignored) { }
+    }
+
+    private void scheduleRoomPromotionImpression() {
+        if (roomPromotionImpressionTask != null) diagHandler.removeCallbacks(roomPromotionImpressionTask);
+        roomPromotionImpressionTask = null;
+        if (!roomQuickLinksResumed || roomPromosDismissed || roomQuickLinks == null
+                || roomQuickLinks.getVisibility() != View.VISIBLE || roomPromotions.isEmpty()) return;
+        JSONObject promotion = roomPromotions.get(currentRoomPromotion);
+        String key = promotion.optString("id", "") + ":" + promotion.optInt("version", 0);
+        if (roomPromotionImpressions.contains(key)) return;
+        roomPromotionImpressionTask = () -> {
+            if (!roomQuickLinksResumed || roomPromosDismissed || roomQuickLinks == null
+                    || roomQuickLinks.getVisibility() != View.VISIBLE
+                    || currentRoomPromotion >= roomPromotions.size()) return;
+            JSONObject shown = roomPromotions.get(currentRoomPromotion);
+            String shownKey = shown.optString("id", "") + ":" + shown.optInt("version", 0);
+            if (!key.equals(shownKey)) return;
+            roomPromotionImpressions.add(key);
+            trackRoomPromotion(shown, "impression");
+        };
+        diagHandler.postDelayed(roomPromotionImpressionTask, 1200);
+    }
+
+    private void scheduleRoomPromotionRotation() {
+        if (roomPromotionRotationTask != null) diagHandler.removeCallbacks(roomPromotionRotationTask);
+        roomPromotionRotationTask = null;
+        if (!roomQuickLinksResumed || roomPromosDismissed || roomQuickLinks == null
+                || roomQuickLinks.getVisibility() != View.VISIBLE || roomPromotions.size() < 2) return;
+        roomPromotionRotationTask = () -> {
+            if (!roomQuickLinksResumed || roomPromosDismissed || roomPromotions.size() < 2) return;
+            showRoomPromotion((currentRoomPromotion + 1) % roomPromotions.size());
+        };
+        diagHandler.postDelayed(roomPromotionRotationTask, 6000);
+    }
+
+    private void cancelRoomPromotionTimers() {
+        if (roomPromotionRotationTask != null) diagHandler.removeCallbacks(roomPromotionRotationTask);
+        if (roomPromotionImpressionTask != null) diagHandler.removeCallbacks(roomPromotionImpressionTask);
+        roomPromotionRotationTask = null;
+        roomPromotionImpressionTask = null;
+    }
+
+    private void dismissRoomPromotions() {
+        roomPromosDismissed = true;
+        cancelRoomPromotionTimers();
+        if (roomQuickLinks != null) roomQuickLinks.setVisibility(View.GONE);
+    }
+
+    private void openCurrentRoomPromotion() {
+        if (currentRoomPromotion < 0 || currentRoomPromotion >= roomPromotions.size()) return;
+        JSONObject promotion = roomPromotions.get(currentRoomPromotion);
+        trackRoomPromotion(promotion, "click");
+        String action = promotion.optString("actionType", "");
+        if ("growth".equals(action)) {
+            startActivity(new Intent(this, GrowthActivity.class));
+        } else if ("rooms".equals(action)) {
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.putExtra("tab", "rooms");
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+        } else if ("room".equals(action)) {
+            JSONObject request = new JSONObject();
+            try {
+                request.put("roomId", promotion.optString("roomId", ""));
+                send("room_join", request);
+            } catch (Exception ignored) { }
+        }
+    }
+
     private void addChat(String line) {
         chatLines.add(line);
         if (chatLines.size() > 100) chatLines.remove(0);
         StringBuilder sb = new StringBuilder();
         for (String s : chatLines) sb.append(s).append("\n");
         txtChat.setText(sb.toString());
+        txtChat.post(() -> {
+            android.text.Layout layout = txtChat.getLayout();
+            if (layout != null) txtChat.scrollTo(0, Math.max(0, layout.getHeight() - txtChat.getHeight()));
+        });
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
@@ -1714,7 +1934,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     spectator = m.optBoolean("spectator", false);
                     JSONObject rm = m.optJSONObject("room");
                     if (rm != null) {
-                        roomId = rm.optString("id", roomId);
+                        String joinedRoomId = rm.optString("id", roomId);
+                        boolean roomChanged = !TextUtils.isEmpty(joinedRoomId) && !joinedRoomId.equals(roomId);
+                        roomId = joinedRoomId;
                         roomName = rm.optString("name", roomName);
                         roomKind = rm.optString("kind", roomKind);
                         int lim = rm.optInt("seatLimit", seatLimit);
@@ -1724,6 +1946,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                         }
                         applyRoomControlState(rm);
                         updateRoomLikes(rm);
+                        if (roomChanged) {
+                            roomPromosDismissed = false;
+                            roomPromotionImpressions.clear();
+                            roomPromotions.clear();
+                            if (roomQuickLinks != null) roomQuickLinks.setVisibility(View.GONE);
+                            requestRoomPromotions();
+                        }
                         updateWaiting(rm.optJSONArray("waiting"));
                         JSONArray packets = rm.optJSONArray("activeRedPackets");
                         if (packets != null && packets.length() > 0) showRocket(packets.optJSONObject(0), "🚀 房间红包正在掉落");
@@ -1761,6 +1990,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     updateRoomLikes(m);
                     break;
                 }
+                case "promotion_home":
+                    if ("room_quicklinks".equals(m.optString("placement"))) {
+                        renderRoomPromotions(m.optJSONArray("promotions"));
+                    }
+                    break;
                 case "room_activity": {
                     renderRoomActivity(m);
                     break;
@@ -1876,8 +2110,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     String joinId = m.optString("publicId", m.optString("id"));
                     boolean bot = joinId.startsWith("bot_");
                     // AI 陪玩静默入场：不刷聊天、不弹特效，只更新人数；真人进场特效可叠加
-                    txtMembers.setText("本房间 " + m.optInt("count") + " 人"
-                            + (bot ? "" : " · " + m.optString("name") + " 进来了"));
+                    lastMemberCount = Math.max(0, m.optInt("count", lastMemberCount));
+                    updateMemberSummary();
                     if (!bot) {
                         addChat(m.optString("name") + " 进来了");
                         if (!isMyUserToken(joinId))
@@ -1893,8 +2127,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 case "room_member_left": {
                     String leftId = m.optString("publicId", m.optString("id"));
                     boolean bot = leftId.startsWith("bot_");
-                    txtMembers.setText("本房间 " + m.optInt("count") + " 人"
-                            + (bot ? "" : " · " + m.optString("name") + " 离开了"));
+                    lastMemberCount = Math.max(0, m.optInt("count", lastMemberCount));
+                    updateMemberSummary();
                     if (!bot) addChat(m.optString("name") + " 离开了");
                     voice.peerLeft(leftId, "room");
                     break;
@@ -1938,6 +2172,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 case "room_banned":
                     toast(m.optString("msg", "你已被房间移出"));
+                    finish();
+                    break;
+                case "room_left":
                     finish();
                     break;
                 case "voice_state": {
@@ -2634,13 +2871,19 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         // 断线重连后重拉麦位/成员，避免座位停在断线前的旧快照
         // room_members 只有服务端在资料变更时主动广播，没有对应的请求协议，
         // 之前发了也是石沉大海；重连只需 room_seats + ww_state 即可拉回权威快照。
-        if (Net.get().didRehello()) { send("room_seats", null); }
+        if (Net.get().didRehello()) {
+            send("room_seats", null);
+            requestRoomPromotions();
+        }
     }
     @Override public void onClosed(String reason) { toast("与服务器断开"); }
     @Override public void onError(String reason) { toast("网络错误: " + reason); }
 
     @Override protected void onResume() {
         super.onResume();
+        roomQuickLinksResumed = true;
+        scheduleRoomPromotionImpression();
+        scheduleRoomPromotionRotation();
         // 在大厅改过昵称/头像后回到房间，必须重读本机资料并同步给 ZEGO，
         // 否则 Activity 存活期间一直用 onCreate 时的旧名字。
         myName = getSharedPreferences("kaimaila", MODE_PRIVATE).getString("name", myName);
@@ -2653,7 +2896,35 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         voice.setSpeakingChannel("room");
     }
 
+    @Override
+    public void onBackPressed() {
+        RoomSessionMiniPlayer.minimize(this);
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        String nextRoomId = "";
+        try {
+            JSONObject packet = new JSONObject(intent.getStringExtra("room"));
+            JSONObject room = packet.optJSONObject("room");
+            if (room != null) nextRoomId = room.optString("id", "");
+        } catch (Exception ignored) { }
+        if (!TextUtils.isEmpty(nextRoomId) && !nextRoomId.equals(roomId)) {
+            roomId = nextRoomId;
+            roomPromosDismissed = false;
+            roomPromotionImpressions.clear();
+            roomPromotions.clear();
+            if (roomQuickLinks != null) roomQuickLinks.setVisibility(View.GONE);
+            requestRoomPromotions();
+        }
+        setIntent(intent);
+    }
+
     @Override protected void onPause() {
+        roomQuickLinksResumed = false;
+        cancelRoomPromotionTimers();
         super.onPause();
         voice.setSpeakingListener(null);
     }

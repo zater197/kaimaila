@@ -1157,16 +1157,27 @@ const handlePlatform = Platform.makeHandler(rooms, sessions, opsCenter.activity,
 function handlePromotion(ws, s, m) {
   if (!m || !m.t) return false;
   if (m.t === 'promotion_home') {
-    ws.send(JSON.stringify({ t: 'promotion_home', promotions: opsCenter.publicPromotions(s.id, {
-      tenantId: process.env.KM_TENANT_ID || 'kaimaila',
-      orgId: process.env.KM_ORG_ID || 'kaimaila',
-    }) }));
+    const placement = String(m.placement || 'home_banner');
+    const allowed = placement === 'home_banner' || placement === 'room_quicklinks';
+    const inRoom = !!roomOf(ws);
+    const promotions = allowed && (placement !== 'room_quicklinks' || inRoom)
+      ? opsCenter.publicPromotions(s.id, {
+        tenantId: process.env.KM_TENANT_ID || 'kaimaila',
+        orgId: process.env.KM_ORG_ID || 'kaimaila',
+        placement,
+      }) : [];
+    ws.send(JSON.stringify({ t: 'promotion_home', placement, promotions }));
     return true;
   }
   if (m.t === 'promotion_event') {
-    const result = opsCenter.recordPromotionEvent(s.id, m.promotionId, m.event);
+    const placement = String(m.placement || 'home_banner');
+    const context = { placement, version: Number(m.version || 0) };
+    const allowedContext = placement !== 'room_quicklinks' || !!roomOf(ws);
+    const result = allowedContext
+      ? opsCenter.recordPromotionEvent(s.id, m.promotionId, m.event, context)
+      : { ok: false, duplicate: false };
     ws.send(JSON.stringify({ t: 'promotion_event_ok', promotionId: String(m.promotionId || ''),
-      event: String(m.event || ''), duplicate: !!result.duplicate, ok: !!result.ok }));
+      placement, event: String(m.event || ''), duplicate: !!result.duplicate, ok: !!result.ok }));
     return true;
   }
   return false;
