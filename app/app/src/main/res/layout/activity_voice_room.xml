@@ -476,7 +476,7 @@
             <FrameLayout
                 android:id="@+id/mainSeatSlot"
                 android:layout_width="72dp"
-                android:layout_height="74dp"
+                android:layout_height="100dp"
                 android:layout_gravity="center_horizontal" />
             <GridView
                 android:id="@+id/vrSeatsParty"
@@ -614,7 +614,7 @@
             android:layout_marginStart="@dimen/kai_block_gap"
             android:singleLine="true"
             android:ellipsize="end"
-            android:text="文明开麦，好友游戏"
+            android:text="实时聊天"
             android:textColor="@color/faint"
             android:textSize="@dimen/kai_micro_size" />
         <TextView
@@ -655,7 +655,7 @@
             android:background="@drawable/dm_green_btn" />
     </LinearLayout>
 
-    <!-- 消息对话区 -->
+    <!-- 公屏消息流：真实消息到达后再显示，不把操作说明伪装成聊天内容 -->
     <LinearLayout
         android:id="@+id/vrChatPanel"
         android:layout_width="match_parent"
@@ -663,24 +663,34 @@
         android:layout_weight="0.7"
         android:minHeight="118dp"
         android:orientation="vertical"
-        android:background="@drawable/bg_glass_card"
         android:layout_marginHorizontal="@dimen/kai_card_edge"
-        android:layout_marginTop="@dimen/kai_item_gap"
-        android:padding="8dp">
+        android:layout_marginTop="@dimen/kai_item_gap">
 
-        <TextView
-            android:id="@+id/vrChat"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:textColor="@color/txt2"
-             android:textSize="13sp"
-            android:lineSpacingExtra="2dp"
-            android:includeFontPadding="false"
-            android:gravity="bottom"
-            android:scrollbars="vertical" />
+            android:layout_height="match_parent">
+
+            <TextView
+                android:id="@+id/vrChat"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:textColor="@color/txt2"
+                android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:includeFontPadding="false"
+                android:gravity="bottom"
+                android:scrollbars="vertical" />
+
+            <TextView
+                android:id="@+id/vrChatEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="还没有消息"
+                android:textColor="@color/faint"
+                android:textSize="12sp" />
+        </FrameLayout>
     </LinearLayout>
-
-
 
     <!-- 社交玩法快捷栏 -->
     <LinearLayout

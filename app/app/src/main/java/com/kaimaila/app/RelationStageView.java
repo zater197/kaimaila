@@ -31,6 +31,7 @@ public final class RelationStageView extends View {
     private final List<Link> links = new ArrayList<>();
     private GridView normalGrid;
     private GridView partyGrid;
+    private int[] normalSeatPositions;
     private ViewGroup mainSeatSlot;
     private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -52,6 +53,12 @@ public final class RelationStageView extends View {
         this.normalGrid = normalGrid;
         this.partyGrid = partyGrid;
         postInvalidateDelayed(80);
+    }
+
+    public void setNormalSeatPositions(int[] positions) {
+        normalSeatPositions = positions;
+        invalidate();
+        postInvalidateDelayed(120);
     }
 
     public void setLinks(JSONArray array) {
@@ -109,9 +116,21 @@ public final class RelationStageView extends View {
         if (mainSeatSlot != null && mainSeatSlot.getVisibility() == View.VISIBLE && seat == 1) {
             return mainSeatSlot.getChildCount() > 0 ? mainSeatSlot.getChildAt(0) : mainSeatSlot;
         }
-        GridView grid = (mainSeatSlot != null && mainSeatSlot.getVisibility() == View.VISIBLE) ? partyGrid : normalGrid;
-        int index = mainSeatSlot != null && mainSeatSlot.getVisibility() == View.VISIBLE ? seat - 2 : seat - 1;
-        return grid != null && index >= 0 && index < grid.getChildCount() ? grid.getChildAt(index) : null;
+        boolean party = mainSeatSlot != null && mainSeatSlot.getVisibility() == View.VISIBLE;
+        GridView grid = party ? partyGrid : normalGrid;
+        if (grid == null) return null;
+        if (party) {
+            int index = seat - 2;
+            return index >= 0 && index < grid.getChildCount() ? grid.getChildAt(index) : null;
+        }
+        if (normalSeatPositions != null) {
+            for (int i = 0; i < normalSeatPositions.length && i < grid.getChildCount(); i++) {
+                if (normalSeatPositions[i] == seat) return grid.getChildAt(i);
+            }
+            return null;
+        }
+        int index = seat - 1;
+        return index >= 0 && index < grid.getChildCount() ? grid.getChildAt(index) : null;
     }
 
     private float[] centerOnStage(View view, int[] base) {

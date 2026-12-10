@@ -50,7 +50,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
     private static final int REQ_MIC = 1;
 
-    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChat, txtDiamonds;
+    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChat, txtChatEmpty, txtDiamonds;
     private TextView roomMoodTag, roomMoodTitle, roomMoodSub;
     private ImageView roomMoodCover;
     private GiftManager.Listener giftListener;
@@ -85,6 +85,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private View screenBar;
     private ScrollView dummyScroll;
 
+    private static final int[] NORMAL_NINE_SEAT_POSITIONS = {0, 0, 1, 0, 0, 0, 2, 3, 4, 5, 0, 6, 7, 8, 9};
     private static final int MAX_SEATS = 17;
     private final String[] seatNames = new String[MAX_SEATS];
     private final String[] seatIds = new String[MAX_SEATS];
@@ -155,6 +156,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         txtRoomLevel = findViewById(R.id.vrRoomLevel);
         txtQuality = findViewById(R.id.vrQuality);
         txtChat = findViewById(R.id.vrChat);
+        txtChatEmpty = findViewById(R.id.vrChatEmpty);
         txtRoomOnline = findViewById(R.id.roomOnline);
         txtMicCount = findViewById(R.id.micCount);
         txtRoomOnline.setOnClickListener(v -> showRoomRoster());
@@ -273,8 +275,15 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
         // 座位网格
         gridSeats.setAdapter(new SeatAdapter(0));
-        gridSeats.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 1));
-        gridSeats.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 1));
+        gridSeats.setOnItemClickListener((p, v, pos, id) -> {
+            int seat = normalSeatNumberAt(pos);
+            if (seat > 0) onSeatTouch(seat);
+        });
+        gridSeats.setOnItemLongClickListener((p, v, pos, id) -> {
+            int seat = normalSeatNumberAt(pos);
+            if (seat > 0) showSeatManage(seat);
+            return true;
+        });
         if ("party".equals(roomKind)) {
             gridSeatsParty.setAdapter(new SeatAdapter(1)); // 下方 4×4 渲染 2~17 号座
             gridSeatsParty.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 2));
@@ -417,16 +426,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 else if ("screen".equals(which)) openScreenShare(true);
             });
         }
-        String welcome;
-        if ("companion".equals(roomKind)) {
-            welcome = "💞 二人陪伴房：只有 2 个座位，坐满后其他人进不来。点座位上麦，打字或开麦聊天。";
-        } else if ("party".equals(roomKind)) {
-            welcome = "🎪 聚会房：顶部 1 主位 + 下方 4×4 共 17 座。坐满后新来的人只能打字，上座的人才能语音。";
-        } else {
-            welcome = "欢迎来到「" + roomName + "」：点麦位上麦 → 点底部红色麦克风开麦 → "
-                    + "说话时头像出现绿色光圈（没有光圈=没检测到声音或还没开麦）。";
-        }
-        addChat(welcome);
+        // 公屏只呈现真实用户消息和服务端事件；操作提示由控件本身承载。
     }
 
     /** 房型视觉与行为同源：同一间房的主题图、文案、座位规则保持一致。 */
@@ -468,6 +468,19 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     /** 按房型切换座位布局：陪伴房 2 座、聚会房 1+4×4、其他 3×3 */
+    private boolean usesCompactNineSeatLayout() {
+        return seatLimit == 9 && !"companion".equals(roomKind) && !"party".equals(roomKind);
+    }
+
+    private int normalSeatNumberAt(int position) {
+        if (position < 0) return 0;
+        if (usesCompactNineSeatLayout()) {
+            return position < NORMAL_NINE_SEAT_POSITIONS.length
+                    ? NORMAL_NINE_SEAT_POSITIONS[position] : 0;
+        }
+        return position < seatLimit ? position + 1 : 0;
+    }
+
     private void applyRoomLayout() {
         if ("party".equals(roomKind)) {
             roomCenter.setVisibility(View.GONE);
@@ -489,7 +502,12 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.VISIBLE);
-            gridSeats.setNumColumns("companion".equals(roomKind) ? 2 : 3);
+            gridSeats.setNumColumns("companion".equals(roomKind) ? 2
+                    : usesCompactNineSeatLayout() ? 5 : 3);
+            if (relationStage != null) {
+                relationStage.setNormalSeatPositions(usesCompactNineSeatLayout()
+                        ? NORMAL_NINE_SEAT_POSITIONS : null);
+            }
             if (roomCompanionHint != null) {
                 roomCompanionHint.setVisibility("companion".equals(roomKind) ? View.VISIBLE : View.GONE);
             }
@@ -1727,8 +1745,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void updateMicIcon() {
-        btnMic.setImageResource(micOn ? android.R.drawable.ic_btn_speak_now
-                : android.R.drawable.ic_delete);
+        btnMic.setImageResource(android.R.drawable.ic_btn_speak_now);
+        btnMic.setColorFilter(getColor(micOn ? R.color.green : R.color.txt2));
         btnMic.setBackgroundResource(micOn ? R.drawable.bg_room_action_active : R.drawable.bg_room_action);
         if (txtMicLabel != null) txtMicLabel.setText(micOn ? "闭麦" : "开麦");
         btnMic.setContentDescription(micOn ? "闭麦" : "开麦");
@@ -1900,6 +1918,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         StringBuilder sb = new StringBuilder();
         for (String s : chatLines) sb.append(s).append("\n");
         txtChat.setText(sb.toString());
+        if (txtChatEmpty != null) txtChatEmpty.setVisibility(View.GONE);
         txtChat.post(() -> {
             android.text.Layout layout = txtChat.getLayout();
             if (layout != null) txtChat.scrollTo(0, Math.max(0, layout.getHeight() - txtChat.getHeight()));
@@ -2436,14 +2455,35 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private class SeatAdapter extends BaseAdapter {
         private final int offset;
         SeatAdapter(int offset) { this.offset = offset; }
-        @Override public int getCount() { return seatLimit - offset; }
-        @Override public Object getItem(int i) { return null; }
-        @Override public long getItemId(int i) { return i; }
-        @Override public View getView(int i, View cv, @NonNull ViewGroup parent) {
-            int idx = i + offset;
-            View v = cv;
+
+        private int seatNumberAt(int position) {
+            return offset == 0 ? normalSeatNumberAt(position) : position + offset + 1;
+        }
+
+        @Override public int getCount() {
+            if (offset == 0 && usesCompactNineSeatLayout()) return NORMAL_NINE_SEAT_POSITIONS.length;
+            return Math.max(0, seatLimit - offset);
+        }
+        @Override public Object getItem(int position) { return null; }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View convertView, @NonNull ViewGroup parent) {
+            int seatNumber = seatNumberAt(position);
+            View v = convertView;
             if (v == null) v = LayoutInflater.from(RoomActivity.this)
                     .inflate(R.layout.item_voice_seat, parent, false);
+            if (seatNumber <= 0) {
+                v.setVisibility(View.INVISIBLE);
+                v.setClickable(false);
+                v.setFocusable(false);
+                TextView spacerAvatar = v.findViewById(R.id.vsAvatar);
+                if (spacerAvatar != null) spacerAvatar.setClickable(false);
+                return v;
+            }
+
+            v.setVisibility(View.VISIBLE);
+            v.setBackgroundColor(0x00000000);
+            int idx = seatNumber - 1;
             TextView avatar = v.findViewById(R.id.vsAvatar);
             TextView name = v.findViewById(R.id.vsName);
             TextView crown = v.findViewById(R.id.vsCrown);
@@ -2455,16 +2495,19 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             TextView asset = v.findViewById(R.id.vsAsset);
             TextView emotion = v.findViewById(R.id.vsEmotion);
             seatRings[idx] = v.findViewById(R.id.vsSpeakRing);
+
             View.OnClickListener seatClick = view -> showSeatMenu(idx + 1);
             v.setOnClickListener(seatClick);
             v.setClickable(true);
             v.setFocusable(true);
+            avatar.setClickable(true);
             avatar.setOnClickListener(seatClick);
             avatar.setContentDescription(seatNames[idx] == null
                     ? ("空位 " + (idx + 1) + "，点击上麦")
                     : (isMyUserToken(seatIds[idx])
                     ? (seatNames[idx] + "，点击发送座位情绪")
                     : (seatNames[idx] + "，点击查看操作")));
+
             boolean speaking = seatNames[idx] != null && seatSpeaking[idx];
             boolean isMe = isMyUserToken(seatIds[idx]);
             SpeakRing.set(seatRings[idx], speaking);
@@ -2472,8 +2515,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 avatar.setText("+");
                 avatar.setBackgroundResource(R.drawable.voice_seat_empty);
                 name.setText("空位 " + (idx + 1));
-                v.setBackgroundResource(R.drawable.bg_seat_card_empty);
-                status.setText("点击上麦");
+                status.setText("上麦");
                 status.setTextColor(0xFF8A92B2);
                 crown.setVisibility(View.GONE);
                 mic.setVisibility(View.GONE);
@@ -2485,9 +2527,6 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             } else {
                 Avatar.applySeat(avatar, seatIds[idx], seatNames[idx], seatAvatars[idx], idx);
                 name.setText(seatNames[idx]);
-                // 卡片背景按状态：发言中绿 > 我蓝 > 普通玻璃
-                v.setBackgroundResource(speaking ? R.drawable.bg_seat_card_speaking
-                        : isMe ? R.drawable.bg_seat_card_me : R.drawable.bg_seat_card);
                 if (speaking) {
                     status.setText("发言中");
                     status.setTextColor(0xFF2DE2A8);
@@ -2507,7 +2546,6 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                 crown.setVisibility(seatHost[idx] ? View.VISIBLE : View.GONE);
                 mic.setVisibility(seatMic[idx] ? View.VISIBLE : View.GONE);
                 muted.setVisibility(seatMuted[idx] ? View.VISIBLE : View.GONE);
-                // 粉红倍率气泡：让"送谁更划算"一眼可见（凶手同款）
                 if (seatMult[idx] != null && !"1.0".equals(seatMult[idx])) {
                     bubble.setText(seatMult[idx]);
                     bubble.setVisibility(View.VISIBLE);
@@ -2520,6 +2558,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             return v;
         }
     }
+
 
     /** 只允许已上座用户发座位情绪；广播后由所有客户端贴到同一麦位头像上。 */
     private void showEmotionPicker() {

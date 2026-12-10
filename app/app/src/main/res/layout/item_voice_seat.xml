@@ -5,31 +5,31 @@
     android:orientation="vertical"
     android:gravity="center_horizontal"
     android:background="@drawable/bg_seat_card"
-    android:minHeight="112dp"
-    android:padding="8dp">
+    android:minHeight="100dp"
+    android:padding="2dp">
 
     <FrameLayout
-        android:layout_width="68dp"
-        android:layout_height="68dp">
+        android:layout_width="60dp"
+        android:layout_height="60dp">
 
         <TextView
             android:id="@+id/vsAvatar"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="center"
             android:background="@drawable/voice_seat_empty"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:textColor="#FFFFFFFF"
-            android:textSize="26sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <!-- 说话光圈：绘制在头像上层，84dp 绿环永远露在 64dp 头像外 -->
         <View
             android:id="@+id/vsSpeakRing"
-            android:layout_width="68dp"
-            android:layout_height="68dp"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
             android:layout_gravity="center"
             android:background="@drawable/voice_speak_ring"
             android:clickable="false"
@@ -111,7 +111,7 @@
 
     <TextView
         android:id="@+id/vsName"
-        android:layout_width="72dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/kai_text_gap"
         android:ellipsize="end"
@@ -135,7 +135,7 @@
     <!-- 已穿戴身份资产的轻量提示：不抢头像和昵称，只让座位看起来属于同一生态。 -->
     <TextView
         android:id="@+id/vsAsset"
-        android:layout_width="72dp"
+        android:layout_width="match_parent"
         android:layout_height="18dp"
         android:layout_marginTop="1dp"
         android:ellipsize="end"
