@@ -88,6 +88,9 @@ const secondLogin = request(second, { t: 'identity_code_exchange',
 ok(secondLogin.t === 'account_ok' && secondLogin.created === true
   && secondLogin.provider === 'qq_unionid', 'QQ unionid 可独立创建账号');
 const secondToken = secondLogin.accountToken;
+const crossAccountBind = request(second, { t: 'identity_bind', accountToken: firstToken,
+  authorizationCode: issue('phone', '13900000000').authorizationCode });
+ok(crossAccountBind.code === 'account_session_mismatch', '跨账号连接不能借绑定接口操作其他账号');
 const conflict = request(first, { t: 'identity_bind', accountToken: firstToken,
   authorizationCode: issue('qq_unionid', qqSubject).authorizationCode });
 ok(conflict.code === 'account_merge_required', '已有身份绑定其他账号时拒绝自动合并');
@@ -130,4 +133,4 @@ ok(!auditEvents.some(x => JSON.stringify(x).includes(wechatSubject)
   || JSON.stringify(x).includes(qqSubject)
   || JSON.stringify(x).includes(firstCode.authorizationCode)), '审计不包含身份原文或授权码');
 
-console.log(`\n结果: ${pass}/19`);
+console.log(`\n结果: ${pass}/20`);

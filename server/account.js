@@ -126,6 +126,10 @@ function identityError(ws, error, auditFn) {
 function accountHit(store, sessions, ws, accountToken) {
   const hit = sessionForToken(store, accountToken);
   if (!hit) throw new Identity.IdentityError('session_expired', '登录已失效，请重新登录');
+  const current = sessions.get(ws);
+  if (!current || current.accountId !== hit.rec.accountId) {
+    throw new Identity.IdentityError('account_session_mismatch', '当前连接未登录此账号，请先恢复对应账号');
+  }
   if (online(sessions, hit.rec.uid, ws)) {
     throw new Identity.IdentityError('already_online', '账号已在另一台设备在线');
   }
@@ -274,8 +278,13 @@ function makeHandler({ store, sessions, auditFn = Security.record,
     }
 
     if (m.t === 'account_me') {
+      if (s.roomId) { fail(ws, '请先退出当前房间，再恢复账号身份', 'in_room'); return true; }
       const hit = sessionForToken(store, m.accountToken);
       if (!hit) { fail(ws, '登录已失效，请重新登录', 'session_expired'); return true; }
+      if (s.accountId && s.accountId !== hit.rec.accountId) {
+        fail(ws, '请先退出当前账号，再切换到其他账号', 'account_switch_required');
+        return true;
+      }
       if (online(sessions, hit.rec.uid, ws)) { fail(ws, '账号已在另一台设备在线', 'already_online'); return true; }
       bind(store, ws, s, hit.rec, hit.rec.name);
       send(ws, { t: 'account_ok', action: 'me', ...publicAccount(hit.rec, '', store) });
@@ -309,8 +318,8 @@ function makeHandler({ store, sessions, auditFn = Security.record,
       try {
         if (s.roomId) throw new Identity.IdentityError('in_room', '请先退出房间，再退出账号');
         const hit = sessionForToken(store, m.accountToken);
-        if (!hit || (s.accountId && s.accountId !== hit.rec.accountId)) {
-          throw new Identity.IdentityError('session_expired', '登录已失效，请重新登录');
+        if (!hit || s.accountId !== hit.rec.accountId) {
+          throw new Identity.IdentityError('account_session_mismatch', '当前连接未登录此账号，请先恢复对应账号');
         }
         hit.rec.sessions = hit.rec.sessions.filter(x => x !== hit.session);
         // 关键边界：撤销 token 后还要立刻把当前连接切成新的匿名身份，

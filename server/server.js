@@ -1339,6 +1339,13 @@ function handle(ws, s, m) {
       break;
     }
     case 'hello': {
+      // 每条 WebSocket 连接只允许建立一次身份。重复 hello 会绕过 account_login
+      // 的房间边界校验，并可能让房间仍保留旧成员键、当前会话却切到另一 UID。
+      if (s.identityReadyDone) {
+        ws.send(JSON.stringify({ t: 'account_error', code: 'identity_already_initialized',
+          msg: '当前连接已完成身份认证，请重新连接后再认证' }));
+        break;
+      }
       // 已注册账号优先于游客身份：服务端只信任短期可撤销的 session token，
       // 不接受客户端自报 uid/昵称来换取账户资产或游戏身份。
       const accountToken = String(m.accountToken || '').trim();
