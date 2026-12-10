@@ -27,7 +27,7 @@
     <dimen name="kai_header_icon">32dp</dimen>
     <dimen name="kai_avatar_top">36dp</dimen>
     <dimen name="kai_search_height">42dp</dimen>
-    <dimen name="kai_channel_height">40dp</dimen>
+    <dimen name="kai_channel_height">48dp</dimen>
     <dimen name="kai_bottom_nav">56dp</dimen>
     <dimen name="kai_content_bottom">76dp</dimen>
     <dimen name="kai_list_gap">4dp</dimen>

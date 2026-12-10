@@ -459,35 +459,38 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/bg_glass_card"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingTop="15dp"
             android:paddingBottom="15dp">
+            <ImageView android:layout_width="44dp" android:layout_height="44dp"
+                android:layout_marginBottom="8dp" android:background="@drawable/bg_icon_circle"
+                android:contentDescription="@null" android:padding="10dp"
+                android:src="@drawable/ic_empty_voice_room" android:tint="@color/brand_cyan" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="暂时没有正在开局的房间"
-                android:textColor="@color/txt2"
-                android:textSize="12sp"
+                android:text="暂时没有可加入的房间"
+                android:textColor="@color/txt"
+                android:textSize="16sp"
                 android:textStyle="bold" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="房间开起来后，会从服务端实时出现在这里"
+                android:text="创建一间，等朋友来开麦"
                 android:textColor="@color/faint"
                 android:textSize="@dimen/kai_micro_size" />
             <TextView
                 android:id="@+id/btnHomeCreate"
-                android:layout_width="132dp"
-                android:layout_height="34dp"
+                android:layout_width="148dp"
+                android:layout_height="@dimen/kai_touch_min"
                 android:layout_marginTop="9dp"
                 android:background="@drawable/dm_green_btn"
                 android:gravity="center"
-                android:text="创建真实房间"
+                android:text="创建房间"
                 android:textColor="#04231A"
-                android:textSize="11sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
