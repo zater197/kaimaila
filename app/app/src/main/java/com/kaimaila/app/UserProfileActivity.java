@@ -29,6 +29,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     private String name = "玩家";
     private String avatar = "";
     private JSONObject latest;
+    private boolean waitingProfileEditor;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -74,6 +75,37 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         Avatar.apply((TextView) findViewById(R.id.profileAvatar), name, avatar);
     }
 
+    private void openProfileEditor() {
+        if (!Net.get().isOpen()) {
+            toast("服务器未连接，暂时无法读取资料");
+            return;
+        }
+        if (waitingProfileEditor) return;
+        waitingProfileEditor = true;
+        JSONObject request = new JSONObject();
+        try { request.put("t", "profile_get"); }
+        catch (Exception ignored) { waitingProfileEditor = false; return; }
+        if (!Net.get().send(request)) {
+            waitingProfileEditor = false;
+            toast("资料读取请求未送达");
+        }
+    }
+
+    private void openProfileSetup(JSONObject profile) {
+        Intent intent = new Intent(this, ProfileSetupActivity.class);
+        intent.putExtra("edit", true);
+        if (profile != null) {
+            intent.putExtra("name", profile.optString("name", name));
+            intent.putExtra("avatar", profile.optString("avatar", avatar));
+            intent.putExtra("gender", profile.optString("gender", ""));
+            intent.putExtra("birthDate", profile.optString("birthDate", ""));
+            intent.putExtra("bio", profile.optString("bio", ""));
+            JSONArray tags = profile.optJSONArray("tags");
+            intent.putExtra("tags", tags == null ? "[]" : tags.toString());
+            intent.putExtra("profileStyle", profile.optString("profileStyle", "aurora"));
+        }
+        startActivity(intent);
+    }
     private void requestProfile() {
         if (!Net.get().isOpen()) {
             toast("服务器未连接");
@@ -111,21 +143,31 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
         TextView follow = findViewById(R.id.profileFollow);
         TextView message = findViewById(R.id.profileMessage);
         TextView block = findViewById(R.id.profileBlock);
+        View relationCard = findViewById(R.id.profileRelationCard);
         if (self) {
-            follow.setText("这是我的资料"); follow.setEnabled(false);
+            follow.setVisibility(View.GONE);
             message.setText("编辑资料");
-            message.setOnClickListener(v -> finish());
+            message.setOnClickListener(v -> openProfileEditor());
+            LinearLayout.LayoutParams messageParams = (LinearLayout.LayoutParams) message.getLayoutParams();
+            messageParams.leftMargin = 0;
+            message.setLayoutParams(messageParams);
             block.setVisibility(View.GONE);
+            relationCard.setVisibility(View.GONE);
         } else {
+            follow.setVisibility(View.VISIBLE);
             follow.setEnabled(!"blocked_by".equals(state));
             follow.setText(followLabel(state));
             message.setEnabled(rel == null || rel.optBoolean("canMessage", true));
             message.setText(message.isEnabled() ? "私聊" : "暂不可私聊");
+            LinearLayout.LayoutParams messageParams = (LinearLayout.LayoutParams) message.getLayoutParams();
+            messageParams.leftMargin = dp(10);
+            message.setLayoutParams(messageParams);
             block.setVisibility(View.VISIBLE);
             block.setText("blocked".equals(state) ? "解除拉黑" : "拉黑 / 举报");
+            relationCard.setVisibility(View.VISIBLE);
         }
         ((TextView) findViewById(R.id.profileRelationBadge)).setText(self ? "本人" : relationLabel(state));
-        renderRelation(rel);
+        if (!self) renderRelation(rel);
         renderPlatform(p);
     }
 
@@ -487,6 +529,13 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
     }
 
     @Override public void onMessage(JSONObject m) {
+        if ("profile_ok".equals(m.optString("t")) && waitingProfileEditor) {
+            waitingProfileEditor = false;
+            JSONObject profile = m.optJSONObject("profile");
+            if (profile != null) openProfileSetup(profile);
+            else toast("资料读取失败");
+            return;
+        }
         String t = m.optString("t");
         if ("user_profile_ok".equals(t)
                 && (publicId.isEmpty() || publicId.equals(m.optString("publicId"))
