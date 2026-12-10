@@ -87,9 +87,6 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private View screenBar;
     private ScrollView dummyScroll;
 
-    // 标准九麦房用两排 5+4 的六列网格，避免第三排被房间公屏挤出屏幕。
-    // 同一映射交给 RelationStageView，关系连线仍落在真实麦位上。
-    private static final int[] NORMAL_NINE_SEAT_POSITIONS = {0, 1, 2, 3, 4, 5, 0, 6, 7, 8, 9, 0};
     private static final int MAX_SEATS = 17;
     private final String[] seatNames = new String[MAX_SEATS];
     private final String[] seatIds = new String[MAX_SEATS];
@@ -111,11 +108,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private String roomKind = "chat";
     private boolean spectator = false;         // 满员旁观者：只能打字不能语音
     private boolean seatedAtStart = false;     // 进房瞬间是否已上座（决定 ZEGO 首帧是否推流）
-    private GridView gridSeatsParty;           // 聚会房下方 4×4
+    private GridView gridSeatsParty;           // 标准房/聚会房主位下方网格
     private View partySeatArea, roomCenter, roomCompanionHint;
     private TextView txtCompanionProgress;
     private android.view.ViewGroup mainSeatSlot;
-    private View mainSeatView;                 // 聚会房顶部主位（1号座）
+    private View mainSeatView;                 // 标准房/聚会房顶部主位（1号座）
 
     private final ArrayList<JSONObject> roomChatRows = new ArrayList<>();
     private final ArrayList<String> roomActivityLines = new ArrayList<>();
@@ -280,7 +277,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         applyRoomLayout();
 
         // 座位网格
-        gridSeats.setAdapter(new SeatAdapter(0));
+        gridSeats.setAdapter(new SeatAdapter(0, false));
         gridSeats.setOnItemClickListener((p, v, pos, id) -> {
             int seat = normalSeatNumberAt(pos);
             if (seat > 0) onSeatTouch(seat);
@@ -290,8 +287,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             if (seat > 0) showSeatManage(seat);
             return true;
         });
-        if ("party".equals(roomKind)) {
-            gridSeatsParty.setAdapter(new SeatAdapter(1)); // 下方 4×4 渲染 2~17 号座
+        if (usesRaisedHostLayout()) {
+            gridSeatsParty.setAdapter(new SeatAdapter(1, usesCompactNineSeatStage()));
             gridSeatsParty.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 2));
             gridSeatsParty.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 2));
         }
@@ -473,47 +470,51 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         if (roomMoodSub != null) roomMoodSub.setText(sub);
     }
 
-    /** 按房型切换座位布局：陪伴房 2 座、聚会房 1+4×4、其他 3×3 */
-    private boolean usesCompactNineSeatLayout() {
+    /** 九座标准房主位居中，下方两排各四座；陪伴房保留双座网格。 */
+    private boolean usesCompactNineSeatStage() {
         return seatLimit == 9 && !"companion".equals(roomKind) && !"party".equals(roomKind);
+    }
+
+    private boolean usesRaisedHostLayout() {
+        return "party".equals(roomKind) || usesCompactNineSeatStage();
     }
 
     private int normalSeatNumberAt(int position) {
         if (position < 0) return 0;
-        if (usesCompactNineSeatLayout()) {
-            return position < NORMAL_NINE_SEAT_POSITIONS.length
-                    ? NORMAL_NINE_SEAT_POSITIONS[position] : 0;
-        }
         return position < seatLimit ? position + 1 : 0;
     }
 
     private void applyRoomLayout() {
-        if ("party".equals(roomKind)) {
+        if (usesRaisedHostLayout()) {
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.VISIBLE);
-            // 顶部主位：复用 item_voice_seat 渲染 1 号座
+            boolean compactNineSeatStage = usesCompactNineSeatStage();
+            if (mainSeatSlot != null) {
+                ViewGroup.LayoutParams slotParams = mainSeatSlot.getLayoutParams();
+                slotParams.width = dp(compactNineSeatStage ? 136 : 72);
+                slotParams.height = dp(compactNineSeatStage ? 72 : 100);
+                mainSeatSlot.setLayoutParams(slotParams);
+            }
+            // 九座房使用紧凑主位；聚会房保留原有大主位和 4×4 座位。
             if (mainSeatSlot != null && mainSeatView == null) {
-                mainSeatView = getLayoutInflater().inflate(R.layout.item_voice_seat, mainSeatSlot, false);
+                int seatLayout = compactNineSeatStage
+                        ? R.layout.item_voice_seat_compact : R.layout.item_voice_seat;
+                mainSeatView = getLayoutInflater().inflate(seatLayout, mainSeatSlot, false);
                 mainSeatSlot.addView(mainSeatView);
                 mainSeatSlot.setOnClickListener(v -> onSeatTouch(1));
                 mainSeatSlot.setOnLongClickListener(v -> showSeatManage(1));
                 TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
-                avatar.setOnClickListener(v -> {
-                    showSeatMenu(1);
-                });
+                avatar.setOnClickListener(v -> showSeatMenu(1));
             }
+            if (gridSeatsParty != null) gridSeatsParty.setNumColumns(4);
         } else {
             partySeatArea.setVisibility(View.GONE);
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.VISIBLE);
-            gridSeats.setNumColumns("companion".equals(roomKind) ? 2
-                    : usesCompactNineSeatLayout() ? 6 : 3);
-            if (relationStage != null) {
-                relationStage.setNormalSeatPositions(usesCompactNineSeatLayout()
-                        ? NORMAL_NINE_SEAT_POSITIONS : null);
-            }
+            gridSeats.setNumColumns("companion".equals(roomKind) ? 2 : 3);
+            if (relationStage != null) relationStage.setNormalSeatPositions(null);
             if (roomCompanionHint != null) {
                 roomCompanionHint.setVisibility("companion".equals(roomKind) ? View.VISIBLE : View.GONE);
             }
@@ -530,7 +531,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         }
     }
 
-    /** 刷新所有座位视图（默认网格 / 聚会房 4×4 / 聚会房顶部主位） */
+    /** 刷新所有麦位视图（普通网格 / 标准房1+4+4 / 聚会房17座） */
     private void refreshSeatViews() {
         if (gridSeats.getAdapter() != null) ((BaseAdapter) gridSeats.getAdapter()).notifyDataSetChanged();
         if (gridSeatsParty != null && gridSeatsParty.getAdapter() != null)
@@ -2589,7 +2590,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         return out.toString();
     }
 
-    /** 聚会房顶部主位：渲染 1 号座 */
+    /** 标准房/聚会房顶部主位：渲染 1 号座 */
     private void renderMainSeat() {
         if (mainSeatView == null) return;
         int idx = 0;
@@ -2635,14 +2636,17 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     // ------------------------------------------------------------ 座位适配器
     private class SeatAdapter extends BaseAdapter {
         private final int offset;
-        SeatAdapter(int offset) { this.offset = offset; }
+        private final boolean compact;
+        SeatAdapter(int offset, boolean compact) {
+            this.offset = offset;
+            this.compact = compact;
+        }
 
         private int seatNumberAt(int position) {
             return offset == 0 ? normalSeatNumberAt(position) : position + offset + 1;
         }
 
         @Override public int getCount() {
-            if (offset == 0 && usesCompactNineSeatLayout()) return NORMAL_NINE_SEAT_POSITIONS.length;
             return Math.max(0, seatLimit - offset);
         }
         @Override public Object getItem(int position) { return null; }
@@ -2652,7 +2656,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             int seatNumber = seatNumberAt(position);
             View v = convertView;
             if (v == null) v = LayoutInflater.from(RoomActivity.this)
-                    .inflate(R.layout.item_voice_seat, parent, false);
+                    .inflate(compact ? R.layout.item_voice_seat_compact : R.layout.item_voice_seat,
+                            parent, false);
             if (seatNumber <= 0) {
                 v.setVisibility(View.INVISIBLE);
                 v.setClickable(false);
