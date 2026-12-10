@@ -32,7 +32,7 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
     private int tab = 0;
     private LinearLayout list;
     private LinearLayout empty;
-    private TextView emptyText, summary, detail, hint;
+    private TextView emptyTitle, emptyText, emptyAction, summary, detail, hint;
     private final TextView[] tabs = new TextView[5];
 
     @Override protected void onCreate(Bundle state) {
@@ -43,7 +43,9 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
         tab = initialTab >= 0 && initialTab < KEYS.length ? initialTab : 0;
         list = findViewById(R.id.relationshipList);
         empty = findViewById(R.id.relationshipEmpty);
+        emptyTitle = findViewById(R.id.relationshipEmptyTitle);
         emptyText = findViewById(R.id.relationshipEmptyText);
+        emptyAction = findViewById(R.id.relationshipEmptyAction);
         summary = findViewById(R.id.relationshipSummary);
         detail = findViewById(R.id.relationshipSummaryDetail);
         hint = findViewById(R.id.relationshipListHint);
@@ -54,6 +56,7 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
         }
         findViewById(R.id.relationshipBack).setOnClickListener(v -> finish());
         findViewById(R.id.relationshipRefresh).setOnClickListener(v -> request());
+        emptyAction.setOnClickListener(v -> openRoomDiscovery());
         findViewById(R.id.relationshipWedding).setOnClickListener(v ->
                 startActivity(new Intent(this, WeddingActivity.class)));
         findViewById(R.id.relationshipGrowth).setOnClickListener(v ->
@@ -132,9 +135,20 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
         boolean has = rows != null && rows.length() > 0;
         empty.setVisibility(has ? View.GONE : View.VISIBLE);
         list.setVisibility(has ? View.VISIBLE : View.GONE);
-        emptyText.setText(tab == 3 ? "被拉黑的用户不会再出现在推荐、私聊和房间邀请中"
-                : tab == 4 ? "一起进入真实房间或完成一局游戏，这里会留下记录"
-                : "从资料页关注、私聊，或在房间里认识新朋友");
+        String[] emptyTitles = {"还没有好友", "还没有关注的人", "还没有粉丝", "黑名单为空", "还没有一起玩过的人"};
+        String[] emptyMessages = {
+                "互相关注后会成为好友，可以在这里直接私聊",
+                "在房间发现感兴趣的人，查看资料后再关注",
+                "多参与房间互动，让新朋友认识你",
+                "你拉黑的用户会显示在这里，可随时解除",
+                "和其他用户进入同一房间或完成一局后，这里会留下记录"
+        };
+        String[] emptyActions = {"去房间认识", "去房间发现", null, null, "去房间开麦"};
+        emptyTitle.setText(emptyTitles[tab]);
+        emptyText.setText(emptyMessages[tab]);
+        boolean showDiscovery = !has && emptyActions[tab] != null;
+        emptyAction.setVisibility(showDiscovery ? View.VISIBLE : View.GONE);
+        if (showDiscovery) emptyAction.setText(emptyActions[tab]);
         if (!has) return;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject user = rows.optJSONObject(i);
@@ -156,7 +170,7 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
             JSONObject b = bonds.optJSONObject(0);
             if (b != null) first = b.optString("typeName", "关系") + " · " + b.optString("targetName", "对方");
         }
-        summary.setText(bondCount == 0 ? "还没有关系资产" : "关系资产 " + bondCount + " 段" + (first.isEmpty() ? "" : " · " + first));
+        summary.setText(bondCount == 0 ? "还没有专属关系" : "专属关系 " + bondCount + " 段" + (first.isEmpty() ? "" : " · " + first));
         JSONObject family = s.optJSONObject("family");
         JSONObject mentor = s.optJSONObject("mentor");
         String familyText = family == null ? "未加入联盟" : family.optString("name", "联盟") + " " + family.optInt("memberCount", 0) + "人";
@@ -231,6 +245,13 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
         if (parent.getChildCount() > 0) lp.setMargins(0, dp(4), 0, 0);
         parent.addView(action, lp);
+    }
+
+    private void openRoomDiscovery() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra("tab", "rooms");
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
     }
 
     private void openProfile(JSONObject user) {
