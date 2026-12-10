@@ -57,6 +57,12 @@ class Client {
     bio: '晚上一起玩一局？', tags: ['狼人杀', '夜猫子', '不是服务端认可的标签'], profileStyle: 'ocean' });
   const setup = await c.wait(m => m.t === 'profile_ok');
   check('首次资料保存并进入青少年模式', !!setup && setup.profile.youthMode && !setup.profile.isAdult);
+  check('生日和精确年龄不从资料协议回传客户端', !!setup && !('birthDate' in setup.profile)
+    && !('age' in setup.profile) && setup.profile.birthDateSet && setup.profile.ageBand === 'youth');
+  c.send({ t: 'profile_get' });
+  const privateProfile = await c.wait(m => m.t === 'profile_ok');
+  check('资料读取只返回年龄分层，不回传生日明文', !!privateProfile && !('birthDate' in privateProfile.profile)
+    && privateProfile.profile.ageBand === 'youth');
   check('签名、预设标签和个人风格由服务端保存', !!setup && setup.profile.bio === '晚上一起玩一局？'
     && Array.isArray(setup.profile.tags) && setup.profile.tags.length === 2
     && setup.profile.profileStyle === 'ocean');

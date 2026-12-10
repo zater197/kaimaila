@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS km_profiles (
   user_id TEXT PRIMARY KEY REFERENCES km_users(user_id),
   display_name TEXT NOT NULL,
   avatar_ref TEXT NOT NULL DEFAULT '',
-  gender TEXT NOT NULL CHECK (gender IN ('male', 'female', 'secret')),
+  gender TEXT NOT NULL DEFAULT '' CHECK (gender IN ('', 'male', 'female', 'secret')),
   -- 生日属于受保护字段：生产库保存密文和密钥版本，不保存客户端可读明文。
   birth_date_ciphertext BYTEA NOT NULL,
   birth_date_key_version TEXT NOT NULL,
@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS km_profiles (
   gender_changed_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 旧版首登资料允许用户尚未选择性别；兼容已建立的表结构。
+ALTER TABLE km_profiles ALTER COLUMN gender SET DEFAULT '';
+ALTER TABLE km_profiles DROP CONSTRAINT IF EXISTS km_profiles_gender_check;
+ALTER TABLE km_profiles ADD CONSTRAINT km_profiles_gender_check
+  CHECK (gender IN ('', 'male', 'female', 'secret'));
 
 CREATE TABLE IF NOT EXISTS km_wallet_accounts (
   user_id TEXT PRIMARY KEY REFERENCES km_users(user_id),

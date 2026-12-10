@@ -25,6 +25,7 @@ try {
   const fakeReady = {
     available: true, local: false, transactional: true, outboxAtomic: true,
     accountLocks: true, uniqueIdempotency: true, applicationAtomicFlows: true,
+    privateProfileCryptoConfigured: true,
     hydrate() {}, flush() {}, transaction() {}, appendWalletLedger() {},
     insertOrder() {}, listWalletLedger() {}, loadState() {}, saveState() {},
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
@@ -38,7 +39,10 @@ try {
   assert.strictEqual(missing.ok, false);
   assert.ok(missing.missingFlags.includes('outboxAtomic'));
   assert.ok(missing.missingFlags.includes('applicationAtomicFlows'));
-  console.log('结果: 8/8');
+  const missingPrivateCrypto = Contract.inspect({ ...fakeReady, privateProfileCryptoConfigured: false });
+  assert.strictEqual(missingPrivateCrypto.ok, false);
+  assert.ok(missingPrivateCrypto.missingFlags.includes('privateProfileCryptoConfigured'));
+  console.log('结果: 9/9');
 } finally {
   if (previous == null) delete process.env.KM_PRODUCTION;
   else process.env.KM_PRODUCTION = previous;

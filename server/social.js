@@ -184,8 +184,8 @@ function profileState(id) {
     tags: normalizeProfileTags(p.tags),
     profileStyle: normalizeProfileStyle(p.profileStyle),
     gender: String(p.gender || ''),
-    birthDate: b ? b.birthDate : '',
-    age: b ? b.age : null,
+    birthDateSet: !!b,
+    ageBand: !b ? 'unknown' : (b.age < 18 ? 'youth' : 'adult'),
     isAdult: !!b && b.age >= 18,
     youthMode: !!b && b.age < 18,
     profileComplete: !!(p.gender && b),
@@ -222,7 +222,7 @@ function applyProfileUpdate(s, message, options = {}) {
   const tags = hasTags ? normalizeProfileTags(message.tags) : normalizeProfileTags(p.tags);
   const profileStyle = hasProfileStyle ? normalizeProfileStyle(message.profileStyle) : normalizeProfileStyle(p.profileStyle);
   const gender = hasGender ? normalizeGender(message.gender) : current.gender;
-  const birth = hasBirth ? birthInfo(message.birthDate) : birthInfo(current.birthDate);
+  const birth = hasBirth ? birthInfo(message.birthDate) : birthInfo(p.birthDate);
 
   if (setup && (!name || !gender || !birth)) return { ok: false, err: '首次资料需要昵称、性别和出生日期' };
   if (hasName && (!name || name.length > 16)) return { ok: false, err: '昵称需为 1～16 个字符' };

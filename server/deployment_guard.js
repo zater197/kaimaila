@@ -34,7 +34,7 @@ function check(options = {}) {
     adapter: adapter || 'unset',
     code: ready ? '' : 'production_persistence_unavailable',
     detail: ready
-      ? '生产持久化适配器已声明且满足事务/锁/幂等/outbox 能力契约'
+      ? '生产持久化适配器满足事务/锁/幂等/outbox 与隐私资料加密契约'
       : `生产持久化能力不足：缺少 ${[...contract.missingFlags, ...contract.missingMethods].join('、') || '有效适配器'}；生产必须先接入事务数据库与同事务 outbox`,
   };
 }

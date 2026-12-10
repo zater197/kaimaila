@@ -13,6 +13,8 @@ const REQUIRED_FLAGS = [
   'outboxAtomic',
   'accountLocks',
   'uniqueIdempotency',
+  // 生产用户资料中的生日必须进入经过配置的字段级加密边界。
+  'privateProfileCryptoConfigured',
   // 数据库有事务不等于业务已经使用事务；应用级流程完成前仍必须拒绝生产启动。
   'applicationAtomicFlows',
 ];

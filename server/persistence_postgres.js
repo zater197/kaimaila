@@ -27,6 +27,19 @@ function clone(value) {
   try { return JSON.parse(JSON.stringify(value == null ? null : value)); } catch (_) { return null; }
 }
 
+function parseBirthDateKey(value) {
+  if (Buffer.isBuffer(value)) {
+    if (value.length !== 32) throw new Error('profile birth-date key must be 32 bytes');
+    return Buffer.from(value);
+  }
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return null;
+  if (!/^[A-Fa-f0-9]{64}$/.test(raw)) {
+    throw new Error('KM_PROFILE_BIRTHDATE_KEY must be 64 hexadecimal characters');
+  }
+  return Buffer.from(raw, 'hex');
+}
+
 function familyStateForExpectedDay(current, expected) {
   if (!current || !expected || !expected.day || current.day === expected.day) return current;
   if (Number(current.coins || 0) !== Number(expected.coins || 0)
@@ -89,6 +102,7 @@ function unavailable(reason) {
     atomicAssetBuy: reject,
     atomicExchange: reject,
     atomicProfileUpdate: reject,
+    privateProfileCryptoConfigured: false,
     atomicActivityReward: reject,
     atomicDailyReward: reject,
     atomicCompanionReward: reject,
@@ -147,6 +161,12 @@ function applyState(target, raw) {
 function publicState(snapshot) {
   const out = clone(snapshot);
   if (!out || typeof out !== 'object') return {};
+  // 出生日期只允许进入加密资料表；JSON 投影和所有一般状态快照都剥离明文。
+  if (out.users && typeof out.users === 'object') {
+    for (const user of Object.values(out.users)) {
+      if (user && typeof user === 'object') delete user.birthDate;
+    }
+  }
   // 这些是规范化账务表的投影，不能靠 JSON 状态投影成为第二个余额来源。
   if (out.platform && typeof out.platform === 'object') {
     delete out.platform.walletBuckets;
@@ -163,6 +183,48 @@ function create(pool, options = {}) {
   }
   const pending = new Set();
   const failures = [];
+  const birthDateKeyVersion = text(options.birthDateKeyVersion || process.env.KM_PROFILE_BIRTHDATE_KEY_VERSION || 'v1', 32) || 'v1';
+  const birthDateKeys = new Map();
+  const suppliedKeyRing = options.birthDateKeys && typeof options.birthDateKeys === 'object'
+    ? options.birthDateKeys : (() => {
+      const raw = String(options.birthDateKeysJson || process.env.KM_PROFILE_BIRTHDATE_KEYS_JSON || '').trim();
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('KM_PROFILE_BIRTHDATE_KEYS_JSON must be a version-to-key object');
+      }
+      return parsed;
+    })();
+  for (const [version, value] of Object.entries(suppliedKeyRing)) {
+    const key = parseBirthDateKey(value);
+    if (key) birthDateKeys.set(text(version, 32), key);
+  }
+  const currentBirthDateKey = parseBirthDateKey(options.birthDateKey || process.env.KM_PROFILE_BIRTHDATE_KEY);
+  if (currentBirthDateKey) birthDateKeys.set(birthDateKeyVersion, currentBirthDateKey);
+  const birthDateKey = birthDateKeys.get(birthDateKeyVersion) || null;
+  function encryptBirthDate(value, uid) {
+    if (!birthDateKey) throw new Error('profile birth-date encryption key is not configured');
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', birthDateKey, iv);
+    cipher.setAAD(Buffer.from(`km_profiles:${String(uid)}:birth_date:${birthDateKeyVersion}`, 'utf8'));
+    const encrypted = Buffer.concat([cipher.update(String(value == null ? '' : value), 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
+  }
+  function decryptBirthDate(value, version, uid) {
+    const key = birthDateKeys.get(String(version || ''));
+    if (!key) {
+      throw new Error('profile birth-date decryption key is unavailable');
+    }
+    const packed = Buffer.isBuffer(value) ? value : Buffer.from(value || []);
+    if (packed.length < 28) throw new Error('encrypted profile birth date is invalid');
+    const iv = packed.subarray(0, 12);
+    const tag = packed.subarray(12, 28);
+    const encrypted = packed.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(`km_profiles:${String(uid)}:birth_date:${String(version)}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  }
   const adapter = {
     available: options.available !== false,
     local: false,
@@ -172,6 +234,7 @@ function create(pool, options = {}) {
     accountLocks: true,
     uniqueIdempotency: true,
     applicationAtomicFlows: options.applicationAtomicFlows === true,
+    privateProfileCryptoConfigured: !!birthDateKey,
     adapterName: 'postgres',
   };
 
@@ -205,7 +268,7 @@ function create(pool, options = {}) {
       `SELECT payload
          FROM km_state_projections
         WHERE projection_key = $1`, ['app_state']);
-    return result.rows && result.rows[0] ? result.rows[0].payload : null;
+    return result.rows && result.rows[0] ? publicState(result.rows[0].payload) : null;
   }
 
   async function ping() {
@@ -225,8 +288,18 @@ function create(pool, options = {}) {
   }
 
   async function hydrate(store, walletHydrate) {
+    await migrateLegacyBirthDates();
     const state = await loadState();
     if (state) applyState(store.state, state);
+    const privateProfiles = await pool.query(
+      `SELECT user_id, birth_date_ciphertext, birth_date_key_version FROM km_profiles`);
+    for (const row of privateProfiles.rows || []) {
+      const uid = String(row.user_id || '');
+      if (!uid) continue;
+      if (!store.state.users || typeof store.state.users !== 'object') store.state.users = {};
+      if (!store.state.users[uid] || typeof store.state.users[uid] !== 'object') store.state.users[uid] = {};
+      store.state.users[uid].birthDate = decryptBirthDate(row.birth_date_ciphertext, row.birth_date_key_version, uid);
+    }
     const wallets = await pool.query(
       `SELECT user_id, diamonds, expirable_diamonds, free_gift_tickets,
               EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at
@@ -239,7 +312,8 @@ function create(pool, options = {}) {
         expireAt: Number(row.expire_at) || 0,
       });
     }
-    return { ok: true, local: false, adapter: 'postgres', hydrated: (wallets.rows || []).length };
+    return { ok: true, local: false, adapter: 'postgres', hydrated: (wallets.rows || []).length,
+      privateProfiles: (privateProfiles.rows || []).length };
   }
 
   async function upsertWallet(uid, wallet) {
@@ -574,7 +648,43 @@ function create(pool, options = {}) {
     await client.query(
       `UPDATE km_state_projections SET version = version + 1,
           payload = $1::jsonb, updated_at = now()
-        WHERE projection_key = 'app_state'`, [JSON.stringify(payload)]);
+        WHERE projection_key = 'app_state'`, [JSON.stringify(publicState(payload))]);
+  }
+
+  async function migrateLegacyBirthDates() {
+    return transaction(async client => {
+      const payload = await lockedAppProjection(client);
+      const users = payload.users && typeof payload.users === 'object' ? payload.users : {};
+      const entries = Object.entries(users).filter(([, user]) => user && typeof user === 'object'
+        && Object.prototype.hasOwnProperty.call(user, 'birthDate'));
+      if (!entries.length) return 0;
+      if (!birthDateKey) throw new Error('legacy profile data requires KM_PROFILE_BIRTHDATE_KEY before startup');
+      for (const [uid, user] of entries) {
+        const birthDate = String(user.birthDate == null ? '' : user.birthDate);
+        if (birthDate && !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+          throw new Error('legacy profile birth date cannot be migrated safely');
+        }
+        const existing = await client.query(
+          `SELECT user_id FROM km_profiles WHERE user_id = $1 FOR UPDATE`, [uid]);
+        if (!existing.rows || !existing.rows[0]) {
+          const identity = await client.query(`SELECT public_id FROM km_users WHERE user_id = $1`, [uid]);
+          if (!identity.rows || !identity.rows[0]) {
+            throw new Error('legacy profile migration requires an existing server identity');
+          }
+          const gender = ['male', 'female', 'secret'].includes(String(user.gender || '')) ? String(user.gender) : '';
+          await client.query(
+            `INSERT INTO km_profiles
+               (user_id, display_name, avatar_ref, gender, birth_date_ciphertext,
+                birth_date_key_version, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, now())`,
+            [uid, String(user.name || '玩家').slice(0, 16), String(user.avatar || ''), gender,
+              encryptBirthDate(birthDate, uid), birthDateKeyVersion]);
+        }
+        delete user.birthDate;
+      }
+      await saveLockedAppProjection(client, payload);
+      return entries.length;
+    });
   }
 
   async function lockedWallet(client, uid) {
@@ -1386,6 +1496,20 @@ function create(pool, options = {}) {
       const nextWallet = { ...wallet, diamonds: nextDiamonds,
         expirable_diamonds: nextExpirable, expire_at: nextExpirable > 0 ? current.expireAt : 0 };
       Object.assign(user, patch);
+      await client.query(
+        `INSERT INTO km_profiles
+           (user_id, display_name, avatar_ref, gender, birth_date_ciphertext,
+            birth_date_key_version, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (user_id) DO UPDATE SET
+           display_name = EXCLUDED.display_name,
+           avatar_ref = EXCLUDED.avatar_ref,
+           gender = EXCLUDED.gender,
+           birth_date_ciphertext = EXCLUDED.birth_date_ciphertext,
+           birth_date_key_version = EXCLUDED.birth_date_key_version,
+           profile_revision = km_profiles.profile_revision + 1,
+           updated_at = now()`,
+        [uid, patch.name, patch.avatar || '', patch.gender || '', encryptBirthDate(patch.birthDate, uid), birthDateKeyVersion]);
       await saveWallet(client, uid, nextWallet);
       if (genderCost > 0) {
         await insertLedger(client, uid, 'wallet', -genderCost, 'gender_change', `profile:${uid}:${requestKey}`,
@@ -4115,6 +4239,9 @@ function fromEnv(env = process.env) {
   return create(pool, {
     available: env.KM_PG_SCHEMA_READY === '1',
     applicationAtomicFlows: env.KM_PG_APPLICATION_ATOMIC_FLOWS === '1',
+    birthDateKey: env.KM_PROFILE_BIRTHDATE_KEY,
+    birthDateKeyVersion: env.KM_PROFILE_BIRTHDATE_KEY_VERSION || 'v1',
+    birthDateKeysJson: env.KM_PROFILE_BIRTHDATE_KEYS_JSON,
   });
 }
 

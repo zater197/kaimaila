@@ -79,6 +79,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 清除旧版本曾缓存的生日明文；年龄分层状态仍以服务端返回为准。
+        getSharedPreferences("kaimaila", MODE_PRIVATE).edit().remove("birthDate").apply();
         setContentView(R.layout.activity_main);
         EdgeToEdgeHelper.apply(this);
         fx = new FxOverlay(this);
@@ -1415,7 +1417,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             it.putExtra("name", profile.optString("name", myName));
             it.putExtra("avatar", profile.optString("avatar", myAvatar));
             it.putExtra("gender", profile.optString("gender", ""));
-            it.putExtra("birthDate", profile.optString("birthDate", ""));
+            it.putExtra("birthDateSet", profile.optBoolean("birthDateSet", false));
             it.putExtra("bio", profile.optString("bio", ""));
             it.putExtra("tags", profile.optJSONArray("tags") == null ? "[]" : profile.optJSONArray("tags").toString());
             it.putExtra("profileStyle", profile.optString("profileStyle", "aurora"));
@@ -1424,7 +1426,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             it.putExtra("name", myName);
             it.putExtra("avatar", myAvatar);
             it.putExtra("gender", sp.getString("gender", ""));
-            it.putExtra("birthDate", sp.getString("birthDate", ""));
+            it.putExtra("birthDateSet", sp.getBoolean("profileComplete", false));
             it.putExtra("bio", sp.getString("bio", ""));
             it.putExtra("tags", sp.getString("tags", "[]"));
             it.putExtra("profileStyle", sp.getString("profileStyle", "aurora"));
@@ -1437,7 +1439,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
         boolean youth = profile.optBoolean("youthMode", false);
         getSharedPreferences("kaimaila", MODE_PRIVATE).edit()
                 .putString("gender", profile.optString("gender", ""))
-                .putString("birthDate", profile.optString("birthDate", ""))
+                .remove("birthDate")
                 .putString("bio", profile.optString("bio", ""))
                 .putString("tags", profile.optJSONArray("tags") == null ? "[]" : profile.optJSONArray("tags").toString())
                 .putString("profileStyle", profile.optString("profileStyle", "aurora"))

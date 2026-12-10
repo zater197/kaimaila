@@ -98,7 +98,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             intent.putExtra("name", profile.optString("name", name));
             intent.putExtra("avatar", profile.optString("avatar", avatar));
             intent.putExtra("gender", profile.optString("gender", ""));
-            intent.putExtra("birthDate", profile.optString("birthDate", ""));
+            intent.putExtra("birthDateSet", profile.optBoolean("birthDateSet", false));
             intent.putExtra("bio", profile.optString("bio", ""));
             JSONArray tags = profile.optJSONArray("tags");
             intent.putExtra("tags", tags == null ? "[]" : tags.toString());

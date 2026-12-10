@@ -41,6 +41,8 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
     private TextView moreToggle;
     private String selectedAvatar = "";
     private String birthDate = "";
+    private boolean birthDateSet;
+    private boolean birthDateSelected;
     private String profileStyle = "aurora";
     private final ArrayList<String> selectedTags = new ArrayList<>();
     private boolean editMode;
@@ -117,8 +119,10 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
         if ("male".equals(gender)) genderGroup.check(R.id.profileGenderMale);
         else if ("female".equals(gender)) genderGroup.check(R.id.profileGenderFemale);
         else if ("secret".equals(gender)) genderGroup.check(R.id.profileGenderSecret);
-        birthDate = getIntent().getStringExtra("birthDate");
-        if (birthDate == null) birthDate = "";
+        // 服务端不再把生日明文回传给客户端；编辑其他资料不要求重新填写生日。
+        birthDate = "";
+        birthDateSet = getIntent().getBooleanExtra("birthDateSet", false);
+        birthDateSelected = false;
         if (bioInput != null) bioInput.setText(getIntent().getStringExtra("bio"));
         selectedTags.clear();
         String rawTags = getIntent().getStringExtra("tags");
@@ -201,6 +205,7 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
         }
         DatePickerDialog dialog = new DatePickerDialog(this, (view, year, month, day) -> {
             birthDate = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, month + 1, day);
+            birthDateSelected = true;
             renderBirth();
         }, initial.get(Calendar.YEAR), initial.get(Calendar.MONTH), initial.get(Calendar.DAY_OF_MONTH));
         dialog.getDatePicker().setMinDate(Calendar.getInstance().getTimeInMillis() - 126L * 365 * 24 * 3600 * 1000);
@@ -210,7 +215,7 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
 
     private void renderBirth() {
         if (birthDate.isEmpty()) {
-            birthButton.setText("请选择出生日期");
+            birthButton.setText(editMode && birthDateSet ? "生日已设置 · 点击修改" : "请选择出生日期");
             ageHint.setText("生日仅用于年龄分层，不会公开展示。");
             return;
         }
@@ -253,14 +258,16 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
                 : checked == R.id.profileGenderFemale ? "female"
                 : checked == R.id.profileGenderSecret ? "secret" : "";
         if (gender.isEmpty()) { status.setText("请选择性别"); return; }
-        if (birthDate.isEmpty() || calculateAge(birthDate) < 0) { status.setText("请选择有效的出生日期"); return; }
+        if ((!editMode && birthDate.isEmpty()) || (!birthDate.isEmpty() && calculateAge(birthDate) < 0)) {
+            status.setText("请选择有效的出生日期"); return;
+        }
         try {
             JSONObject req = new JSONObject();
             req.put("t", "profile_update");
             req.put("clientOrderId", java.util.UUID.randomUUID().toString());
             req.put("name", name);
             req.put("gender", gender);
-            req.put("birthDate", birthDate);
+            if (birthDateSelected && !birthDate.isEmpty()) req.put("birthDate", birthDate);
             req.put("bio", bioInput == null ? "" : bioInput.getText().toString().trim());
             req.put("tags", new JSONArray(selectedTags));
             req.put("profileStyle", profileStyle);
@@ -313,7 +320,7 @@ public final class ProfileSetupActivity extends AppCompatActivity implements Net
                 .putString("name", name)
                 .putString("avatar", avatar)
                 .putString("gender", p.optString("gender", ""))
-                .putString("birthDate", p.optString("birthDate", ""))
+                .remove("birthDate")
                 .putString("bio", p.optString("bio", ""))
                 .putString("tags", p.optJSONArray("tags") == null ? "[]" : p.optJSONArray("tags").toString())
                 .putString("profileStyle", p.optString("profileStyle", "aurora"))
