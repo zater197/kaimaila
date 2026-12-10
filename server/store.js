@@ -327,7 +327,9 @@ function unfollow(from, to) {
 }
 
 function isFollowing(from, to) {
-  const arr = state.follows[String(from)];
+  const actor = String(from || '');
+  if (actor.startsWith('bot_')) return false;
+  const arr = state.follows[actor];
   return !!arr && arr.includes(String(to));
 }
 
@@ -337,7 +339,7 @@ function followersOf(id) {
   const target = String(id);
   const out = [];
   for (const [k, arr] of Object.entries(state.follows)) {
-    if (Array.isArray(arr) && arr.includes(target)) out.push(k);
+    if (!String(k).startsWith('bot_') && Array.isArray(arr) && arr.includes(target)) out.push(k);
   }
   return out;
 }

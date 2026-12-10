@@ -1,7 +1,7 @@
 /*
  * 社交模块：在线用户、私聊、关注、朋友圈动态。
  * 用户资料/头像/关注关系/动态落盘到 store.js，重启服务不丢。
- * 机器人通过传入的 bots 实例接入：出现在用户列表、收私信、点赞/评论、主动关注新人。
+ * AI 陪伴账号须显式启用、清晰标识，只响应用户主动发起的私聊。
  */
 'use strict';
 
@@ -339,12 +339,14 @@ function momentHidden(m) {
 }
 
 function momentView(m, viewerId) {
+  const realLikes = [...(m.likes || [])].filter(id => !String(id).startsWith('bot_'));
   return {
     id: m.id, fromPublicId: publicActorId(m.from),
     name: m.name, avatar: avatarOf(m.from),
     text: publicMomentText(m.text), time: m.time,
-    likes: m.likes.size, liked: m.likes.has(viewerId),
-    comments: (m.comments || []).filter(c => !momentBlocked(viewerId, c.from)).map(c => ({
+    likes: realLikes.length, liked: realLikes.includes(viewerId),
+    comments: (m.comments || []).filter(c => !String(c.from || '').startsWith('bot_')
+      && !momentBlocked(viewerId, c.from)).map(c => ({
       fromPublicId: publicActorId(c.from),
       name: c.name || c.from, text: publicMomentText(c.text),
       avatar: avatarOf(c.from),
@@ -354,13 +356,14 @@ function momentView(m, viewerId) {
 
 function momentListFor(viewerId) {
   return [...allMoments()].reverse()
-    .filter(m => !momentHidden(m) && !momentBlocked(viewerId, m.from))
+    .filter(m => !String(m.from || '').startsWith('bot_')
+      && !momentHidden(m) && !momentBlocked(viewerId, m.from))
     .map(m => momentView(m, viewerId));
 }
 
 function findMoment(id) { return allMoments().find(x => x.id === String(id)); }
 
-/** 新增动态（真人或机器人都走这里） */
+/** 新增用户动态。 */
 function addMoment(from, name, text) {
   const checked = ContentPolicy.evaluate(text);
   if (checked.action !== 'allow') return null;
@@ -480,7 +483,7 @@ function publicUser(id, viewerId, sessions, bots) {
     publicId: publicActorId(id),
     name: String((bot && bot.name) || (session && session.name) || profile.name || '玩家'),
     automated: !!bot,
-    accountLabel: bot ? 'AI陪玩' : '',
+    accountLabel: bot ? 'AI陪伴' : '',
     avatar: avatarOf(id), online: !!(session && session.ws && session.ws.readyState === 1),
     following: store.isFollowing(viewerId, id),
     fans: store.followersOf(id).length,

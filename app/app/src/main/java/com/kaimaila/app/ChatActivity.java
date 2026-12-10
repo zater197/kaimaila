@@ -45,7 +45,7 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
         Avatar.apply((TextView) findViewById(R.id.chatProfileAvatar), peerName, peerAvatar);
         boolean isBot = peerId != null && peerId.startsWith("bot_");
         ((TextView) findViewById(R.id.chatSub)).setText(isBot
-                ? "AI 陪玩 · 在线秒回" : "私信 · 仅两人可见");
+                ? "AI陪伴 · 自动回复" : "私信 · 仅两人可见");
         findViewById(R.id.chatSafety).setOnClickListener(v -> showSafetyMenu());
         findViewById(R.id.chatProfileAvatar).setOnClickListener(v -> openProfile());
         findViewById(R.id.chatTitle).setOnClickListener(v -> openProfile());

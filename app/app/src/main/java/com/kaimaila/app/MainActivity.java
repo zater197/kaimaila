@@ -1218,7 +1218,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 }
                 case "follow": {
-                    // 机器人主动关注：落到消息列表，真人关注再额外弹提示
+                    // 关注事件落到消息列表；AI 陪伴不会自动产生关注事件
                     String fid = m.optString("fromPublicId", m.optString("from"));
                     String fname = m.optString("fromName", "玩家");
                     JSONObject c = convMap.get(fid);
@@ -2000,7 +2000,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             boolean bot = u.optBoolean("bot", false);
             String publicId = u.optString("publicId", "");
             ((TextView) v.findViewById(R.id.pInfo)).setText(bot
-                    ? u.optString("tag", "AI 陪玩") + " · 在线"
+                    ? u.optString("accountLabel", "AI陪伴") + " · " + u.optString("tag", "陪伴")
                     : (publicId.isEmpty() ? "在线 · 点击查看资料"
                     : "开麦号 " + publicId + " · 在线"));
             v.findViewById(R.id.pAction).setVisibility(showAction ? View.VISIBLE : View.GONE);

@@ -85,8 +85,8 @@ class Client {
   const c = new Client();
   await c.open('AI测试真人');
 
-  // 清空上线打招呼等存量消息，确保下面等到的是私聊回复
-  await sleep(2500);
+  // 确保下面等待的是用户主动发起后的 AI 回复
+  await sleep(500);
   c.q.length = 0;
 
   // 给陪玩机器人发私聊（bot_nuan 小柔）
@@ -107,7 +107,7 @@ class Client {
   c.send({ t: 'user_profile', publicId: 'bot_nuan' });
   const botProfile = await c.wait(m => m.t === 'user_profile_ok' && m.publicId === 'bot_nuan', 6000);
   check('机器人公开资料明确标记自动化账号', !!botProfile && botProfile.user.automated === true
-    && botProfile.user.accountLabel === 'AI陪玩');
+    && botProfile.user.accountLabel === 'AI陪伴');
   check('机器人公开资料仍不下发内部 UID', !!botProfile && !Object.prototype.hasOwnProperty.call(botProfile.user, 'id'));
 
   c.close();

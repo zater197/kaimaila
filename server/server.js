@@ -670,21 +670,15 @@ function broadcastProfileEverywhere(uid, name, avatar) {
 // 狼人杀引擎结算后需要刷新房间列表状态
 WerewolfGame.setRoomListBroadcaster(broadcastRoomList);
 
-// 社交陪玩机器人：常驻在线、关注/招呼新人、给朋友圈点赞留言、私信拟人回复。
-// SOCIAL_BOTS=0 可关闭，方便做确定性单测。
+// AI 陪伴账号显式启用（SOCIAL_BOTS=1）；不自动生成关注、私信、点赞、评论或动态。
 const socialBots = new SocialBots({
-  sessions,
-  enabled: process.env.SOCIAL_BOTS !== '0',
-  sendAll,
+
+  enabled: process.env.SOCIAL_BOTS === '1',
   sendToUser(id, obj) {
     for (const ss of sessions.values()) {
       if (ss.id === id && ss.ws.readyState === WebSocket.OPEN) ss.ws.send(JSON.stringify(obj));
     }
   },
-  momentListFor: Social.momentListFor,
-  addMoment: Social.addMoment,
-  setLike: Social.setLike,
-  addComment: Social.addComment,
 });
 socialBots.start();
 
@@ -1490,7 +1484,7 @@ function handle(ws, s, m) {
         // 长期凭证只在首次签发/卸载恢复时回传；正常重连只使用客户端本地凭证。
         deviceToken: rotateDeviceToken,
         avatar: profile.avatar || '', profile: Social.profileState(s.id), rooms: newList() }));
-      // 新人上线：机器人主动关注并打招呼（每个连接只触发一次）
+      // 兼容协议钩子；AI 陪伴不会向新用户主动关注或私信。
       socialBots.onConnect(s);
       // 补投离线期间积攒的私聊，避免对方离线时消息凭空消失
       if (Social && typeof Social.flushOffline === 'function') Social.flushOffline(s.id, ws);

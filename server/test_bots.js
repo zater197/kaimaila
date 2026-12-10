@@ -1,11 +1,20 @@
-/* 社交陪玩机器人端到端测试：主动关注 / 打招呼 / 朋友圈点赞留言 / 私信回复 / 自动发动态 */
+/* AI 陪伴账号策略：默认关闭、明确标记、无伪造社交互动，只答复主动私聊。 */
 'use strict';
 const { spawn } = require('child_process');
 const net = require('net');
+const path = require('path');
+const os = require('os');
 const WebSocket = require('ws');
 
 let PORT = 0;
 let srv = null;
+let pass = 0, fail = 0;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const check = (name, ok) => {
+  if (ok) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; console.log('  ✗ ' + name); }
+};
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
@@ -16,124 +25,177 @@ function freePort() {
     });
   });
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-let pass = 0, fail = 0;
-const check = (name, ok) => {
-  if (ok) { pass++; console.log('  ✓ ' + name); }
-  else { fail++; console.log('  ✗ ' + name); }
-};
+
+async function startServer(mode) {
+  PORT = await freePort();
+  const env = {
+    ...process.env,
+    PORT: String(PORT),
+    KM_CLOUD: '0',
+    KM_DATA_FILE: path.join(os.tmpdir(), 'kaimaila-ai-policy-' + process.pid + '-' + PORT + '.json'),
+  };
+  delete env.SOCIAL_BOTS;
+  if (mode === 'enabled') env.SOCIAL_BOTS = '1';
+  srv = spawn('node', ['server.js'], { cwd: __dirname, env, stdio: 'ignore' });
+  await sleep(800);
+}
+
+async function stopServer() {
+  if (!srv) return;
+  const current = srv;
+  srv = null;
+  if (current.exitCode !== null) return;
+  await new Promise(resolve => {
+    current.once('exit', resolve);
+    current.kill();
+    setTimeout(resolve, 1500);
+  });
+}
 
 class Client {
-  constructor() { this.q = []; this.waiters = []; this.id = null; this.publicId = null; }
+  constructor() { this.q = []; this.waiters = []; this.id = null; }
   async open(name) {
-    this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-    await new Promise((res, rej) => { this.ws.on('open', res); this.ws.on('error', rej); });
+    this.ws = new WebSocket('ws://127.0.0.1:' + PORT);
+    await new Promise((resolve, reject) => { this.ws.once('open', resolve); this.ws.once('error', reject); });
     this.ws.on('message', raw => {
-      const m = JSON.parse(raw.toString());
-      if (m.t === 'welcome' || m.t === 'hello_ok') { this.id = m.id; this.publicId = m.publicId; }
-      const i = this.waiters.findIndex(w => w.pred(m));
-      if (i >= 0) this.waiters.splice(i, 1)[0].res(m);
-      else this.q.push(m);
+      const message = JSON.parse(raw.toString());
+      if (message.t === 'hello_ok' || message.t === 'welcome') this.id = message.id;
+      const index = this.waiters.findIndex(waiter => waiter.pred(message));
+      if (index >= 0) this.waiters.splice(index, 1)[0].resolve(message);
+      else this.q.push(message);
     });
     this.send({ t: 'hello', name });
-    await this.wait(m => m.t === 'hello_ok');
+    await this.wait(message => message.t === 'hello_ok');
   }
-  send(o) { this.ws.send(JSON.stringify(o)); }
-  wait(pred, ms = 5000) {
-    const i = this.q.findIndex(pred);
-    if (i >= 0) return Promise.resolve(this.q.splice(i, 1)[0]);
-    return new Promise(res => {
-      const w = { pred, res };
-      this.waiters.push(w);
+  send(message) { this.ws.send(JSON.stringify(message)); }
+  wait(pred, timeout = 5000) {
+    const index = this.q.findIndex(pred);
+    if (index >= 0) return Promise.resolve(this.q.splice(index, 1)[0]);
+    return new Promise(resolve => {
+      const waiter = { pred, resolve };
+      this.waiters.push(waiter);
       setTimeout(() => {
-        const k = this.waiters.indexOf(w);
-        if (k >= 0) { this.waiters.splice(k, 1); res(null); }
-      }, ms);
+        const pending = this.waiters.indexOf(waiter);
+        if (pending >= 0) { this.waiters.splice(pending, 1); resolve(null); }
+      }, timeout);
     });
   }
-  /** 等待累计出现 count 条满足条件的消息（不消耗队列） */
-  async collect(pred, count, ms = 5000) {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      if (this.q.filter(pred).length >= count) return this.q.filter(pred);
-      await sleep(80);
-    }
-    return this.q.filter(pred);
+  close() { if (this.ws) this.ws.close(); }
+}
+
+function containsBotContact(messages) {
+  return messages.some(message =>
+    ['follow', 'dm'].includes(message.t) && String(message.fromPublicId || '').startsWith('bot_'));
+}
+
+function verifyStoredBotIsolation() {
+  process.env.KM_CLOUD = '0';
+  process.env.SOCIAL_BOTS = '0';
+  process.env.KM_DATA_FILE = path.join(os.tmpdir(), 'kaimaila-ai-policy-unit-' + process.pid + '.json');
+  const store = require('./store');
+  const Social = require('./social');
+  const oldFollows = store.state.follows;
+  const oldMoments = store.state.moments;
+  try {
+    store.state.follows = {
+      human_a: ['target', 'bot_nuan'],
+      bot_legacy: ['target'],
+      target: ['bot_legacy'],
+    };
+    check('历史 AI 关注不计入真人粉丝数',
+      store.followersOf('target').length === 1 && store.followersOf('target')[0] === 'human_a');
+    check('历史 AI 关注不能构成真人关系',
+      !store.isFollowing('bot_legacy', 'target') && !store.friendsOf('target').includes('bot_legacy'));
+
+    store.state.moments = [
+      { id: 'real_post', from: 'human_a', name: '真人', text: '真实动态', time: 1,
+        likes: new Set(['friend_b', 'bot_legacy']),
+        comments: [
+          { from: 'friend_b', name: '真人好友', text: '真实评论' },
+          { from: 'bot_legacy', name: '旧机器人', text: '旧机器人评论' },
+        ], moderation: null },
+      { id: 'bot_post', from: 'bot_legacy', name: '旧机器人', text: '旧机器人动态', time: 2,
+        likes: new Set(), comments: [], moderation: null },
+    ];
+    const moments = Social.momentListFor('friend_b');
+    const realPost = moments.find(moment => moment.id === 'real_post');
+    check('历史 AI 点赞和评论不进入真人互动数',
+      !!realPost && realPost.likes === 1 && realPost.comments.length === 1
+        && realPost.comments[0].name === '真人好友');
+    check('历史 AI 动态不会出现在真人动态流',
+      !moments.some(moment => moment.id === 'bot_post'));
+  } finally {
+    store.state.follows = oldFollows;
+    store.state.moments = oldMoments;
   }
-  close() { this.ws.close(); }
 }
 
 (async () => {
-  PORT = await freePort();
-  srv = spawn('node', ['server.js'], {
-    cwd: __dirname,
-    env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '1', BOT_MOMENT_INTERVAL_MS: '3000', KM_DATA_FILE: require('path').join(__dirname, 'data', 'test-' + PORT + '.json') },
-    stdio: 'ignore',
-  });
-  await sleep(700);
-  console.log('\n=== 机器人常驻在线 ===');
-  const a = new Client();
-  await a.open('机器人测试甲');
-  a.send({ t: 'user_list' });
-  const ul = await a.wait(m => m.t === 'user_list');
-  const bots = (ul && ul.users || []).filter(u => u.bot === true);
-  check('在线列表包含常驻机器人', bots.length >= 3);
-  check('机器人带身份标记与昵称', bots.every(b => b.id.startsWith('bot_') && b.name && b.tag));
+  verifyStoredBotIsolation();
+  console.log('\n=== 默认关闭 ===');
+  await startServer('default');
+  const newUser = new Client();
+  await newUser.open('默认策略验收');
+  newUser.send({ t: 'user_list' });
+  const defaultList = await newUser.wait(message => message.t === 'user_list');
+  check('未显式启用时列表不出现 AI 陪伴账号',
+    !!defaultList && !(defaultList.users || []).some(user => user.bot || user.automated));
+  newUser.send({ t: 'user_profile', publicId: 'bot_nuan' });
+  const disabledBotProfile = await newUser.wait(message => message.t === 'user_profile_ok'
+    && message.publicId === 'bot_nuan');
+  check('即使隐藏入口，已知 AI 身份也不会被误标为真人',
+    !!disabledBotProfile && disabledBotProfile.user.automated === true
+      && disabledBotProfile.user.accountLabel === 'AI陪伴');
+  await sleep(1100);
+  check('新用户上线不会收到 AI 关注或私信', !containsBotContact(newUser.q));
+  newUser.close();
+  await stopServer();
 
-  console.log('\n=== 新人入场：主动关注 + 打招呼 ===');
-  const follows = await a.collect(m => m.t === 'follow' && m.fromPublicId.startsWith('bot_') && m.targetPublicId, 2, 6000);
-  check('至少 2 个机器人主动关注新号', follows.length >= 2);
-  check('关注事件带机器人昵称', follows.every(f => !!f.fromName));
-  const hellos = await a.collect(m => m.t === 'dm' && m.fromPublicId.startsWith('bot_'), 2, 6000);
-  check('至少 2 条机器人私信打招呼', hellos.length >= 2);
-  check('打招呼内容非空且指向新人', hellos.every(h => h.text && h.text.length > 4));
-  a.send({ t: 'user_list' });
-  const ul2 = await a.wait(m => m.t === 'user_list');
-  const me = ul2 && ul2.users.find(u => u.publicId === a.publicId);
-  check('个人粉丝数反映机器人关注', me && me.fans >= 2);
+  console.log('\n=== 显式启用且透明 ===');
+  await startServer('enabled');
+  const user = new Client();
+  await user.open('AI策略验收');
+  user.send({ t: 'user_list' });
+  const list = await user.wait(message => message.t === 'user_list');
+  const bots = list ? (list.users || []).filter(entry => entry.bot === true) : [];
+  check('显式启用后提供 AI 陪伴入口', bots.length >= 3);
+  check('每个入口均标记 automated 与 AI陪伴',
+    bots.length >= 3 && bots.every(bot => bot.automated === true && bot.accountLabel === 'AI陪伴'));
 
-  console.log('\n=== 朋友圈：机器人点赞与评论 ===');
-  const postText = '今天开麦啦和机器人一起玩狼人杀，真热闹';
-  a.send({ t: 'moment_post', text: postText });
-  const liked = await a.wait(m => {
-    if (m.t !== 'moment_list') return false;
-    const mm = (m.moments || []).find(x => x.text === postText);
-    return mm && mm.likes >= 2 && (mm.comments || []).length >= 1;
-  }, 8000);
-  const mine = liked && liked.moments.find(x => x.text === postText);
-  check('真人动态被至少 2 个机器人点赞', !!mine && mine.likes >= 2);
-  check('真人动态收到机器人评论', !!mine && mine.comments.length >= 1);
-  check('评论携带机器人昵称', !!mine && !!mine.comments[0].name);
+  await sleep(1100);
+  check('新用户上线不会被 AI 主动关注或私信', !containsBotContact(user.q));
 
-  console.log('\n=== 私信机器人：拟人回复 ===');
-  a.send({ t: 'dm_send', to: 'bot_nuan', text: '有没有狼人杀局？' });
-  const reply = await a.wait(m => m.t === 'dm' && m.fromPublicId === 'bot_nuan' && /狼人|预言家|发言/.test(m.text), 5000);
-  check('机器人按关键词回复私聊', !!reply);
+  const postText = 'AI策略测试动态';
+  user.send({ t: 'moment_post', text: postText });
+  const momentList = await user.wait(message => message.t === 'moment_list'
+    && (message.moments || []).some(moment => moment.text === postText));
+  const ownMoment = momentList && momentList.moments.find(moment => moment.text === postText);
+  check('新动态互动数只由真实用户产生',
+    !!ownMoment && ownMoment.likes === 0 && ownMoment.comments.length === 0);
 
-  console.log('\n=== 主动关注机器人：回关与回应 ===');
-  a.send({ t: 'follow', to: 'bot_tang' });
-  const ok = await a.wait(m => m.t === 'follow_ok' && m.toPublicId === 'bot_tang');
-  check('关注请求有确认回包', !!ok && ok.name === '糖糖');
-  const back = await a.wait(m => m.t === 'follow' && m.fromPublicId === 'bot_tang', 5000);
-  check('机器人回关真人', !!back && back.targetPublicId);
+  user.send({ t: 'follow', to: 'bot_tang' });
+  const followOk = await user.wait(message => message.t === 'follow_ok' && message.toPublicId === 'bot_tang');
+  await sleep(600);
+  check('用户可主动关注 AI，但 AI 不伪造回关',
+    !!followOk && !user.q.some(message => message.t === 'follow'
+      && message.fromPublicId === 'bot_tang' && message.targetPublicId));
 
-  console.log('\n=== 机器人自动发动态 ===');
-  const botPost = await a.wait(m => {
-    if (m.t !== 'moment_list') return false;
-    return (m.moments || []).some(x => x.fromPublicId && x.fromPublicId.startsWith('bot_'));
-  }, 7000);
-  check('广场出现机器人自己发的动态', !!botPost);
+  user.send({ t: 'dm_send', to: 'bot_nuan', text: '狼人杀怎么玩？' });
+  const reply = await user.wait(message => message.t === 'dm' && message.fromPublicId === 'bot_nuan');
+  check('AI 只回应用户主动私聊且明确说明身份',
+    !!reply && reply.fromName.includes('AI陪伴') && reply.text.includes('我是 AI 陪伴账号，不是真人用户'));
 
-  console.log('\n=== 频控：不刷屏 ===');
-  for (let i = 0; i < 15; i++) a.send({ t: 'dm_send', to: 'bot_bei', text: '在吗' });
-  await sleep(3000);
-  const spam = a.q.filter(m => m.t === 'dm' && m.fromPublicId === 'bot_bei');
-  check('连续私信不会被机器人刷屏回复', spam.length <= 12);
-  const followAgain = a.q.filter(m => m.t === 'follow' && m.fromPublicId.startsWith('bot_') && m.targetPublicId);
-  check('同一新人不被重复打招呼式关注', followAgain.length <= 4);
+  await sleep(1200);
+  check('AI 不会自动发布动态', !user.q.some(message => message.t === 'moment_list'
+    && (message.moments || []).some(moment => String(moment.fromPublicId || '').startsWith('bot_'))));
 
-  a.close();
-  console.log(`\n=== 汇总：通过 ${pass} / 失败 ${fail} ===`);
-  srv.kill();
+  user.close();
+  await stopServer();
+
+  console.log('\n=== 汇总：通过 ' + pass + ' / 失败 ' + fail + ' ===');
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); if (srv) srv.kill(); process.exit(1); });
+})().catch(async error => {
+  console.error(error);
+  await stopServer();
+  process.exit(1);
+});

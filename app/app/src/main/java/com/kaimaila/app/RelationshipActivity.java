@@ -202,7 +202,7 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
             state = user.optBoolean("online", false) ? "在线" : "最近认识";
             if (user.optInt("fans", 0) > 0) state += " · " + user.optInt("fans", 0) + "位粉丝";
         }
-        if (user.optBoolean("automated", false)) state = "AI陪玩 · " + state;
+        if (user.optBoolean("automated", false)) state = "AI陪伴 · " + state;
         TextView sub = text(state, 11, currentTab == 3 ? R.color.pink : R.color.txt2);
         body.addView(sub);
 

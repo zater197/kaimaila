@@ -196,7 +196,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
             tags.addView(chip, lp);
         }
         if (u.optBoolean("automated", false)) addProfileTag(tags,
-                u.optString("accountLabel", "AI陪玩"));
+                u.optString("accountLabel", "AI陪伴"));
 
         String style = u.optString("profileStyle", "aurora");
         int[] colors;
@@ -212,7 +212,7 @@ public class UserProfileActivity extends AppCompatActivity implements Net.Listen
 
     private void addProfileTag(LinearLayout tags, String value) {
         TextView chip = new TextView(this);
-        chip.setText(value == null || value.trim().isEmpty() ? "AI陪玩" : value.trim());
+        chip.setText(value == null || value.trim().isEmpty() ? "AI陪伴" : value.trim());
         chip.setTextSize(12);
         chip.setTextColor(Color.parseColor("#F6D58A"));
         chip.setGravity(android.view.Gravity.CENTER);
