@@ -670,16 +670,21 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <TextView
+            <ListView
                 android:id="@+id/vrChat"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:textColor="@color/txt2"
-                android:textSize="13sp"
-                android:lineSpacingExtra="2dp"
-                android:includeFontPadding="false"
-                android:gravity="bottom"
-                android:scrollbars="vertical" />
+                android:background="@android:color/transparent"
+                android:cacheColorHint="@android:color/transparent"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="0dp"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:scrollbars="vertical"
+                android:scrollbarStyle="insideOverlay"
+                android:stackFromBottom="true"
+                android:transcriptMode="alwaysScroll"
+                android:listSelector="@android:color/transparent" />
 
             <TextView
                 android:id="@+id/vrChatEmpty"

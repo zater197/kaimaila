@@ -1685,7 +1685,11 @@ function handle(ws, s, m) {
       if (!allowChat(s)) { ws.send(JSON.stringify({ t: 'err', msg: '说话太快了，请稍等一下' })); break; }
       const text = moderateText(ws, s, room, m.text, 'room');
       if (!text) break;
-      room.broadcast({ t: 'chat', from: s.name, text: text.displayText });
+      const sender = room.memberInfo(s.id);
+      const fromRole = s.id === room.host ? '房主'
+        : room.admins.has(s.id) ? '房管' : '';
+      room.broadcast({ t: 'chat', from: sender.name, fromName: sender.name,
+        fromPublicId: sender.publicId, fromRole, text: text.displayText, at: Date.now() });
       events.emit('chat', { from: s.id, roomId: room.id,
         eventRef: `room_chat:${s.id}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}` });
       break;

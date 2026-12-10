@@ -109,6 +109,10 @@ async function waitPhase(b, phase, ms = 8000) { return b.wait(m => m.t === 'ww_p
       s1[1].send({ t: 'chat', from: '系统管理员', name: '冒牌货', text: '伪造发送者测试' });
       const chat = await s1[0].wait(m => m.t === 'chat' && m.text === '伪造发送者测试', 1500);
       check('伪造 from/name 无效，广播用真实昵称', !!chat && chat.from === s1[1].name, chat && chat.from);
+      check('聊天广播包含服务端公开ID且不下发内部UID',
+        !!chat && chat.fromPublicId === s1[1].id
+          && !Object.prototype.hasOwnProperty.call(chat, 'uid')
+          && !Object.prototype.hasOwnProperty.call(chat, 'fromUid'));
 
       s1[1].send('{ this is not json');
       s1[1].send({ t: 'no_such_protocol', data: { x: 1 } });

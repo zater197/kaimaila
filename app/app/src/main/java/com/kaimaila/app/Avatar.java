@@ -50,6 +50,12 @@ public final class Avatar {
                 // 回执里的 from 是我自己；对方的头像在 peerId/peerAvatar
                 remember(m.optString("peerPublicId", m.optString("peerId")), m.optString("peerAvatar"));
                 break;
+            case "room_joined":
+                cacheArray(m.optJSONArray("memberInfos"));
+                break;
+            case "room_member_joined":
+                remember(m.optString("publicId", m.optString("id")), m.optString("avatar"));
+                break;
             case "user_list":
             case "room_members":
                 cacheArray(m.optJSONArray("users"));
@@ -74,7 +80,7 @@ public final class Avatar {
             if (o == null) continue;
             // 朋友圈动态的 id 是动态本身，作者 id 在 from：优先用 from 登记头像，
             // 否则头像会被存到动态 id 下，作者头像缓存永远为空。
-            String uid = o.optString("fromPublicId", o.optString("from"));
+            String uid = o.optString("fromPublicId", o.optString("publicId", o.optString("from")));
             if (uid.isEmpty()) uid = o.optString("id");
             remember(uid, o.optString("avatar"));
         }

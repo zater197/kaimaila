@@ -13,7 +13,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -22,6 +21,7 @@ import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -50,7 +50,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
 
     private static final int REQ_MIC = 1;
 
-    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChat, txtChatEmpty, txtDiamonds;
+    private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChatEmpty, txtDiamonds;
+    private ListView listChat;
+    private RoomChatAdapter roomChatAdapter;
     private TextView roomMoodTag, roomMoodTitle, roomMoodSub;
     private ImageView roomMoodCover;
     private GiftManager.Listener giftListener;
@@ -113,10 +115,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     private android.view.ViewGroup mainSeatSlot;
     private View mainSeatView;                 // 聚会房顶部主位（1号座）
 
-    private final ArrayList<String> chatLines = new ArrayList<>();
+    private final ArrayList<JSONObject> roomChatRows = new ArrayList<>();
     private final ArrayList<String> roomActivityLines = new ArrayList<>();
     private final ArrayList<String> roomActivityIds = new ArrayList<>();
-    private ArrayAdapter<String> chatAdapter;
     private int selectedGift = -1;
     private int giftCount = 1;
     private int giftCategory = 0;
@@ -155,12 +156,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         txtRoomNo = findViewById(R.id.vrRoomNo);
         txtRoomLevel = findViewById(R.id.vrRoomLevel);
         txtQuality = findViewById(R.id.vrQuality);
-        txtChat = findViewById(R.id.vrChat);
+        listChat = findViewById(R.id.vrChat);
         txtChatEmpty = findViewById(R.id.vrChatEmpty);
+        roomChatAdapter = new RoomChatAdapter(this, roomChatRows,
+                (publicId, name, avatar) -> showRoomChatUserMenu(publicId, name, avatar));
+        listChat.setAdapter(roomChatAdapter);
+        listChat.setTranscriptMode(ListView.TRANSCRIPT_MODE_ALWAYS_SCROLL);
+        listChat.setStackFromBottom(true);
         txtRoomOnline = findViewById(R.id.roomOnline);
         txtMicCount = findViewById(R.id.micCount);
         txtRoomOnline.setOnClickListener(v -> showRoomRoster());
-        txtChat.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         txtDiamonds = findViewById(R.id.vrDiamonds);
         btnRoomLike = findViewById(R.id.roomLikeBtn);
         txtRelationshipHint = findViewById(R.id.roomRelationshipHint);
@@ -290,9 +295,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
             gridSeatsParty.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 2));
         }
 
-        // 对话区
-        chatAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, chatLines);
-
+        // 公屏由服务端消息驱动，头像缓存统一由 Net 在分发前更新。
         // 礼物面板
         buildGiftPanel();
         giftListener = new GiftManager.Listener() {
@@ -1443,6 +1446,47 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
         showBottomActionSheet(name, subtitle, seatAvatars[seat - 1], actions);
     }
 
+    private int findSeatByPublicId(String publicId) {
+        if (TextUtils.isEmpty(publicId)) return -1;
+        for (int i = 0; i < seatLimit; i++) {
+            if (publicId.equals(seatPublicIds[i])) return i + 1;
+        }
+        return -1;
+    }
+
+    private void showRoomChatUserMenu(String publicId, String name, String avatar) {
+        if (TextUtils.isEmpty(publicId)) return;
+        if (TextUtils.isEmpty(name)) name = "玩家";
+        final String targetName = name;
+        final int seat = findSeatByPublicId(publicId);
+        final boolean self = publicId.equals(myPublicId) || isMyUserToken(publicId);
+        ArrayList<RoomSheetAction> actions = new ArrayList<>();
+        actions.add(new RoomSheetAction("👤", "资料",
+                () -> showRoomChatProfile(publicId, targetName, avatar)));
+        if (!self) {
+            if (seat > 0) actions.add(new RoomSheetAction("🎁", "送礼", () -> {
+                int currentSeat = findSeatByPublicId(publicId);
+                if (currentSeat > 0) openGiftForSeat(currentSeat);
+                else toast("对方已下麦，暂时不能从麦位送礼");
+            }));
+            actions.add(new RoomSheetAction("＋", "关注", () -> sendFollow(publicId)));
+            actions.add(new RoomSheetAction("✉", "私信", () -> showPrivateMessage(publicId, targetName)));
+            actions.add(new RoomSheetAction("⛔", "拉黑", () -> confirmBlock(publicId, targetName), true));
+            actions.add(new RoomSheetAction("⚑", "举报", () -> showUserReport(publicId, targetName), true));
+        }
+        String seatLabel = seat > 0 ? seat + " 号麦" : "麦下";
+        String subtitle = "开麦号 " + publicId + " · " + seatLabel;
+        showBottomActionSheet(targetName, subtitle, avatar, actions);
+    }
+
+    private void showRoomChatProfile(String publicId, String name, String avatar) {
+        Intent intent = new Intent(this, UserProfileActivity.class);
+        intent.putExtra("publicId", publicId);
+        intent.putExtra("name", name);
+        intent.putExtra("avatar", avatar == null ? "" : avatar);
+        startActivity(intent);
+    }
+
     /** 房间工具使用底部对象菜单收纳低频动作；麦位和头像仍是最快的直接入口。 */
     private void showRoomToolsSheet() {
         setGiftPanelVisible(false);
@@ -1913,15 +1957,43 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
     }
 
     private void addChat(String line) {
-        chatLines.add(line);
-        if (chatLines.size() > 100) chatLines.remove(0);
-        StringBuilder sb = new StringBuilder();
-        for (String s : chatLines) sb.append(s).append("\n");
-        txtChat.setText(sb.toString());
-        if (txtChatEmpty != null) txtChatEmpty.setVisibility(View.GONE);
-        txtChat.post(() -> {
-            android.text.Layout layout = txtChat.getLayout();
-            if (layout != null) txtChat.scrollTo(0, Math.max(0, layout.getHeight() - txtChat.getHeight()));
+        if (TextUtils.isEmpty(line)) return;
+        JSONObject row = new JSONObject();
+        try {
+            row.put("kind", "system");
+            row.put("text", line);
+            appendRoomChatRow(row);
+        } catch (Exception ignored) { }
+    }
+
+    private void addUserChat(JSONObject message) {
+        if (message == null) return;
+        String text = message.optString("text", "");
+        if (TextUtils.isEmpty(text)) return;
+        String publicId = message.optString("fromPublicId", "");
+        String name = message.optString("fromName", message.optString("from", "玩家"));
+        JSONObject row = new JSONObject();
+        try {
+            row.put("kind", "user");
+            row.put("publicId", publicId);
+            row.put("name", name);
+            row.put("role", message.optString("fromRole", ""));
+            row.put("text", text);
+            String avatar = message.optString("fromAvatar", "");
+            if (TextUtils.isEmpty(avatar)) avatar = Avatar.of(publicId);
+            row.put("avatar", avatar);
+            appendRoomChatRow(row);
+        } catch (Exception ignored) { }
+    }
+
+    private void appendRoomChatRow(JSONObject row) {
+        roomChatRows.add(row);
+        if (roomChatRows.size() > 100) roomChatRows.remove(0);
+        if (roomChatAdapter != null) roomChatAdapter.notifyDataSetChanged();
+        if (txtChatEmpty != null) txtChatEmpty.setVisibility(roomChatRows.isEmpty() ? View.VISIBLE : View.GONE);
+        if (listChat != null) listChat.post(() -> {
+            if (roomChatAdapter != null && roomChatAdapter.getCount() > 0)
+                listChat.setSelection(roomChatAdapter.getCount() - 1);
         });
     }
 
@@ -2226,7 +2298,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                     break;
                 }
                 case "chat":
-                    addChat(m.optString("from") + "：" + m.optString("text"));
+                    addUserChat(m);
                     break;
                 case "signal":
                     voice.onSignal(m.optString("from"), m.optJSONObject("data"),
@@ -2242,6 +2314,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener {
                                 .putString("name", myName).apply();
                     }
                     applySeats(lastSeats != null ? lastSeats : new JSONArray());
+                    if (roomChatAdapter != null) roomChatAdapter.notifyDataSetChanged();
                     break;
                 }
                 case "tr_started": {
