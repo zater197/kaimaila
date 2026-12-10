@@ -682,7 +682,13 @@ public class MainActivity extends AppCompatActivity implements Net.Listener {
             TextView chip = new TextView(this);
             String name = item.optString("name", "玩家");
             String kind = item.optString("kindLabel", "一起玩过");
-            chip.setText("🎙 " + name + "\n" + kind + " · " + item.optInt("plays", 1) + "局");
+            String publicId = item.optString("publicId", "").trim();
+            int plays = item.optInt("plays", 1);
+            String identityLine = publicId.isEmpty() ? kind + " · " + plays + "局"
+                    : "ID " + publicId + " · " + plays + "局";
+            chip.setText("🎙 " + name + "\n" + identityLine);
+            chip.setContentDescription(name + "，开麦号 "
+                    + (publicId.isEmpty() ? "未知" : publicId) + "，" + kind + "，一起玩过 " + plays + " 局");
             chip.setTextColor(getResources().getColor(R.color.txt));
             chip.setTextSize(11);
             chip.setGravity(android.view.Gravity.CENTER_VERTICAL);
