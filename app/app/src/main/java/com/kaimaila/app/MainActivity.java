@@ -493,26 +493,23 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
     // ---------------------------------------------------------------- 消息
     private void setupMsgs() {
         convAdapter = new ConvAdapter(this, new ArrayList<>(convMap.values()));
-        ((ListView) findViewById(R.id.convList)).setAdapter(convAdapter);
-        ((ListView) findViewById(R.id.convList)).setOnItemClickListener((p, v, pos, id) -> {
+        ListView conversationList = findViewById(R.id.convList);
+        conversationList.setAdapter(convAdapter);
+        conversationList.setEmptyView(findViewById(R.id.convEmpty));
+        conversationList.setOnItemClickListener((p, v, pos, id) -> {
             JSONObject c = convAdapter.getItem(pos);
             openChat(c);
         });
         click(R.id.btnNewChat, this::showUserPicker);
-        click(R.id.msgFriendRequestAction, this::showUserPicker);
+        click(R.id.convEmptyAction, this::showRoomsDirectory);
         click(R.id.msgRelationshipCard, this::openRelationshipCenter);
+        click(R.id.msgFollowTab, this::openFollowingCenter);
         // 搜索框：按昵称或最后一句消息实时过滤会话
         EditText search = findViewById(R.id.msgSearchKw);
         if (search != null) search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
-                String kw = s == null ? "" : s.toString().trim().toLowerCase();
-                convAdapter.clear();
-                for (JSONObject conv : convMap.values()) {
-                    String hay = (conv.optString("name", "") + " " + conv.optString("last", "")).toLowerCase();
-                    if (kw.isEmpty() || hay.contains(kw)) convAdapter.add(conv);
-                }
-                convAdapter.notifyDataSetChanged();
+                applyConversationFilter();
             }
             @Override public void afterTextChanged(android.text.Editable s) { }
         });
@@ -552,19 +549,22 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             count++;
             if (count >= 8) break;
         }
-        if (count == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("暂无在线好友 · 互相关注后会显示在这里");
-            empty.setTextColor(getResources().getColor(R.color.faint));
-            empty.setTextSize(11);
-            empty.setGravity(Gravity.CENTER_VERTICAL);
-            box.addView(empty, new LinearLayout.LayoutParams(-2, -1));
-        }
+        int sectionVisibility = count == 0 ? View.GONE : View.VISIBLE;
+        View title = findViewById(R.id.msgOnlineTitle);
+        View strip = findViewById(R.id.msgOnlineScroll);
+        if (title != null) title.setVisibility(sectionVisibility);
+        if (strip != null) strip.setVisibility(sectionVisibility);
     }
 
     /** 关系网进入统一页面，好友/关注/粉丝/黑名单/一起玩过共享同一份服务端投影。 */
     private void openRelationshipCenter() {
         startActivity(new Intent(this, RelationshipActivity.class));
+    }
+
+    private void openFollowingCenter() {
+        Intent intent = new Intent(this, RelationshipActivity.class);
+        intent.putExtra(RelationshipActivity.EXTRA_INITIAL_TAB, 1);
+        startActivity(intent);
     }
 
     /** 旧版弹窗保留为兼容辅助，不再作为主入口。 */
@@ -682,6 +682,11 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         LinearLayout box = findViewById(R.id.togetherList);
         if (box == null) return;
         box.removeAllViews();
+        int sectionVisibility = playedTogether.isEmpty() ? View.GONE : View.VISIBLE;
+        View title = findViewById(R.id.msgTogetherTitle);
+        View strip = findViewById(R.id.msgTogetherScroll);
+        if (title != null) title.setVisibility(sectionVisibility);
+        if (strip != null) strip.setVisibility(sectionVisibility);
         for (JSONObject item : playedTogether) {
             TextView chip = new TextView(this);
             String name = item.optString("name", "玩家");
@@ -703,14 +708,6 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             box.addView(chip, lp);
             chip.setOnClickListener(v -> openUserProfile(item));
         }
-        if (playedTogether.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("还没有一起玩过的人\n进入一局游戏后，这里会留下真实的游戏关系");
-            empty.setTextColor(getResources().getColor(R.color.faint));
-            empty.setTextSize(11);
-            empty.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            box.addView(empty, new LinearLayout.LayoutParams(-1, dp(48)));
-        }
     }
 
     private int dp(int value) {
@@ -718,12 +715,31 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
     }
 
     private void refreshConversations() {
-        convAdapter.clear();
-        convAdapter.addAll(new ArrayList<>(convMap.values()));
-        convAdapter.notifyDataSetChanged();
-        // 不再在这里请求 user_list：follow/dm 高频触发会形成
+        applyConversationFilter();
+        // 不在这里请求 user_list：follow/dm 高频触发会形成
         // follow→refresh→user_list→follow 反馈环，把真机 UI 刷到永不空闲。
         // 在线用户列表只在进首页/重新连接时拉取一次。
+    }
+
+    private void applyConversationFilter() {
+        if (convAdapter == null) return;
+        EditText search = findViewById(R.id.msgSearchKw);
+        String kw = search == null ? "" : search.getText().toString().trim().toLowerCase();
+        convAdapter.clear();
+        for (JSONObject conv : convMap.values()) {
+            String hay = (conv.optString("name", "") + " " + conv.optString("last", "")).toLowerCase();
+            if (kw.isEmpty() || hay.contains(kw)) convAdapter.add(conv);
+        }
+        convAdapter.notifyDataSetChanged();
+        TextView title = findViewById(R.id.convEmptyTitle);
+        TextView hint = findViewById(R.id.convEmptyHint);
+        TextView action = findViewById(R.id.convEmptyAction);
+        if (title == null || hint == null || action == null) return;
+        boolean searching = !kw.isEmpty();
+        title.setText(searching ? "没有找到相关会话" : "还没有私信");
+        hint.setText(searching ? "换个昵称或聊天内容试试" : "进房认识新朋友，或联系在线用户");
+        action.setText("去房间找人");
+        action.setVisibility(searching ? View.GONE : View.VISIBLE);
     }
 
     private void openChat(JSONObject u) {
@@ -1797,10 +1813,32 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         else toast("设置已保存");
     }
 
-    /** 触屏：会话列表常驻消息页，点会话即可私聊，不弹文字选择列表 */
+    /** 在线用户选择只打开私聊页；实际发送仍由用户主动确认。 */
     private void showUserPicker() {
-        findViewById(R.id.navMsgs).performClick();
-        toast("点一个会话开始私聊");
+        ArrayList<JSONObject> candidates = new ArrayList<>();
+        for (JSONObject user : users) {
+            String publicId = user.optString("publicId", "").trim();
+            if (publicId.isEmpty() || publicId.equals(myPublicId)) continue;
+            candidates.add(user);
+        }
+        if (candidates.isEmpty()) {
+            showRoomsDirectory();
+            toast("当前没有其他在线用户，已打开房间目录");
+            return;
+        }
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            JSONObject user = candidates.get(i);
+            String name = user.optString("name", "玩家").trim();
+            String publicId = user.optString("publicId", "");
+            labels[i] = name + "  ·  开麦号 " + publicId;
+        }
+        new AlertDialog.Builder(this).setTitle("发起私信")
+                .setItems(labels, (dialog, which) -> {
+                    if (which >= 0 && which < candidates.size()) openChat(candidates.get(which));
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 顶部搜索：切到房间页并真正聚焦搜索框（延迟到切页渲染完成后） */

@@ -24,6 +24,7 @@
         </LinearLayout>
         <TextView
             android:id="@+id/btnNewChat"
+            android:contentDescription="发起私信"
             android:layout_width="@dimen/kai_icon_button"
             android:layout_height="@dimen/kai_icon_button"
             android:background="@drawable/dm_green_outline"
@@ -100,22 +101,6 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/kai_block_gap"
-        android:background="@drawable/bg_glass_card"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="@dimen/kai_card_padding">
-        <TextView android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_avatar_circle" android:gravity="center" android:text="🎙" android:textSize="18sp" />
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="@dimen/kai_block_gap" android:layout_weight="1" android:orientation="vertical">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="在线好友" android:textColor="@color/txt" android:textSize="13sp" android:textStyle="bold" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="@dimen/kai_item_gap" android:text="去语音房找他们聊聊" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
-        </LinearLayout>
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="查看 ›" android:textColor="@color/green" android:textSize="11sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
         android:layout_height="@dimen/kai_search_height"
          android:layout_marginTop="@dimen/kai_block_gap"
         android:background="@drawable/dm_pill"
@@ -131,7 +116,7 @@
             android:layout_marginStart="@dimen/kai_block_gap"
             android:layout_weight="1"
             android:background="@null"
-            android:hint="搜索联系人或聊天记录"
+            android:hint="搜索昵称或聊天内容"
             android:singleLine="true"
             android:textColor="@color/txt"
             android:textColorHint="@color/faint"
@@ -144,7 +129,7 @@
         android:layout_marginTop="@dimen/kai_section_gap"
         android:orientation="horizontal">
         <TextView android:id="@+id/msgPrivateTab" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="私信" android:textColor="@color/green" android:textSize="13sp" android:textStyle="bold" />
-        <TextView android:id="@+id/msgFollowTab" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/kai_section_gap" android:text="关注" android:textColor="@color/txt2" android:textSize="13sp" />
+        <TextView android:id="@+id/msgFollowTab" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/kai_section_gap" android:clickable="true" android:contentDescription="打开关注列表" android:focusable="true" android:text="关注" android:textColor="@color/txt2" android:textSize="13sp" />
         <TextView android:id="@+id/msgNoticeTab" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/kai_section_gap" android:clickable="true" android:focusable="true" android:text="系统通知" android:textColor="@color/txt2" android:textSize="13sp" />
     </LinearLayout>
 
@@ -152,11 +137,15 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
          android:layout_marginTop="@dimen/kai_section_gap"
+        android:id="@+id/msgTogetherTitle"
+        android:visibility="gone"
         android:text="一起玩过"
         android:textColor="@color/txt"
         android:textSize="12sp"
         android:textStyle="bold" />
     <HorizontalScrollView
+        android:id="@+id/msgTogetherScroll"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="50dp"
          android:layout_marginTop="@dimen/kai_item_gap"
@@ -169,58 +158,8 @@
     </HorizontalScrollView>
 
     <LinearLayout
-        android:id="@+id/msgFriendRequest"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-         android:layout_marginTop="@dimen/kai_block_gap"
-        android:background="@drawable/bg_glass_card"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="11dp">
-        <TextView
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:background="@drawable/dm_green_outline"
-            android:gravity="center"
-            android:text="＋"
-            android:textColor="@color/green"
-            android:textSize="18sp" />
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="找朋友一起开麦"
-                android:textColor="@color/txt"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="从在线好友里开始聊天或进入语音房"
-                android:textColor="@color/faint"
-                android:textSize="@dimen/kai_micro_size" />
-        </LinearLayout>
-        <TextView
-            android:id="@+id/msgFriendRequestAction"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:background="@drawable/dm_green_btn"
-            android:gravity="center"
-            android:paddingStart="11dp"
-            android:paddingEnd="11dp"
-            android:text="找朋友"
-            android:textColor="#04231A"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
+        android:id="@+id/msgOnlineTitle"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
          android:layout_marginTop="@dimen/kai_block_gap"
@@ -242,6 +181,8 @@
             android:textSize="@dimen/kai_micro_size" />
     </LinearLayout>
     <HorizontalScrollView
+        android:id="@+id/msgOnlineScroll"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="50dp"
          android:layout_marginTop="@dimen/kai_item_gap"
@@ -254,14 +195,61 @@
             android:orientation="horizontal" />
     </HorizontalScrollView>
 
-    <ListView
-        android:id="@+id/convList"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:divider="@null"
-        android:dividerHeight="0dp"
-        android:scrollbars="none" />
+        android:layout_weight="1">
+        <ListView
+            android:id="@+id/convList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:scrollbars="none" />
+        <LinearLayout
+            android:id="@+id/convEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/convEmptyTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="还没有私信"
+                android:textColor="@color/txt"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/convEmptyHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="进房认识新朋友，或联系在线用户"
+                android:textColor="@color/faint"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/convEmptyAction"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/dm_green_btn"
+                android:clickable="true"
+                android:contentDescription="去房间认识新朋友"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="112dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="去房间找人"
+                android:textColor="#04231A"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

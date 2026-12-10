@@ -19,6 +19,7 @@ import org.json.JSONObject;
  * 页面只携带 publicId；资料、私聊、拉黑和关注的权限仍由服务端决定。
  */
 public class RelationshipActivity extends AppCompatActivity implements Net.Listener {
+    public static final String EXTRA_INITIAL_TAB = "relationship.initialTab";
     private static final String[] KEYS = {"friends", "following", "followers", "blocked", "playedTogether"};
     private static final String[] TITLES = {"好友", "关注", "粉丝", "黑名单", "一起玩过"};
     private static final int[] TAB_IDS = {
@@ -38,6 +39,8 @@ public class RelationshipActivity extends AppCompatActivity implements Net.Liste
         super.onCreate(state);
         setContentView(R.layout.activity_relationship);
         EdgeToEdgeHelper.apply(this);
+        int initialTab = getIntent().getIntExtra(EXTRA_INITIAL_TAB, 0);
+        tab = initialTab >= 0 && initialTab < KEYS.length ? initialTab : 0;
         list = findViewById(R.id.relationshipList);
         empty = findViewById(R.id.relationshipEmpty);
         emptyText = findViewById(R.id.relationshipEmptyText);
