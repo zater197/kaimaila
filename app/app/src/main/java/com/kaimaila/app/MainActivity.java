@@ -414,7 +414,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         }
         click(R.id.btnReserve, this::showCreateRoomPicker);
         click(R.id.catHot, () -> setRoomKind("all"));
-        click(R.id.catFriend, () -> setRoomKind("chat"));
+        click(R.id.catFriend, () -> setRoomKind("dating"));
         click(R.id.catCompanion, () -> setRoomKind("companion"));
         click(R.id.catGame, () -> setRoomKind("game"));
         click(R.id.catMusic, () -> setRoomKind("music"));
@@ -1400,7 +1400,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
 
     private void updateRoomCategorySelection() {
         int[] ids = {R.id.catHot, R.id.catFriend, R.id.catCompanion, R.id.catGame, R.id.catMusic};
-        String[] filters = {"all", "chat", "companion", "game", "music"};
+        String[] filters = {"all", "dating", "companion", "game", "music"};
         for (int i = 0; i < ids.length; i++) {
             TextView chip = findViewById(ids[i]);
             if (chip == null) continue;
@@ -1492,13 +1492,15 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
 
     /** 创建入口先选房型，避免把所有新房间都变成没有主题的“凑数房”。 */
     private void showCreateRoomPicker() {
-        final String[] labels = {"聊天房  ·  随时进来聊几句", "陪伴房  ·  两个人安静开麦",
-                "派对房  ·  多人互动更热闹", "狼人杀  ·  6～12 人推理", "方块对战  ·  1v1 / 2v2"};
-        final String[] kinds = {"chat", "companion", "party", "ww", "game"};
+        final String[] labels = {"交友房  ·  8 人语音互动", "聊天房  ·  随时进来聊几句",
+                "陪伴房  ·  两个人安静开麦", "派对房  ·  多人互动更热闹",
+                "狼人杀  ·  6～12 人推理", "方块对战  ·  1v1 / 2v2"};
+        final String[] kinds = {"dating", "chat", "companion", "party", "ww", "game"};
         roomPicker = new AlertDialog.Builder(this).setTitle("选择房型").setItems(labels, (d, which) -> {
             String kind = kinds[which];
             String name = myName + ("companion".equals(kind) ? "的陪伴房"
-                    : "chat".equals(kind) ? "的聊天房" : "party".equals(kind) ? "的派对房"
+                    : "dating".equals(kind) ? "的交友房" : "chat".equals(kind) ? "的聊天房"
+                    : "party".equals(kind) ? "的派对房"
                     : "ww".equals(kind) ? "的狼人杀房" : "的方块对战房");
             // 必须等 Dialog 真正收到 onDismiss 后再发起创建请求。
             // 仅调用 dismiss 后立刻发请求，服务端回包可能先于窗口移除，
@@ -2070,7 +2072,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             String name = r.optString("name", "房间");
             String label = r.optString("kindLabel", "");
             if (label.isEmpty()) {
-                label = "companion".equals(kind) ? "陪伴房" : ("party".equals(kind) || "music".equals(kind)) ? "派对房"
+                label = "companion".equals(kind) ? "陪伴房" : "dating".equals(kind) ? "交友房"
+                        : ("party".equals(kind) || "music".equals(kind)) ? "派对房"
                         : "ww".equals(kind) ? "狼人杀"
                         : ("game".equals(kind) || "tr".equals(kind) || "arcade".equals(kind)) ? "游戏房"
                         : "chat".equals(kind) ? "聊天房" : "房间";
@@ -2080,7 +2083,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             ((TextView) v.findViewById(R.id.rcHost)).setText("房主 " + r.optString("host", "")
                     + (hostPublicId.isEmpty() ? "" : " · 开麦号 " + hostPublicId));
             int limit = r.optInt("seatLimit", 9);
-            if ("companion".equals(kind) || "party".equals(kind)) {
+            if ("companion".equals(kind) || "party".equals(kind) || "dating".equals(kind)) {
                 ((TextView) v.findViewById(R.id.rcCount))
                         .setText(r.optInt("seatsFilled", 0) + "/" + limit + " 座");
             } else {

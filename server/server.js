@@ -47,6 +47,8 @@ if (!deploymentGate.ok) {
 }
 // AI 仅用于自动化裁判回归；产品/验收环境不允许把机器人伪装成真人凑房。
 const ENABLE_TEST_BOTS = process.env.KM_ENABLE_TEST_BOTS === '1';
+const SEAT_VOICE_ROOM_KINDS = new Set(['companion', 'party', 'dating']);
+function isSeatVoiceRoom(room) { return !!room && SEAT_VOICE_ROOM_KINDS.has(room.kind); }
 
 function roomPasswordHash(raw) {
   return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex');
@@ -61,7 +63,7 @@ class Room {
     // 不再先落到九宫格语音房，避免同一个房间出现两套界面。
     // companion=陪伴房（仅2个上麦座位，坐满后外人进不来）
     // party=聚会房（17座：顶部1主位 + 下方4×4；满员后旁观者只能打字不能语音）
-    this.kind = ['chat', 'game', 'music', 'ww', 'companion', 'party', 'wedding'].includes(kind) ? kind : 'chat';
+    this.kind = ['chat', 'game', 'music', 'ww', 'companion', 'party', 'dating', 'wedding'].includes(kind) ? kind : 'chat';
     this.privateRoom = this.kind === 'wedding';
     this.weddingId = '';
     this.weddingRoles = {};
@@ -77,7 +79,7 @@ class Room {
     this.announcement = '';
     this.game = null;          // Game 实例（狼人杀/俄罗斯方块）或 null
     // 座位数按房型定：陪伴房 2、聚会房 17、狼人杀/其他默认 9（房主可切 6~12）
-    this.seatLimit = this.kind === 'companion' ? 2 : this.kind === 'party' ? 17 : 9;
+    this.seatLimit = this.kind === 'companion' ? 2 : this.kind === 'party' ? 17 : this.kind === 'dating' ? 8 : 9;
     this.seats = new Array(this.seatLimit).fill(null);
     // 房主禁麦：被禁麦的上座玩家不能说话（设计参考 NEChatroom / sealmic 麦位管理）
     this.muted = new Set();
@@ -268,8 +270,8 @@ class Room {
   }
   info() {
     const LABEL = { chat: '聊天房', game: '游戏房', music: '派对房', ww: '狼人杀',
-      companion: '陪伴房', party: '派对房', wedding: '婚礼仪式', tr: '方块对战', arcade: '街机房' };
-    const fixed = this.kind === 'companion' || this.kind === 'party';
+      companion: '陪伴房', party: '派对房', dating: '交友房', wedding: '婚礼仪式', tr: '方块对战', arcade: '街机房' };
+    const fixed = isSeatVoiceRoom(this);
     return {
       id: this.id, name: this.name, kind: this.kind,
       kindLabel: LABEL[this.kind] || '房间',
@@ -1662,7 +1664,7 @@ function handle(ws, s, m) {
       room.dequeue(s.id);
       room.broadcastQueue();
       // 陪伴房/聚会房：下座即失去语音资格，通知本客户端停麦（ZEGO 由客户端停推流）
-      if (room.kind === 'companion' || room.kind === 'party') {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'voice_seat_off' }));
       }
       if (room.game instanceof WerewolfGame && room.game.phase === 'lobby') {
@@ -1759,7 +1761,7 @@ function handle(ws, s, m) {
       const room = roomOf(ws);
       if (!room) break;
       // 陪伴房/聚会房：未上麦的人只能打字，不能说话（光圈/声音都不广播）
-      if ((room.kind === 'companion' || room.kind === 'party') && room.seatOf(s.id) === 0) {
+      if (isSeatVoiceRoom(room) && room.seatOf(s.id) === 0) {
         ws.send(JSON.stringify({ t: 'err', msg: '未上座只能打字，请先点座位上麦' }));
         break;
       }
@@ -1816,7 +1818,7 @@ function handle(ws, s, m) {
       const room = roomOf(ws);
       if (!room) break;
       // 陪伴房/聚会房：未上麦者的语音信令一律拒绝（只能打字）
-      if ((room.kind === 'companion' || room.kind === 'party') && room.seatOf(s.id) === 0) {
+      if (isSeatVoiceRoom(room) && room.seatOf(s.id) === 0) {
         ws.send(JSON.stringify({ t: 'err', msg: '未上座只能打字，请先点座位上麦' })); break;
       }
       // 房主禁麦：被禁麦者不能发起/响应语音连接
@@ -1834,7 +1836,7 @@ function handle(ws, s, m) {
        const targetId = PublicId.lookup(store, targetPublicId) || (room.members.has(targetPublicId) ? targetPublicId : '');
        const tgt = room.members.get(targetId);
       // 陪伴房/聚会房：语音只在「已上座的人」之间建立，旁观者收不到信令
-      if (tgt && (room.kind === 'companion' || room.kind === 'party')
+      if (tgt && isSeatVoiceRoom(room)
            && room.seatOf(targetId) === 0) break;
       if (tgt && tgt.ws.readyState === WebSocket.OPEN) {
          tgt.ws.send(JSON.stringify({ t: 'signal', channel: 'room', from: PublicId.publicIdOf(store, s.id), data: m.data }));
@@ -1876,7 +1878,7 @@ function handle(ws, s, m) {
     case 'ww_start': {
       const room = roomOf(ws);
       // 陪伴房/聚会房是纯聊天房，不能开狼人局
-      if (room && (room.kind === 'companion' || room.kind === 'party')) {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'err', msg: '本房型为聊天房，不能开始狼人杀' })); break;
       }
       // 开局权：房主 或 坐在 1 号麦位的玩家
@@ -2012,7 +2014,7 @@ function handle(ws, s, m) {
     // 准备状态存在 room.trLobby = { mode, ready:Set<id> }，不在 members 上污染资料。
     case 'tr_ready_open': {
       const room = roomOf(ws);
-      if (room && (room.kind === 'companion' || room.kind === 'party')) {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'err', msg: '本房型为聊天房，不能开始游戏' })); break;
       }
       if (!room) break;
@@ -2052,7 +2054,7 @@ function handle(ws, s, m) {
     }
     case 'tr_start': {
       const room = roomOf(ws);
-      if (room && (room.kind === 'companion' || room.kind === 'party')) {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'err', msg: '本房型为聊天房，不能开始游戏' })); break;
       }
       if (!room || room.host !== s.id) { ws.send(JSON.stringify({ t: 'err', msg: '只有房主能开始游戏' })); break; }
@@ -2109,7 +2111,7 @@ function handle(ws, s, m) {
         ws.send(JSON.stringify({ t: 'err', msg: '对局中不能修改人数上限' })); break;
       }
       // 陪伴房/聚会房座位数固定，不允许改成狼人杀的 6~12
-      if (room.kind === 'companion' || room.kind === 'party') {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'err', msg: '本房型座位数固定，不可修改' })); break;
       }
       const r = room.setSeatLimit(m.limit);
@@ -2351,7 +2353,7 @@ function handle(ws, s, m) {
         ws.send(JSON.stringify({ t: 'err', msg: '正式环境不提供 AI 凑人数，请邀请真实玩家加入' })); break;
       }
       // 陪伴房/聚会房是真人对聊房，不允许 AI 陪玩占座
-      if (room.kind === 'companion' || room.kind === 'party') {
+      if (isSeatVoiceRoom(room)) {
         ws.send(JSON.stringify({ t: 'err', msg: '本房型不支持 AI 陪玩' })); break;
       }
       if (room.host !== s.id) {

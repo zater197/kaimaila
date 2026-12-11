@@ -5,6 +5,21 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_voice_aurora">
 
+    <ImageView
+        android:id="@+id/voiceBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.22"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#66101425"
+        android:importantForAccessibility="no" />
+
     <LinearLayout
         android:id="@+id/voiceContent"
         android:layout_width="match_parent"

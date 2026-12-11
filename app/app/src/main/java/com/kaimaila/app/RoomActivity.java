@@ -446,6 +446,10 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             tag = "陪伴房 · 两个人安静开麦";
             title = "给彼此留一点时间";
             sub = "两个人的慢节奏，适合聊天、听歌和陪伴";
+        } else if ("dating".equals(roomKind)) {
+            tag = "语音交友 · 8 人同场";
+            title = "心动派对 · 声音先认识";
+            sub = "点麦位看资料 · 关系只展示真实确认结果";
         } else if ("party".equals(roomKind)) {
             cover = R.drawable.au_cover_chat;
             tag = "派对房 · 多人互动更热闹";
@@ -468,24 +472,30 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             sub = "先上麦组队，准备好了再开始游戏";
         }
         if (roomMoodCover != null) roomMoodCover.setImageResource(cover);
+        ImageView backdrop = findViewById(R.id.voiceBackdrop);
+        if (backdrop != null) {
+            backdrop.setImageResource("companion".equals(roomKind) ? R.drawable.au_cover_companion : cover);
+            boolean showBackdrop = "dating".equals(roomKind) || "companion".equals(roomKind);
+            backdrop.setVisibility(showBackdrop ? View.VISIBLE : View.GONE);
+        }
         if (roomMoodTag != null) roomMoodTag.setText(tag);
         if (roomMoodTitle != null) roomMoodTitle.setText(title);
         if (roomMoodSub != null) roomMoodSub.setText(sub);
         boolean compactPartyRoom = "party".equals(roomKind);
         if (roomMoodTag != null) roomMoodTag.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
-        if (roomMoodSub != null) roomMoodSub.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
-        boolean atmosphereRoom = "companion".equals(roomKind) || compactPartyRoom
+        if (roomMoodSub != null) roomMoodSub.setVisibility(compactPartyRoom || "dating".equals(roomKind) ? View.GONE : View.VISIBLE);
+        boolean atmosphereRoom = "companion".equals(roomKind) || "dating".equals(roomKind) || compactPartyRoom
                 || "wedding".equals(roomKind);
         if (roomMoodCard != null) {
             roomMoodCard.setVisibility(atmosphereRoom ? View.VISIBLE : View.GONE);
             ViewGroup.LayoutParams moodParams = roomMoodCard.getLayoutParams();
             if (moodParams != null) {
-                moodParams.height = dp(compactPartyRoom ? 44 : 72);
+                moodParams.height = dp(compactPartyRoom ? 44 : "dating".equals(roomKind) ? 54 : 72);
                 roomMoodCard.setLayoutParams(moodParams);
             }
         }
         View seatHeader = findViewById(R.id.seatSectionHeader);
-        if (seatHeader != null) seatHeader.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
+        if (seatHeader != null) seatHeader.setVisibility(compactPartyRoom || "dating".equals(roomKind) ? View.GONE : View.VISIBLE);
         View root = findViewById(R.id.voiceRoot);
         if (root != null) root.setBackgroundResource("companion".equals(roomKind)
                 ? R.drawable.bg_voice_companion : R.drawable.bg_voice_aurora);
@@ -500,13 +510,24 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         return "party".equals(roomKind) || usesCompactNineSeatStage();
     }
 
+    private boolean usesDatingRingLayout() { return "dating".equals(roomKind) && seatLimit == 8; }
+
+    private boolean isSeatVoiceRoom() {
+        return "companion".equals(roomKind) || "party".equals(roomKind) || "dating".equals(roomKind);
+    }
+
     private int normalSeatNumberAt(int position) {
         if (position < 0) return 0;
+        if (usesDatingRingLayout()) {
+            if (position >= 9) return 0;
+            return position < 4 ? position + 1 : position == 4 ? 0 : position;
+        }
         return position < seatLimit ? position + 1 : 0;
     }
 
     private void applyRoomLayout() {
         if (usesRaisedHostLayout()) {
+            if (mainSeatSlot != null) mainSeatSlot.setVisibility(View.VISIBLE);
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.VISIBLE);
@@ -548,17 +569,35 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         } else {
             if (socialFriendCenter != null) socialFriendCenter.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.GONE);
+            if (mainSeatSlot != null) mainSeatSlot.setVisibility(View.GONE);
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.VISIBLE);
-            gridSeats.setNumColumns("companion".equals(roomKind) ? 2 : 3);
-            if (relationStage != null) relationStage.setNormalSeatPositions(null);
+            gridSeats.setNumColumns(usesDatingRingLayout() ? 3 : "companion".equals(roomKind) ? 2 : 3);
+            gridSeats.setHorizontalSpacing(dp(usesDatingRingLayout() ? 4 : 6));
+            gridSeats.setVerticalSpacing(dp(usesDatingRingLayout() ? 2 : 4));
+            if (roomTable != null && roomTable.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams tableParams =
+                        (android.widget.LinearLayout.LayoutParams) roomTable.getLayoutParams();
+                tableParams.weight = usesDatingRingLayout() ? 2.15f : 1.3f;
+                roomTable.setLayoutParams(tableParams);
+            }
+            View chatPanel = findViewById(R.id.vrChatPanel);
+            if (chatPanel != null && chatPanel.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams chatParams =
+                        (android.widget.LinearLayout.LayoutParams) chatPanel.getLayoutParams();
+                chatParams.weight = usesDatingRingLayout() ? 0.85f : 1f;
+                chatPanel.setMinimumHeight(dp(usesDatingRingLayout() ? 96 : 118));
+                chatPanel.setLayoutParams(chatParams);
+            }
+            if (relationStage != null) relationStage.setNormalSeatPositions(usesDatingRingLayout()
+                    ? new int[]{1, 2, 3, 4, 0, 5, 6, 7, 8} : null);
             if (roomCompanionHint != null) {
                 roomCompanionHint.setVisibility("companion".equals(roomKind) ? View.VISIBLE : View.GONE);
             }
         }
         // 陪伴房/聚会房是纯聊天房，隐藏游戏类入口
-        if ("companion".equals(roomKind) || "party".equals(roomKind)) {
+        if (isSeatVoiceRoom()) {
             if (tetrisBar != null) tetrisBar.setVisibility(View.GONE);
             if (screenBar != null) screenBar.setVisibility(View.GONE);
             // 方块入口也要隐藏：这类房是纯聊天房，服务端 tr_start 会拒绝，
@@ -587,7 +626,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     /** 陪伴房/聚会房：未上座者麦克风置灰，明确"只能打字" */
     private void updateMicAvailability() {
         if (btnMic == null) return;
-        boolean chatRoom = "companion".equals(roomKind) || "party".equals(roomKind);
+        boolean chatRoom = isSeatVoiceRoom();
         boolean canSpeak = !chatRoom || amISeated();
         btnMic.setEnabled(canSpeak);
         btnMic.setAlpha(canSpeak ? 1f : 0.4f);
@@ -1009,8 +1048,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         findViewById(R.id.vrLeave).setOnClickListener(v -> RoomSessionMiniPlayer.minimize(this));
         btnMic.setOnClickListener(v -> {
             // 陪伴房/聚会房：未上座（含满员旁观者）不能开麦，只能打字
-            if ((("companion".equals(roomKind) || "party".equals(roomKind)))
-                    && !amISeated()) {
+            if (isSeatVoiceRoom() && !amISeated()) {
                 toast("你还没上座：点一个空座位上麦后才能说话，现在只能打字");
                 return;
             }
@@ -1928,7 +1966,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         } else {
             // 陪伴房/聚会房未上座者（含满员旁观者）首帧就不能推流，
             // 否则 ZEGO 音轨独立于 WebSocket 信令，服务端闸口管不到。
-            boolean seatOnly = "companion".equals(roomKind) || "party".equals(roomKind);
+            boolean seatOnly = isSeatVoiceRoom();
             micOn = !seatOnly || (seatedAtStart && !spectator);
             ZegoAudio.get(this).setMicEnabled(micOn);
         }
@@ -2703,16 +2741,26 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         }
 
         @Override public int getCount() {
-            return Math.max(0, seatLimit - offset);
+            return Math.max(0, seatLimit - offset) + (usesDatingRingLayout() && offset == 0 ? 1 : 0);
         }
         @Override public Object getItem(int position) { return null; }
         @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int position) {
+            return usesDatingRingLayout() && offset == 0 && position == 4 ? 1 : 0;
+        }
 
         @Override public View getView(int position, View convertView, @NonNull ViewGroup parent) {
+            if (usesDatingRingLayout() && offset == 0 && position == 4) {
+                if (convertView == null) convertView = LayoutInflater.from(RoomActivity.this)
+                        .inflate(R.layout.item_voice_seat_dating_center, parent, false);
+                return convertView;
+            }
             int seatNumber = seatNumberAt(position);
             View v = convertView;
             if (v == null) v = LayoutInflater.from(RoomActivity.this)
-                    .inflate(compact ? R.layout.item_voice_seat_compact : R.layout.item_voice_seat,
+                    .inflate(compact ? R.layout.item_voice_seat_compact
+                                    : usesDatingRingLayout() ? R.layout.item_voice_seat_dating : R.layout.item_voice_seat,
                             parent, false);
             if (seatNumber <= 0) {
                 v.setVisibility(View.INVISIBLE);
@@ -2753,8 +2801,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             SpeakRing.set(seatRings[idx], speaking);
             if (seatNames[idx] == null) {
                 avatar.setText("+");
-                avatar.setBackgroundResource(compact ? R.drawable.bg_room_empty_seat : R.drawable.voice_seat_empty);
-                name.setText(compact ? (Integer.toString(idx + 1) + "麦") : Integer.toString(idx + 1));
+                avatar.setBackgroundResource(compact ? R.drawable.bg_room_empty_seat
+                        : usesDatingRingLayout() ? R.drawable.bg_seat_dating_empty : R.drawable.voice_seat_empty);
+                name.setText(compact || usesDatingRingLayout() ? (Integer.toString(idx + 1) + "麦") : Integer.toString(idx + 1));
                 name.setTextColor(0xFF8A92B2);
                 if (compact) {
                     status.setText("待上麦");
