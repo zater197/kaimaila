@@ -3,14 +3,17 @@
  * 覆盖：目录/余额、服务端定价、余额扣减、幂等、限流、房间隔离、伪造礼物。
  */
 'use strict';
-// 每次测试使用独立快照，避免父进程强制结束子服务后残留锁阻塞下一轮回归。
-process.env.KM_DATA_FILE = require('path').join(__dirname, 'data', `test-gift-${process.pid}.json`);
+// 测试状态隔离在系统临时目录，避免碰项目/正式快照并避免留下旧锁文件。
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kaimaila-gift-'));
+process.env.KM_DATA_FILE = path.join(TEST_DATA_DIR, 'store.json');
+process.env.KM_BACKUP_DIR = path.join(TEST_DATA_DIR, 'backups');
 process.env.SOCIAL_BOTS = '0';
 
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
-const path = require('path');
-const fs = require('fs');
 const net = require('net');
 
 let PORT = Number(process.env.KM_TEST_PORT || 0);
@@ -191,7 +194,17 @@ async function waitHealth() {
     check('测试执行异常', false, e.message);
   } finally {
     if (a) a.close(); if (b) b.close();
+    const childExit = new Promise(resolve => {
+      if (srv.exitCode !== null) resolve();
+      else {
+        srv.once('exit', resolve);
+        const timeout = setTimeout(resolve, 1500);
+        if (timeout.unref) timeout.unref();
+      }
+    });
     srv.kill();
+    await childExit;
+    try { fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true }); } catch (_) {}
   }
 
   const pass = results.filter(r => r.ok).length;

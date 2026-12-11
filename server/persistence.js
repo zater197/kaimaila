@@ -199,6 +199,8 @@ function upsertWallet(uid, wallet) {
   const p = platformOf(store);
   p.walletBuckets[String(uid)] = {
     diamonds: Math.max(0, Math.trunc(Number(wallet.diamonds) || 0)),
+    openingDiamonds: wallet.openingDiamonds != null && Number.isSafeInteger(Number(wallet.openingDiamonds))
+      ? Number(wallet.openingDiamonds) : null,
     expirable: Math.max(0, Math.trunc(Number(wallet.expirable) || 0)),
     expireAt: Math.max(0, Number(wallet.expireAt) || 0),
     sent: Math.max(0, Math.trunc(Number(wallet.sent) || 0)),

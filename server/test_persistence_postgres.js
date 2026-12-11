@@ -4,6 +4,7 @@
 const assert = require('assert');
 const Contract = require('./persistence_contract');
 const Adapter = require('./persistence_postgres');
+const LedgerAudit = require('./ledger_audit');
 
 let pass = 0, total = 0;
 function ok(value, name) { total++; assert.ok(value, name); pass++; console.log('  ✓ ' + name); }
@@ -79,12 +80,13 @@ const fake = {
   // 独立 fake pool 演练应用级礼物事务：不连接真实 PostgreSQL，覆盖锁定、
   // 余额更新、规范化流水、订单幂等和 outbox 消费边界。
   const accounts = new Map([
-    ['uA', { diamonds: 100, expirable: 0, free_gift_tickets: 2, expire_at: 0 }],
+    ['uA', { diamonds: 100, expirable: 10, free_gift_tickets: 2, expire_at: 0 }],
     ['uB', { diamonds: 10, expirable: 0, free_gift_tickets: 0, expire_at: 0 }],
   ]);
   const orders = new Map();
   const outbox = new Map();
   const idempotency = new Map();
+  const walletEntries = [];
   let projectionPayload = {};
   const atomicCalls = [];
   const atomicPool = {
@@ -111,7 +113,8 @@ const fake = {
       }
       if (q.includes('FROM km_wallet_accounts')) {
         const a = accounts.get(String(params[0]));
-        return { rows: a ? [{ ...a }] : [] };
+        return { rows: a ? [{ ...a, expirable_diamonds: a.expirable,
+          free_gift_tickets: a.free_gift_tickets }] : [] };
       }
       if (q.includes('UPDATE km_wallet_accounts SET diamonds')) {
         const uid = String(params[0]);
@@ -135,7 +138,9 @@ const fake = {
         idempotency.set(key, true); return { rows: [{ request_key: params[1] }] };
       }
       if (q.includes('INSERT INTO km_wallet_transactions')) return { rows: [] };
-      if (q.includes('INSERT INTO km_wallet_entries')) return { rows: [] };
+      if (q.includes('INSERT INTO km_wallet_entries')) {
+        walletEntries.push([...params]); return { rows: [] };
+      }
       if (q.includes('INSERT INTO km_gift_orders')) {
         const row = { order_id: params[0], client_order_id: params[1], sender_user_id: params[2],
           receiver_user_id: params[3], room_id: params[4], gift_id: params[5],
@@ -171,19 +176,26 @@ const fake = {
     receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
     count: 3, unitPrice: 10, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
     eventRef: payload.eventRef, eventPayload: payload });
-  ok(posted.ok && !posted.duplicate && posted.wallet.diamonds === 70
+  ok(posted.ok && !posted.duplicate && posted.wallet.diamonds === 80
     && posted.receiverWallet.diamonds === 25, '礼物扣款与收礼分成在同一事务提交');
+  const paidEntries = walletEntries.filter(row => String(row[5]).startsWith('gift:uA|atomic-1:'));
+  const schemaBuckets = new Set(['diamonds', 'expirable', 'gold', 'free_gift_ticket', 'ring_fragment']);
+  ok(paidEntries.length === 3 && paidEntries.every(row => schemaBuckets.has(String(row[3])))
+    && paidEntries.filter(row => row[2] === 'uA').reduce((sum, row) => sum + Number(row[4]), 0) === -30
+    && paidEntries.some(row => row[2] === 'uA' && row[3] === 'expirable' && Number(row[4]) === -10)
+    && paidEntries.some(row => row[2] === 'uA' && row[3] === 'diamonds' && Number(row[4]) === -20),
+    '混合钻石扣款按 PostgreSQL 合法资产桶分别记账且合计等于订单金额');
   const replay = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
     receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'atomic-1', giftId: 'tea',
     count: 3, unitPrice: 10, cost: 30, receiverIncomeDiamonds: 15, roomId: 'r1',
     eventRef: payload.eventRef, eventPayload: payload });
-  ok(replay.ok && replay.duplicate && accounts.get('uA').diamonds === 70,
+  ok(replay.ok && replay.duplicate && accounts.get('uA').diamonds === 80,
     '跨重试订单由服务端唯一幂等，不重复扣款');
   const freePayload = { eventRef: 'gift:uA|atomic-free', from: 'uA', giftId: 'daily_rose', cost: 0, count: 1 };
   const free = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
     clientOrderId: 'atomic-free', giftId: 'daily_rose', count: 1, unitPrice: 0, cost: 0, free: true,
     eventRef: freePayload.eventRef, eventPayload: freePayload });
-  ok(free.ok && free.wallet.freeGiftTickets === 1 && accounts.get('uA').diamonds === 70,
+  ok(free.ok && free.wallet.freeGiftTickets === 1 && accounts.get('uA').diamonds === 80,
     '免费礼物只消耗服务端券，不触碰钻石余额');
   const tamperedShare = await atomicAdapter.atomicGift({ senderUid: 'uA', senderPublicId: '100001',
     receiverUid: 'uB', receiverPublicId: '100002', clientOrderId: 'bad-share', giftId: 'tea',
@@ -238,9 +250,32 @@ const fake = {
   const ringReplay = await atomicAdapter.atomicRingBuy({ uid: 'uA', publicId: '100001', requestKey: 'ring-buy-001',
     skuId: 'ring_shop_moon', name: '月光银戒', grade: 'C', price: 20, durationDays: 30,
     expiresAt: Date.now() + 30 * 86400000 });
-  ok(ring.ok && !ring.duplicate && ring.ring.name === '月光银戒' && accounts.get('uA').diamonds === 50,
+  ok(ring.ok && !ring.duplicate && ring.ring.name === '月光银戒' && accounts.get('uA').diamonds === 60,
     '关系戒指发放与钱包扣款在同一事务提交');
-  ok(ringReplay.ok && ringReplay.duplicate && accounts.get('uA').diamonds === 50,
+  ok(ringReplay.ok && ringReplay.duplicate && accounts.get('uA').diamonds === 60,
     '关系戒指购买请求重放不会重复扣款或重复发放');
+
+  const snapshotPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return { async query(sql) {
+        const q = String(sql);
+        if (q.includes('FROM km_users')) return { rows: [{ user_id: 'u1', public_id: '100001' }] };
+        if (q.includes('FROM km_wallet_accounts')) return { rows: [{ user_id: 'u1', diamonds: '95', expirable_diamonds: '0', free_gift_tickets: '0' }] };
+        if (q.includes('FROM km_wallet_entries')) return { rows: [
+          { user_id: 'u1', bucket: 'diamonds', delta: '100', reference: 'opening:grant-1' },
+          { user_id: 'u1', bucket: 'diamonds', delta: '-5', reference: 'gift:u1|s1:debit:diamonds' },
+        ] };
+        if (q.includes('FROM km_gift_orders')) return { rows: [{ order_id: 'gift:u1|s1', sender_user_id: 'u1', receiver_user_id: null, gift_count: '1', total_cost: '5', receiver_income_diamonds: '0' }] };
+        return { rows: [] };
+      }, release() {} };
+    },
+  };
+  const snapshotAdapter = Adapter.create(snapshotPool, { available: true, applicationAtomicFlows: true });
+  const snapshot = await snapshotAdapter.walletAuditSnapshot();
+  const snapshotAudit = LedgerAudit.audit(snapshot, { initialDiamonds: 100 });
+  ok(snapshotAudit.ok && snapshot.state.platform.publicIds.byId['100001'] === 'u1'
+    && snapshotAudit.scannedOrders === 1,
+    '远端只读一致性快照映射钱包、账本、礼物订单与公开开麦号');
   console.log(`\n结果: ${pass}/${total}`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

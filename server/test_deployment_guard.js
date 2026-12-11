@@ -28,6 +28,7 @@ try {
     privateProfileCryptoConfigured: true,
     hydrate() {}, flush() {}, transaction() {}, appendWalletLedger() {},
     insertOrder() {}, listWalletLedger() {}, loadState() {}, saveState() {},
+    walletAuditSnapshot() {},
     atomicGift() {}, atomicFreeGiftClaim() {}, atomicRingBuy() {}, drainOutbox() {},
     atomicRechargeCreate() {}, atomicRechargeCredit() {}, atomicRechargeRefund() {}, getRechargeOrder() {},
     atomicRingBind() {}, atomicRingUpgrade() {},

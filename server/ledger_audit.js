@@ -70,16 +70,18 @@ function audit(store, options = {}) {
   const buckets = walletRows(store);
   const requestedPublicId = text(options.publicId, 128);
   const requestedUid = requestedPublicId ? PublicId.lookup(store, requestedPublicId) : '';
-  const initialDiamonds = Number.isSafeInteger(Number(options.initialDiamonds))
-    ? Number(options.initialDiamonds) : 0;
+  const initialDiamonds = options.initialDiamonds == null ? null
+    : Number.isSafeInteger(Number(options.initialDiamonds)) ? Number(options.initialDiamonds) : null;
   const limit = Math.max(1, Math.min(500, Math.trunc(Number(options.limit) || 200)));
-  const rows = ledgerRows(store).filter(row => row && (!requestedUid || String(row.uid || '') === requestedUid));
+  const allRows = ledgerRows(store);
+  const rows = allRows.filter(row => row && (!requestedUid || String(row.uid || '') === requestedUid));
   const orders = orderRows(store).filter(row => !requestedUid
     || String(row.uid || '') === requestedUid || String(row.to_uid || '') === requestedUid);
   const issues = [];
   const seen = new Set();
   const sums = new Map();
   const touched = new Set();
+  let unbaselinedWallets = 0;
 
   const push = (row, type, extra = {}) => {
     if (issues.length >= limit) return;
@@ -127,18 +129,31 @@ function audit(store, options = {}) {
       });
       continue;
     }
-    const has = (ownerUid, bucket, reference, delta) => ledgerRows(store).some(row => row
+    const has = (ownerUid, bucket, reference, delta) => allRows.some(row => row
       && String(row.uid || '') === ownerUid
       && String(row.bucket || '') === bucket
       && String(row.reference || '') === reference
       && (delta == null || int(row.delta) === delta));
-    const debitReference = `gift:${orderId}:debit`;
-    if (cost > 0 && !has(uid, 'wallet', debitReference, -cost)) {
-      push({ uid, bucket: 'wallet', reference: debitReference }, 'gift_order_without_debit_ledger', {
-        orderIdDigest: digest(orderId),
-      });
+    if (cost > 0) {
+      const debitReference = `gift:${orderId}:debit`;
+      const postgresDebitPrefix = orderId.startsWith('gift:') ? `${orderId}:debit:` : '';
+      const debits = allRows.filter(row => String(row.uid || '') === uid && (
+        (String(row.bucket || '') === 'wallet' && String(row.reference || '') === debitReference)
+        || (postgresDebitPrefix
+          && ['diamonds', 'expirable'].includes(String(row.bucket || ''))
+          && String(row.reference || '') === postgresDebitPrefix + String(row.bucket))));
+      const debitTotal = debits.reduce((sum, row) => sum + int(row.delta), 0);
+      if (!debits.length || debits.some(row => int(row.delta) >= 0) || debitTotal !== -cost) {
+        push({ uid, bucket: 'wallet', reference: debitReference }, 'gift_order_without_debit_ledger', {
+          orderIdDigest: digest(orderId),
+        });
+      }
     }
-    if (cost === 0 && !has(uid, 'free_gift_ticket', `gift:${orderId}:ticket`, -count)) {
+    const localTicketReference = `gift:${orderId}:ticket`;
+    const postgresTicketReference = orderId.startsWith('gift:') ? `${orderId}:debit` : '';
+    if (cost === 0 && !(
+      has(uid, 'free_gift_ticket', localTicketReference, -count)
+      || (postgresTicketReference && has(uid, 'free_gift_ticket', postgresTicketReference, -count)))) {
       push({ uid, bucket: 'free_gift_ticket', reference: `gift:${orderId}:ticket` },
         'gift_order_without_ticket_ledger', { orderIdDigest: digest(orderId) });
     }
@@ -148,8 +163,10 @@ function audit(store, options = {}) {
           orderIdDigest: digest(orderId),
         });
       } else {
-        const incomeReference = `gift:${orderId}:income:${toUid}`;
-        if (!has(toUid, 'diamonds', incomeReference, income)) {
+        const incomeReferences = [`gift:${orderId}:income:${toUid}`];
+        if (orderId.startsWith('gift:')) incomeReferences.push(`${orderId}:income:${toUid}`);
+        if (!incomeReferences.some(reference => has(toUid, 'diamonds', reference, income))) {
+          const incomeReference = incomeReferences[0];
           push({ uid: toUid, bucket: 'diamonds', reference: incomeReference },
             'gift_order_without_income_ledger', { orderIdDigest: digest(orderId) });
         }
@@ -168,16 +185,21 @@ function audit(store, options = {}) {
       });
       continue;
     }
-    const deltaByBucket = sums.get(uid);
-    // 没有任何账本记录的旧钱包只能标记为“待建立基线”，不能把历史余额误报成篡改。
-    if (!deltaByBucket) {
+    const actual = diamonds + expirable;
+    const deltaByBucket = sums.get(uid) || {};
+    const opening = wallet && wallet.openingDiamonds != null
+      && Number.isSafeInteger(Number(wallet.openingDiamonds))
+      ? Number(wallet.openingDiamonds) : initialDiamonds;
+    // 旧账户没有可靠开户基线时不猜余额，避免把测试/迁移余额误报为篡改；
+    // 同时把未覆盖账户数量显式交给巡检器和运营日志。
+    if (opening == null) {
+      if (actual > 0 || sums.has(uid)) unbaselinedWallets++;
       continue;
     }
-    const expected = initialDiamonds
+    const expected = opening
       + Number(deltaByBucket.diamonds || 0)
       + Number(deltaByBucket.expirable || 0)
       + Number(deltaByBucket.wallet || 0);
-    const actual = diamonds + expirable;
     if (actual !== expected) {
       push({ uid, bucket: 'wallet', reference: 'wallet_reconcile' }, 'balance_mismatch', {
         expected, actual, difference: actual - expected,
@@ -205,6 +227,7 @@ function audit(store, options = {}) {
     scannedWallets: requestedUid ? (buckets[requestedUid] ? 1 : 0) : Object.keys(buckets).length,
     scannedEntries: rows.length,
     scannedOrders: orders.length,
+    unbaselinedWallets,
     issueCount: issues.length,
     criticalCount,
     generatedAt: Date.now(),

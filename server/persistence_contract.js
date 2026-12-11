@@ -26,6 +26,7 @@ const REQUIRED_METHODS = [
   'appendWalletLedger',
   'insertOrder',
   'listWalletLedger',
+  'walletAuditSnapshot',
   'loadState',
   'saveState',
   // 资产变更必须把余额、流水、订单和 outbox 放进同一数据库事务。

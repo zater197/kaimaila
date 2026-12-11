@@ -56,6 +56,40 @@ const orderClean = storeOf(
 const orderGood = audit(orderClean, { initialDiamonds: 10000 });
 ok(orderGood.ok && orderGood.scannedOrders === 1, '礼物订单与扣款/收礼流水可互相解释');
 
+const postgresOrder = storeOf(
+  { u1: { diamonds: 9996, expirable: 0 }, u2: { diamonds: 10005, expirable: 0 } },
+  [
+    { uid: 'u1', bucket: 'expirable', delta: 6, reference: 'task:grant-1', kind: 'task_reward' },
+    { uid: 'u1', bucket: 'expirable', delta: -6, reference: 'gift:u1|pg-1:debit:expirable', kind: 'gift_debit' },
+    { uid: 'u1', bucket: 'diamonds', delta: -4, reference: 'gift:u1|pg-1:debit:diamonds', kind: 'gift_debit' },
+    { uid: 'u2', bucket: 'diamonds', delta: 5, reference: 'gift:u1|pg-1:income:u2', kind: 'gift_income' },
+  ], '1024', {
+    pg1: { order_id: 'gift:u1|pg-1', uid: 'u1', to_uid: 'u2', cost: 10, cnt: 2, receiver_income_diamonds: 5 },
+  },
+);
+const postgresGood = audit(postgresOrder, { initialDiamonds: 10000 });
+ok(postgresGood.ok, 'PostgreSQL 规范化桶的拆分扣款能与订单、50%收礼分成对账');
+ok(audit(postgresOrder, { initialDiamonds: 10000, publicId: '1024' }).ok,
+  '按送礼人单独审计时仍能校验收礼人的入账流水');
+
+const postgresFree = storeOf(
+  { u1: { diamonds: 10000, expirable: 0 } },
+  [{ uid: 'u1', bucket: 'free_gift_ticket', delta: -2,
+    reference: 'gift:u1|pg-free:debit', kind: 'free_gift_debit' }],
+  '1024', {
+    pgFree: { order_id: 'gift:u1|pg-free', uid: 'u1', to_uid: '', cost: 0, cnt: 2, receiver_income_diamonds: 0 },
+  },
+);
+ok(audit(postgresFree, { initialDiamonds: 10000 }).ok, 'PostgreSQL 免费礼物券流水可以匹配订单');
+
+const legacyNoBaseline = storeOf(
+  { u1: { diamonds: 10030, expirable: 0 } },
+  [{ uid: 'u1', bucket: 'diamonds', delta: 30, reference: 'legacy:credit-1' }],
+);
+const legacyResult = audit(legacyNoBaseline);
+ok(legacyResult.ok && legacyResult.unbaselinedWallets === 1,
+  '没有可靠开户基线的历史钱包不误报余额篡改，并暴露未覆盖数量');
+
 const orderBroken = storeOf(
   { u1: { diamonds: 9990, expirable: 0 } },
   [], '1024', {
@@ -67,4 +101,4 @@ ok(!orderBrokenResult.ok && orderBrokenResult.issues.some(x => x.type === 'gift_
   && orderBrokenResult.issues.some(x => x.type === 'gift_order_without_income_ledger'),
   '礼物订单缺少资产流水会触发明确审计异常');
 
-console.log(`\n结果: ${pass}/8`);
+console.log(`\n结果: ${pass}/12`);

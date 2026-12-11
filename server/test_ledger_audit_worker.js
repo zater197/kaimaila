@@ -1,0 +1,90 @@
+/* 钱包审计 worker：告警去重、恢复、失败与并发保护。 */
+'use strict';
+
+const assert = require('assert');
+const Worker = require('./ledger_audit_worker');
+
+let pass = 0;
+function ok(value, message) { assert.ok(value, message); pass++; console.log('  ✓ ' + message); }
+
+function snapshot(withDebit) {
+  return { state: { platform: {
+    walletBuckets: { u1: { diamonds: 90, expirable: 0 } },
+    walletLedger: withDebit ? [{ uid: 'u1', bucket: 'wallet', delta: -10,
+      reference: 'gift:u1|order-1:debit' }] : [],
+    orders: { g1: { order_id: 'u1|order-1', uid: 'u1', to_uid: '',
+      cost: 10, cnt: 1, receiver_income_diamonds: 0 } },
+    publicIds: { next: 1, byUid: { u1: '100001' }, byId: { '100001': 'u1' } },
+  } } };
+}
+
+(async () => {
+  console.log('==== 钱包周期审计 worker ====');
+  const events = [];
+  let current = snapshot(false);
+  const worker = Worker.create({
+    getSnapshot: async () => current,
+    security: { record: (...args) => events.push(args) },
+    initialDiamonds: 100,
+  });
+  const first = await worker.run();
+  const repeat = await worker.run();
+  ok(!first.ok && !repeat.ok && events.filter(row => row[0] === 'wallet_ledger_inconsistent').length === 1,
+    '同一账本异常只发一次告警');
+
+  current = snapshot(true);
+  const recovered = await worker.run();
+  ok(recovered.ok && events.some(row => row[0] === 'wallet_audit_recovered'),
+    '账本恢复后记录恢复事件并清除异常状态');
+
+  current = snapshot(false);
+  await worker.run();
+  ok(events.filter(row => row[0] === 'wallet_ledger_inconsistent').length === 2,
+    '恢复后再次出现的同类问题会重新告警');
+
+  worker.stop();
+  const stopped = await worker.run();
+  ok(stopped.skipped === 'stopped', '停止后不会继续巡检');
+
+  const failureEvents = [];
+  const failureWorker = Worker.create({
+    getSnapshot: async () => { const error = new Error('db unavailable'); error.code = 'ECONNRESET'; throw error; },
+    security: { record: (...args) => failureEvents.push(args) },
+  });
+  const failed = await failureWorker.run();
+  await failureWorker.run();
+  ok(!failed.ok && failureEvents.filter(row => row[0] === 'wallet_audit_failed').length === 1,
+    '审计读取故障触发告警且相同故障去重');
+
+  let resolveSnapshot;
+  const overlapWorker = Worker.create({
+    getSnapshot: () => new Promise(resolve => { resolveSnapshot = resolve; }),
+    security: { record() {} },
+    initialDiamonds: 100,
+  });
+  const pending = overlapWorker.run();
+  const overlap = await overlapWorker.run();
+  resolveSnapshot(snapshot(true));
+  await pending;
+  ok(overlap.skipped === 'already_running', '慢查询期间不会启动重叠巡检');
+
+  const baselineEvents = [];
+  let legacy = { state: { platform: {
+    walletBuckets: { u1: { diamonds: 10030, expirable: 0 } },
+    walletLedger: [{ uid: 'u1', bucket: 'diamonds', delta: 30, reference: 'legacy:credit' }],
+    orders: {}, publicIds: { next: 1, byUid: { u1: '100001' }, byId: { '100001': 'u1' } },
+  } } };
+  const baselineWorker = Worker.create({ getSnapshot: () => legacy,
+    security: { record: (...args) => baselineEvents.push(args) } });
+  await baselineWorker.run(); await baselineWorker.run();
+  ok(baselineEvents.filter(row => row[0] === 'wallet_audit_baseline_missing').length === 1,
+    '历史钱包缺开户基线只发一次覆盖告警，不误报资产不平');
+  legacy.state.platform.walletBuckets.u1.openingDiamonds = 10000;
+  await baselineWorker.run();
+  ok(baselineEvents.some(row => row[0] === 'wallet_audit_baseline_restored'),
+    '账户基线补齐后留下覆盖恢复记录');
+
+  overlapWorker.stop(); failureWorker.stop(); baselineWorker.stop();
+
+  console.log(`\n结果: ${pass}/8`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -132,7 +132,8 @@ function walletOf(id) {
   let w = wallets.get(id);
   if (!w) {
     // 双桶：diamonds=永久钻，expirable=任务奖励限时钻（带到期时间）
-    w = { diamonds: START_DIAMONDS, expirable: 0, expireAt: 0, sent: 0, received: 0,
+    w = { diamonds: START_DIAMONDS, openingDiamonds: START_DIAMONDS,
+      expirable: 0, expireAt: 0, sent: 0, received: 0,
       giftIncomeDiamonds: 0, freeGiftTickets: 0, creditRefs: {} };
     wallets.set(id, w);
     // 新用户首次创建钱包时落云，确保跨重启余额稳定
@@ -152,6 +153,8 @@ function hydrateWallet(id, data) {
   if (!id || !data) return;
   const wallet = {
     diamonds: Number(data.diamonds) || 0,
+    openingDiamonds: data.openingDiamonds != null && Number.isSafeInteger(Number(data.openingDiamonds))
+      ? Number(data.openingDiamonds) : null,
     expirable: Number(data.expirable) || 0,
     expireAt: Number(data.expireAt) || 0,
     sent: Number(data.sent) || 0,

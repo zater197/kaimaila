@@ -79,6 +79,10 @@ def results():
     # ---------------- 2. UI 简洁（15） ----------------
     home = X('tab_home'); me = X('tab_me'); voice = X('activity_voice_room')
     card = X('item_live_card'); rooms = X('tab_rooms'); wxml = X('activity_werewolf')
+    search_id = rooms.find('android:id="@+id/roomSearch"')
+    search_start = rooms.rfind('<EditText', 0, search_id) if search_id >= 0 else -1
+    search_end = rooms.find('/>', search_id) if search_id >= 0 else -1
+    search_widget = rooms[search_start:search_end + 2] if search_start >= 0 and search_end >= search_id else ''
     add('UI 简洁', '首页假在线/假钻石/假统计已清空', 2,
         not any(x in home for x in ['2.8万人在聊', '💰 80', '12,480', '阿澈 在 03']))
     add('UI 简洁', '我的页假等级/假战绩/假签名已清空', 2,
@@ -91,7 +95,9 @@ def results():
         'btnProto' not in me and 'ProtoActivity' not in m
         and re.search(r'id="@\+id/wwHunterBtn"[\s\S]{0,700}visibility="gone"', wxml) is not None)
     add('UI 简洁', '搜索框可见且带提示', 1,
-        'id="@+id/roomSearch"' in rooms and '输入房号或房主昵称' in rooms and 'visibility="gone"' not in rooms[rooms.find('roomSearch')-300:rooms.find('roomSearch')+300])
+        'android:id="@+id/roomSearch"' in search_widget
+        and 'android:hint="房号、房主或开麦号"' in search_widget
+        and 'android:visibility="gone"' not in search_widget)
     add('UI 简洁', '三个热门排序 tab 均已绑定', 1,
         all('click(R.id.%s' % t in m for t in ['btnSortHeat', 'btnSortOnline', 'btnSortGifts']))
     add('UI 简洁', '原型链/参考仓库/设计稿均已移除', 2,

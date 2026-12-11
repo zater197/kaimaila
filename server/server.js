@@ -30,6 +30,7 @@ const PublicId = require('./public_id');
 const Leaderboard = require('./leaderboard');
 const ContentPolicy = require('./content_policy');
 const Security = require('./security_log');
+const LedgerAuditWorker = require('./ledger_audit_worker');
 const RtcCredentials = require('./rtc_credentials');
 const ProcessLock = require('./process_lock');
 const DeploymentGuard = require('./deployment_guard');
@@ -346,6 +347,18 @@ const persistence = require('./persistence');
 const { OpsCenter } = require('./ops_center');
 const OpsHttp = require('./ops_http');
 
+const walletAuditWorker = LedgerAuditWorker.create({
+  getSnapshot: () => persistence.remoteAuthoritative
+    ? persistence.walletAuditSnapshot()
+    : store,
+  security: Security,
+  // 本机存量账户可能来自不同测试/迁移余额，必须使用账户开户基线，不能把当前进程配置套给所有人。
+  // PostgreSQL 新账户从 0 起步，远端只读快照会明确提供 0 基线。
+  initialDiamonds: persistence.remoteAuthoritative ? 0 : null,
+  intervalMs: Number(process.env.KM_WALLET_AUDIT_INTERVAL_MS)
+    || (persistence.remoteAuthoritative ? 15 * 60 * 1000 : 60 * 1000),
+});
+
 // 本机启动时恢复服务端权威快照；客户端连接不参与任何账本/关系/身份计算。
 const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
   .then(async hydrateResult => {
@@ -375,6 +388,8 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
         }
       }
     } catch (e) { console.error('[persistence] event outbox recovery failed:', e.message); }
+    // 钱包审计在权威快照恢复后启动；异常只报警，不自动改余额或订单。
+    walletAuditWorker.start();
     return null;
   })
   .catch(e => {
@@ -2362,6 +2377,7 @@ function gracefulExit(code) {
   if (shuttingDown) return;
   shuttingDown = true;
   stopBotFills();
+  walletAuditWorker.stop();
   let doneCalled = false;
   const done = () => {
     if (doneCalled) return;

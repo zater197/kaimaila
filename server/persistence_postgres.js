@@ -274,6 +274,69 @@ function create(pool, options = {}) {
     return result.rows && result.rows[0] ? publicState(result.rows[0].payload) : null;
   }
 
+  // A single repeatable-read view prevents an account update racing its ledger
+  // insert from appearing as a false discrepancy. This snapshot is internal
+  // to server-side auditing and is never exposed through the client protocol.
+  async function walletAuditSnapshot() {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const users = await client.query('SELECT user_id, public_id FROM km_users');
+      const wallets = await client.query(
+        `SELECT user_id, diamonds, expirable_diamonds, free_gift_tickets
+           FROM km_wallet_accounts`);
+      const entries = await client.query(
+        `SELECT user_id, bucket, delta, reference FROM km_wallet_entries`);
+      const gifts = await client.query(
+        `SELECT order_id, sender_user_id, receiver_user_id, gift_count, total_cost,
+                receiver_income_diamonds
+           FROM km_gift_orders WHERE status = 'posted'`);
+      await client.query('COMMIT');
+
+      const byUid = {};
+      const byId = {};
+      for (const row of users.rows || []) {
+        const uid = String(row.user_id || '');
+        const id = String(row.public_id || '');
+        if (!uid || !id) continue;
+        byUid[uid] = id; byId[id] = uid;
+      }
+      const walletBuckets = {};
+      for (const row of wallets.rows || []) {
+        const uid = String(row.user_id || '');
+        if (!uid) continue;
+        walletBuckets[uid] = {
+          diamonds: integer(row.diamonds), expirable: integer(row.expirable_diamonds),
+          freeGiftTickets: integer(row.free_gift_tickets), openingDiamonds: 0,
+        };
+      }
+      const walletLedger = (entries.rows || []).map(row => ({
+        uid: String(row.user_id || ''), bucket: String(row.bucket || ''),
+        delta: integer(row.delta), reference: String(row.reference || ''),
+      }));
+      const orders = {};
+      for (const row of gifts.rows || []) {
+        const orderId = String(row.order_id || '');
+        if (!orderId) continue;
+        orders[orderId] = {
+          order_id: orderId, uid: String(row.sender_user_id || ''),
+          to_uid: String(row.receiver_user_id || ''), cost: integer(row.total_cost),
+          cnt: integer(row.gift_count),
+          receiver_income_diamonds: integer(row.receiver_income_diamonds),
+        };
+      }
+      return { state: { platform: {
+        walletBuckets, walletLedger, orders,
+        publicIds: { next: 0, byUid, byId },
+      } } };
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async function ping() {
     await pool.query('SELECT 1');
     return { ok: true, adapter: 'postgres' };
@@ -4052,6 +4115,8 @@ function create(pool, options = {}) {
       let nextTickets = senderWallet.freeGiftTickets;
       let debitBucket = '';
       let debitDelta = 0;
+      let useExpirable = 0;
+      let useDiamonds = 0;
       if (free) {
         if (nextTickets < ticketCost) return { ok: false, err: '免费礼物券不足，请先完成每日任务' };
         nextTickets -= ticketCost;
@@ -4059,11 +4124,10 @@ function create(pool, options = {}) {
         debitDelta = -ticketCost;
       } else {
         if (nextDiamonds + nextExpirable < cost) return { ok: false, err: '钻石不足，无法送出这份礼物' };
-        const useExpirable = Math.min(nextExpirable, cost);
+        useExpirable = Math.min(nextExpirable, cost);
         nextExpirable -= useExpirable;
-        nextDiamonds -= cost - useExpirable;
-        debitBucket = 'wallet';
-        debitDelta = -cost;
+        useDiamonds = cost - useExpirable;
+        nextDiamonds -= useDiamonds;
       }
       await client.query(
         `UPDATE km_wallet_accounts SET diamonds = $2, expirable_diamonds = $3,
@@ -4106,8 +4170,19 @@ function create(pool, options = {}) {
         await addEntry('wl_' + hash(orderKey + ':expired'), senderUid, 'expirable', -expiredExpirable,
           `${orderKey}:expired`, '');
       }
-      await addEntry('wl_' + hash(orderKey + ':debit'), senderUid, debitBucket, debitDelta,
-        `${orderKey}:debit`, receiverUid);
+      if (free) {
+        await addEntry('wl_' + hash(orderKey + ':debit'), senderUid, debitBucket, debitDelta,
+          `${orderKey}:debit`, receiverUid);
+      } else {
+        if (useExpirable > 0) {
+          await addEntry('wl_' + hash(orderKey + ':debit:expirable'), senderUid, 'expirable', -useExpirable,
+            `${orderKey}:debit:expirable`, receiverUid);
+        }
+        if (useDiamonds > 0) {
+          await addEntry('wl_' + hash(orderKey + ':debit:diamonds'), senderUid, 'diamonds', -useDiamonds,
+            `${orderKey}:debit:diamonds`, receiverUid);
+        }
+      }
       if (receiverUid && receiverUid !== senderUid && income > 0) {
         await addEntry('wl_' + hash(orderKey + ':income:' + receiverUid), receiverUid, 'diamonds', income,
           `${orderKey}:income:${receiverUid}`, senderUid);
@@ -4412,7 +4487,7 @@ function create(pool, options = {}) {
   }
 
   Object.assign(adapter, {
-    hydrate, flush, transaction, appendWalletLedger, insertOrder, listWalletLedger,
+    hydrate, flush, transaction, appendWalletLedger, insertOrder, listWalletLedger, walletAuditSnapshot,
     loadState, saveState, loadOrderKeys, upsertWallet, upsertUser,
     atomicGift, atomicFreeGiftClaim, atomicRingBuy,
     atomicRechargeCreate, atomicRechargeCredit, atomicRechargeRefund, getRechargeOrder,
