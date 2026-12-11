@@ -291,7 +291,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             return true;
         });
         if (usesRaisedHostLayout()) {
-            gridSeatsParty.setAdapter(new SeatAdapter(1, usesCompactNineSeatStage()));
+            gridSeatsParty.setAdapter(new SeatAdapter(1, usesCompactNineSeatStage() || "party".equals(roomKind)));
             gridSeatsParty.setOnItemClickListener((p, v, pos, id) -> onSeatTouch(pos + 2));
             gridSeatsParty.setOnItemLongClickListener((p, v, pos, id) -> showSeatManage(pos + 2));
         }
@@ -471,9 +471,21 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         if (roomMoodTag != null) roomMoodTag.setText(tag);
         if (roomMoodTitle != null) roomMoodTitle.setText(title);
         if (roomMoodSub != null) roomMoodSub.setText(sub);
-        boolean atmosphereRoom = "companion".equals(roomKind) || "party".equals(roomKind)
+        boolean compactPartyRoom = "party".equals(roomKind);
+        if (roomMoodTag != null) roomMoodTag.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
+        if (roomMoodSub != null) roomMoodSub.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
+        boolean atmosphereRoom = "companion".equals(roomKind) || compactPartyRoom
                 || "wedding".equals(roomKind);
-        if (roomMoodCard != null) roomMoodCard.setVisibility(atmosphereRoom ? View.VISIBLE : View.GONE);
+        if (roomMoodCard != null) {
+            roomMoodCard.setVisibility(atmosphereRoom ? View.VISIBLE : View.GONE);
+            ViewGroup.LayoutParams moodParams = roomMoodCard.getLayoutParams();
+            if (moodParams != null) {
+                moodParams.height = dp(compactPartyRoom ? 44 : 72);
+                roomMoodCard.setLayoutParams(moodParams);
+            }
+        }
+        View seatHeader = findViewById(R.id.seatSectionHeader);
+        if (seatHeader != null) seatHeader.setVisibility(compactPartyRoom ? View.GONE : View.VISIBLE);
         View root = findViewById(R.id.voiceRoot);
         if (root != null) root.setBackgroundResource("companion".equals(roomKind)
                 ? R.drawable.bg_voice_companion : R.drawable.bg_voice_aurora);
@@ -499,15 +511,23 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             gridSeats.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.VISIBLE);
             boolean compactNineSeatStage = usesCompactNineSeatStage();
+            boolean compactSocialStage = compactNineSeatStage || "party".equals(roomKind);
+            if (roomTable != null && roomTable.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams tableParams =
+                        (android.widget.LinearLayout.LayoutParams) roomTable.getLayoutParams();
+                tableParams.weight = "party".equals(roomKind) ? 2.5f
+                        : (usesRaisedHostLayout() ? 2.2f : 1.3f);
+                roomTable.setLayoutParams(tableParams);
+            }
             if (mainSeatSlot != null) {
                 ViewGroup.LayoutParams slotParams = mainSeatSlot.getLayoutParams();
-                slotParams.width = compactNineSeatStage ? ViewGroup.LayoutParams.MATCH_PARENT : dp(72);
-                slotParams.height = dp(compactNineSeatStage ? 70 : 100);
+                slotParams.width = compactSocialStage ? ViewGroup.LayoutParams.MATCH_PARENT : dp(72);
+                slotParams.height = dp(compactSocialStage ? 52 : 100);
                 mainSeatSlot.setLayoutParams(slotParams);
             }
-            // 九座房使用紧凑主位；聚会房保留原有大主位和 4×4 座位。
+            // 普通社交房与17人派对房共用紧凑主位，保证小屏首屏可见全部真实麦位。
             if (mainSeatSlot != null && mainSeatView == null) {
-                int seatLayout = compactNineSeatStage
+                int seatLayout = compactSocialStage
                         ? R.layout.item_voice_seat_host : R.layout.item_voice_seat;
                 mainSeatView = getLayoutInflater().inflate(seatLayout, mainSeatSlot, false);
                 mainSeatSlot.addView(mainSeatView);
@@ -520,7 +540,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                 boolean socialRoom = "chat".equals(roomKind) || "music".equals(roomKind);
                 socialFriendCenter.setVisibility(compactNineSeatStage && socialRoom ? View.VISIBLE : View.GONE);
             }
-            if (gridSeatsParty != null) gridSeatsParty.setNumColumns(compactNineSeatStage ? 2 : 4);
+            if (gridSeatsParty != null) {
+                gridSeatsParty.setNumColumns(compactNineSeatStage ? 2 : 4);
+                gridSeatsParty.setHorizontalSpacing(dp(compactNineSeatStage ? 88 : 8));
+                gridSeatsParty.setVerticalSpacing(0);
+            }
         } else {
             if (socialFriendCenter != null) socialFriendCenter.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.GONE);
@@ -966,11 +990,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private void updateRelationshipLinks(JSONArray links) {
         if (relationStage != null) relationStage.setLinks(links);
         if (txtRelationshipHint == null) return;
-        if (links == null || links.length() == 0) {
+        if ("party".equals(roomKind) || links == null || links.length() == 0) {
             txtRelationshipHint.setText("");
+            txtRelationshipHint.setVisibility(View.GONE);
             return;
         }
         txtRelationshipHint.setText("💍 已连接 " + links.length() + " 段关系 · 关系线来自已确认关系");
+        txtRelationshipHint.setVisibility(View.VISIBLE);
     }
 
     private void renderQueueButton() {
@@ -2727,10 +2753,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             SpeakRing.set(seatRings[idx], speaking);
             if (seatNames[idx] == null) {
                 avatar.setText("+");
-                avatar.setBackgroundResource(R.drawable.voice_seat_empty);
-                name.setText(Integer.toString(idx + 1));
+                avatar.setBackgroundResource(compact ? R.drawable.bg_room_empty_seat : R.drawable.voice_seat_empty);
+                name.setText(compact ? (Integer.toString(idx + 1) + "麦") : Integer.toString(idx + 1));
                 name.setTextColor(0xFF8A92B2);
-                status.setVisibility(View.GONE);
+                if (compact) {
+                    status.setText("待上麦");
+                    status.setTextColor(0xFF8A92B2);
+                    status.setVisibility(View.VISIBLE);
+                } else {
+                    status.setVisibility(View.GONE);
+                }
                 crown.setVisibility(View.GONE);
                 mic.setVisibility(View.GONE);
                 muted.setVisibility(View.GONE);
@@ -2768,7 +2800,11 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                 } else bubble.setVisibility(View.GONE);
                 badge.setVisibility(seatNoble[idx] ? View.VISIBLE : View.GONE);
                 asset.setText(seatAssetMarkers[idx]);
-                asset.setVisibility(TextUtils.isEmpty(seatAssetMarkers[idx]) ? View.GONE : View.VISIBLE);
+                boolean hasSeatAssets = !TextUtils.isEmpty(seatAssetMarkers[idx]);
+                asset.setVisibility(!compact && hasSeatAssets ? View.VISIBLE : View.GONE);
+                if (compact && hasSeatAssets && status.getVisibility() == View.VISIBLE) {
+                    status.setText(status.getText().toString() + " · 饰");
+                }
                 bindSeatEmotion(emotion, idx);
             }
             return v;

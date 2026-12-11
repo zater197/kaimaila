@@ -5,17 +5,17 @@
     android:orientation="vertical"
     android:gravity="center_horizontal"
     android:background="@drawable/bg_seat_card"
-    android:minHeight="72dp"
-    android:padding="2dp">
+    android:minHeight="50dp"
+    android:padding="1dp">
 
     <FrameLayout
-        android:layout_width="52dp"
-        android:layout_height="52dp">
+        android:layout_width="30dp"
+        android:layout_height="30dp">
 
         <TextView
             android:id="@+id/vsAvatar"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
             android:layout_gravity="center"
             android:background="@drawable/voice_seat_empty"
             android:clickable="true"
@@ -27,8 +27,8 @@
 
         <View
             android:id="@+id/vsSpeakRing"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:layout_gravity="center"
             android:background="@drawable/voice_speak_ring"
             android:clickable="false"
@@ -38,12 +38,12 @@
         <TextView
             android:id="@+id/vsEmotion"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="20dp"
             android:layout_gravity="top|center_horizontal"
             android:background="@drawable/bg_seat_emotion_badge"
             android:gravity="center"
-            android:minWidth="26dp"
-            android:textSize="17sp"
+            android:minWidth="20dp"
+            android:textSize="12sp"
             android:elevation="4dp"
             android:visibility="gone" />
 
@@ -138,7 +138,7 @@
     <TextView
         android:id="@+id/vsAsset"
         android:layout_width="match_parent"
-        android:layout_height="14dp"
+        android:layout_height="10dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
