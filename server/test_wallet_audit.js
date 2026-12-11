@@ -2,7 +2,7 @@
 'use strict';
 
 const assert = require('assert');
-const { audit } = require('./ledger_audit');
+const { audit, GIFT_LEDGER_CUTOFF_AT } = require('./ledger_audit');
 
 function storeOf(walletBuckets, walletLedger, publicId = '1024', orders = {}) {
   return {
@@ -101,4 +101,28 @@ ok(!orderBrokenResult.ok && orderBrokenResult.issues.some(x => x.type === 'gift_
   && orderBrokenResult.issues.some(x => x.type === 'gift_order_without_income_ledger'),
   '礼物订单缺少资产流水会触发明确审计异常');
 
-console.log(`\n结果: ${pass}/12`);
+const legacyGift = storeOf(
+  { u1: { diamonds: 0, expirable: 0, openingDiamonds: 0 } },
+  [], '1024', {
+    legacy: { order_id: 'u1|legacy-gift', uid: 'u1', to_uid: '', cost: 1, cnt: 1,
+      receiver_income_diamonds: 0, at: GIFT_LEDGER_CUTOFF_AT - 1 },
+  },
+);
+const legacyGiftResult = audit(legacyGift);
+ok(legacyGiftResult.ok && legacyGiftResult.legacyUnverifiedCount === 1
+  && legacyGiftResult.issues.some(x => x.type === 'legacy_gift_order_unverifiable')
+  && !JSON.stringify(legacyGiftResult).includes('legacy-gift'),
+  '账本上线前的旧订单保留为脱敏待核账警告，不冒充已对平');
+
+const postCutoffGift = storeOf(
+  { u1: { diamonds: 0, expirable: 0, openingDiamonds: 0 } },
+  [], '1024', {
+    recent: { order_id: 'u1|recent-gift', uid: 'u1', to_uid: '', cost: 1, cnt: 1,
+      receiver_income_diamonds: 0, at: GIFT_LEDGER_CUTOFF_AT + 1 },
+  },
+);
+const postCutoffResult = audit(postCutoffGift);
+ok(!postCutoffResult.ok && postCutoffResult.issues.some(x => x.type === 'gift_order_without_debit_ledger'),
+  '账本上线后的订单缺少扣款流水仍按严重异常处理');
+
+console.log(`\n结果: ${pass}/14`);

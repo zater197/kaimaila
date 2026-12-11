@@ -11,12 +11,24 @@
 const crypto = require('crypto');
 const PublicId = require('./public_id');
 
+// 首个带礼物扣款/入账账本的本机版本：32ba0f1，2026-12-09 09:26:15 +08:00。
+// 此前的历史订单没有可供审计的 walletLedger，必须作为待人工核对项保留，不能伪装成已对平。
+const GIFT_LEDGER_CUTOFF_AT = Date.parse('2026-12-09T09:26:15+08:00');
+
 function text(value, max = 128) {
   return String(value == null ? '' : value).trim().slice(0, max);
 }
 
 function int(value) {
   return Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
+}
+
+function epochMillis(value) {
+  if (value == null || value === '') return null;
+  const numeric = Number(value);
+  if (Number.isSafeInteger(numeric) && numeric > 0) return numeric;
+  const parsed = Date.parse(String(value));
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function digest(value) {
@@ -122,6 +134,7 @@ function audit(store, options = {}) {
     const cost = int(order.cost);
     const count = int(order.cnt || order.count);
     const income = int(order.receiver_income_diamonds || order.receiverIncomeDiamonds);
+    const orderAt = epochMillis(order.at ?? order.createdAt ?? order.created_at);
     if (!orderId || !uid || !Number.isInteger(cost) || cost < 0
       || !Number.isInteger(count) || count < 1) {
       push({ uid, bucket: 'wallet', reference: 'gift_order' }, 'invalid_gift_order', {
@@ -144,9 +157,16 @@ function audit(store, options = {}) {
           && String(row.reference || '') === postgresDebitPrefix + String(row.bucket))));
       const debitTotal = debits.reduce((sum, row) => sum + int(row.delta), 0);
       if (!debits.length || debits.some(row => int(row.delta) >= 0) || debitTotal !== -cost) {
-        push({ uid, bucket: 'wallet', reference: debitReference }, 'gift_order_without_debit_ledger', {
-          orderIdDigest: digest(orderId),
-        });
+        if (orderAt != null && orderAt < GIFT_LEDGER_CUTOFF_AT) {
+          push({ uid, bucket: 'wallet', reference: debitReference }, 'legacy_gift_order_unverifiable', {
+            orderIdDigest: digest(orderId), occurredAt: orderAt,
+            ledgerCutoffAt: GIFT_LEDGER_CUTOFF_AT,
+          });
+        } else {
+          push({ uid, bucket: 'wallet', reference: debitReference }, 'gift_order_without_debit_ledger', {
+            orderIdDigest: digest(orderId),
+          });
+        }
       }
     }
     const localTicketReference = `gift:${orderId}:ticket`;
@@ -220,6 +240,7 @@ function audit(store, options = {}) {
     'gift_order_missing_receiver', 'gift_order_without_income_ledger',
   ]);
   const criticalCount = issues.filter(row => criticalTypes.has(row.type)).length;
+  const legacyUnverifiedCount = issues.filter(row => row.type === 'legacy_gift_order_unverifiable').length;
   return {
     ok: criticalCount === 0,
     requestedPublicId,
@@ -228,6 +249,7 @@ function audit(store, options = {}) {
     scannedEntries: rows.length,
     scannedOrders: orders.length,
     unbaselinedWallets,
+    legacyUnverifiedCount,
     issueCount: issues.length,
     criticalCount,
     generatedAt: Date.now(),
@@ -235,4 +257,4 @@ function audit(store, options = {}) {
   };
 }
 
-module.exports = { audit, digest, referenceType };
+module.exports = { audit, digest, referenceType, GIFT_LEDGER_CUTOFF_AT };

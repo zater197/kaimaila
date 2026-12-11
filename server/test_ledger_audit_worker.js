@@ -84,7 +84,25 @@ function snapshot(withDebit) {
   ok(baselineEvents.some(row => row[0] === 'wallet_audit_baseline_restored'),
     '账户基线补齐后留下覆盖恢复记录');
 
-  overlapWorker.stop(); failureWorker.stop(); baselineWorker.stop();
+  const legacyEvents = [];
+  const legacyCutoff = require('./ledger_audit').GIFT_LEDGER_CUTOFF_AT;
+  const legacySnapshot = { state: { platform: {
+    walletBuckets: { u1: { diamonds: 0, expirable: 0, openingDiamonds: 0 } },
+    walletLedger: [],
+    orders: { old: { order_id: 'u1|old', uid: 'u1', to_uid: '',
+      cost: 1, cnt: 1, receiver_income_diamonds: 0, at: legacyCutoff - 1 } },
+    publicIds: { next: 1, byUid: { u1: '100001' }, byId: { '100001': 'u1' } },
+  } } };
+  const legacyWorker = Worker.create({ getSnapshot: () => legacySnapshot,
+    security: { record: (...args) => legacyEvents.push(args) } });
+  const legacyFirst = await legacyWorker.run();
+  await legacyWorker.run();
+  ok(legacyFirst.ok && legacyFirst.legacyUnverifiedCount === 1
+    && legacyEvents.filter(row => row[0] === 'wallet_ledger_legacy_unverifiable').length === 1
+    && !legacyEvents.some(row => row[0] === 'wallet_ledger_inconsistent'),
+    '历史旧订单单独告警并去重，不触发当前账本严重故障');
 
-  console.log(`\n结果: ${pass}/8`);
+  overlapWorker.stop(); failureWorker.stop(); baselineWorker.stop(); legacyWorker.stop();
+
+  console.log(`\n结果: ${pass}/9`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

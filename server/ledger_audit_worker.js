@@ -23,6 +23,7 @@ function create(options = {}) {
   let stopped = false;
   let lastState = null;
   let lastBaselineFingerprint = '';
+  let lastLegacyFingerprint = '';
 
   async function run() {
     if (stopped) return { ok: false, skipped: 'stopped' };
@@ -31,6 +32,21 @@ function create(options = {}) {
     try {
       const snapshot = await getSnapshot();
       const result = LedgerAudit.audit(snapshot, { initialDiamonds });
+      const legacyIssues = result.issues.filter(row => row.type === 'legacy_gift_order_unverifiable');
+      if (legacyIssues.length > 0) {
+        const legacyKeys = legacyIssues.map(row => [row.uidDigest, row.orderIdDigest].join(':')).sort();
+        const legacyFingerprint = fingerprint(legacyKeys.join('|'));
+        if (legacyFingerprint !== lastLegacyFingerprint) {
+          security.record('wallet_ledger_legacy_unverifiable', 'warn', null, {
+            legacyOrderCount: legacyIssues.length,
+            scannedOrders: result.scannedOrders,
+            fingerprint: legacyFingerprint,
+          });
+        }
+        lastLegacyFingerprint = legacyFingerprint;
+      } else {
+        lastLegacyFingerprint = '';
+      }
       if (result.unbaselinedWallets > 0) {
         const baselineFingerprint = fingerprint('unbaselined:' + result.unbaselinedWallets);
         if (baselineFingerprint !== lastBaselineFingerprint) {
