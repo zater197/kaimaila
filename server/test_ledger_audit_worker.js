@@ -20,6 +20,10 @@ function snapshot(withDebit) {
 
 (async () => {
   console.log('==== 钱包周期审计 worker ====');
+  ok(Worker.productionReady({ ok: true, coverageComplete: true }), '账本一致且覆盖完整才允许生产启动');
+  ok(!Worker.productionReady({ ok: false, coverageComplete: true }), '账本存在关键异常时拒绝生产启动');
+  ok(!Worker.productionReady({ ok: true, coverageComplete: false }), '历史覆盖不完整时拒绝生产启动');
+  ok(!Worker.productionReady({ ok: false, errorCode: 'read_failed' }), '账本审计读取失败时拒绝生产启动');
   const events = [];
   let current = snapshot(false);
   const worker = Worker.create({
@@ -45,6 +49,12 @@ function snapshot(withDebit) {
   worker.stop();
   const stopped = await worker.run();
   ok(stopped.skipped === 'stopped', '停止后不会继续巡检');
+  let deferredReads = 0;
+  const scheduledWorker = Worker.create({ getSnapshot: () => { deferredReads++; return snapshot(true); },
+    security: { record() {} }, initialDiamonds: 100 });
+  const scheduled = await scheduledWorker.start({ immediate: false });
+  scheduledWorker.stop();
+  ok(scheduled.scheduled === true && deferredReads === 0, '生产初审后仅排定周期巡检，不重复扫描账本');
 
   const failureEvents = [];
   const failureWorker = Worker.create({
@@ -104,5 +114,5 @@ function snapshot(withDebit) {
 
   overlapWorker.stop(); failureWorker.stop(); baselineWorker.stop(); legacyWorker.stop();
 
-  console.log(`\n结果: ${pass}/9`);
+  console.log(`\n结果: ${pass}/14`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

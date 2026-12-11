@@ -104,13 +104,14 @@ function create(options = {}) {
     }
   }
 
-  function start() {
+  function start(options = {}) {
     if (stopped) return Promise.resolve({ ok: false, skipped: 'stopped' });
     if (!timer) {
       timer = setInterval(() => { run(); }, intervalMs);
       if (timer.unref) timer.unref();
     }
-    return run();
+    return options.immediate === false
+      ? Promise.resolve({ ok: true, scheduled: true }) : run();
   }
 
   function stop() {
@@ -122,4 +123,8 @@ function create(options = {}) {
   return { run, start, stop, intervalMs };
 }
 
-module.exports = { create };
+function productionReady(result) {
+  return !!result && result.ok === true && result.coverageComplete === true;
+}
+
+module.exports = { create, productionReady };

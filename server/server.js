@@ -392,11 +392,18 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
       }
     } catch (e) { console.error('[persistence] event outbox recovery failed:', e.message); }
     // 钱包审计在权威快照恢复后启动；异常只报警，不自动改余额或订单。
-    walletAuditWorker.start();
+    const startupAudit = await walletAuditWorker.run();
+    if (DeploymentGuard.isProduction() && !LedgerAuditWorker.productionReady(startupAudit)) {
+      const reason = startupAudit && startupAudit.ok === false
+        ? 'wallet_ledger_inconsistent_or_unavailable'
+        : 'wallet_ledger_coverage_incomplete';
+      throw new Error(reason);
+    }
+    walletAuditWorker.start({ immediate: false });
     return null;
   })
   .catch(e => {
-    console.error('[persistence] restore failed:', e.message);
+    console.error('[persistence] startup readiness failed:', e.message);
     // 生产模式不能在远端恢复失败时继续接受写请求；本机模式保留原有可验收行为。
     if (DeploymentGuard.isProduction()) throw e;
     return null;
