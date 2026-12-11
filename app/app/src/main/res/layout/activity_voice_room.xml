@@ -450,7 +450,7 @@
             android:clickable="false"
             android:focusable="false" />
 
-        <!-- 九座标准房：主位居中 + 两排各四座；聚会房在同一舞台使用17座布局。 -->
+        <!-- 普通语音房：真实房主主位 + 8 个可点击麦位；中心氛围只占两列间的留白。 -->
         <LinearLayout
             android:id="@+id/partySeatArea"
             android:layout_width="match_parent"
@@ -458,24 +458,74 @@
             android:orientation="vertical"
             android:visibility="gone"
             android:padding="6dp">
+
             <FrameLayout
                 android:id="@+id/mainSeatSlot"
-                android:layout_width="72dp"
-                android:layout_height="100dp"
-                android:layout_gravity="center_horizontal" />
-            <GridView
-                android:id="@+id/vrSeatsParty"
+                android:layout_width="match_parent"
+                android:layout_height="70dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="4dp" />
+
+            <FrameLayout
+                android:id="@+id/socialSeatStage"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:numColumns="4"
-                android:gravity="center"
-                android:horizontalSpacing="6dp"
-                android:verticalSpacing="4dp"
-                android:stretchMode="columnWidth"
-                android:scrollbars="none" />
-        </LinearLayout>
+                android:minHeight="168dp"
+                android:clipChildren="false">
 
+                <LinearLayout
+                    android:id="@+id/socialFriendCenter"
+                    android:layout_width="88dp"
+                    android:layout_height="88dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_room_friend_center"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:orientation="vertical"
+                    android:padding="8dp"
+                    android:visibility="gone">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_voice_wave"
+                        android:tint="@color/green" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:text="语音交友"
+                        android:textColor="@color/txt"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="自由连麦"
+                        android:textColor="@color/txt2"
+                        android:textSize="9sp" />
+                </LinearLayout>
+
+                <GridView
+                    android:id="@+id/vrSeatsParty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:numColumns="2"
+                    android:gravity="center"
+                    android:horizontalSpacing="88dp"
+                    android:verticalSpacing="4dp"
+                    android:stretchMode="columnWidth"
+                    android:scrollbars="none"
+                    android:clipChildren="false" />
+            </FrameLayout>
+        </LinearLayout>
         <GridView
             android:id="@+id/vrSeats"
             android:layout_width="match_parent"

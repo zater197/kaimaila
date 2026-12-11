@@ -110,7 +110,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private boolean spectator = false;         // 满员旁观者：只能打字不能语音
     private boolean seatedAtStart = false;     // 进房瞬间是否已上座（决定 ZEGO 首帧是否推流）
     private GridView gridSeatsParty;           // 标准房/聚会房主位下方网格
-    private View partySeatArea, roomCenter, roomCompanionHint;
+    private View partySeatArea, roomCenter, roomCompanionHint, socialFriendCenter;
     private TextView txtCompanionProgress;
     private android.view.ViewGroup mainSeatSlot;
     private View mainSeatView;                 // 标准房/聚会房顶部主位（1号座）
@@ -210,6 +210,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         gridSeatsParty = findViewById(R.id.vrSeatsParty);
         roomTable = findViewById(R.id.roomTable);
         partySeatArea = findViewById(R.id.partySeatArea);
+        socialFriendCenter = findViewById(R.id.socialFriendCenter);
         roomCompanionHint = findViewById(R.id.roomCompanionHint);
         txtCompanionProgress = findViewById(R.id.companionProgress);
         mainSeatSlot = (android.view.ViewGroup) findViewById(R.id.mainSeatSlot);
@@ -500,14 +501,14 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             boolean compactNineSeatStage = usesCompactNineSeatStage();
             if (mainSeatSlot != null) {
                 ViewGroup.LayoutParams slotParams = mainSeatSlot.getLayoutParams();
-                slotParams.width = dp(compactNineSeatStage ? 136 : 72);
-                slotParams.height = dp(compactNineSeatStage ? 72 : 100);
+                slotParams.width = compactNineSeatStage ? ViewGroup.LayoutParams.MATCH_PARENT : dp(72);
+                slotParams.height = dp(compactNineSeatStage ? 70 : 100);
                 mainSeatSlot.setLayoutParams(slotParams);
             }
             // 九座房使用紧凑主位；聚会房保留原有大主位和 4×4 座位。
             if (mainSeatSlot != null && mainSeatView == null) {
                 int seatLayout = compactNineSeatStage
-                        ? R.layout.item_voice_seat_compact : R.layout.item_voice_seat;
+                        ? R.layout.item_voice_seat_host : R.layout.item_voice_seat;
                 mainSeatView = getLayoutInflater().inflate(seatLayout, mainSeatSlot, false);
                 mainSeatSlot.addView(mainSeatView);
                 mainSeatSlot.setOnClickListener(v -> onSeatTouch(1));
@@ -515,8 +516,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                 TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
                 avatar.setOnClickListener(v -> showSeatMenu(1));
             }
-            if (gridSeatsParty != null) gridSeatsParty.setNumColumns(4);
+            if (socialFriendCenter != null) {
+                boolean socialRoom = "chat".equals(roomKind) || "music".equals(roomKind);
+                socialFriendCenter.setVisibility(compactNineSeatStage && socialRoom ? View.VISIBLE : View.GONE);
+            }
+            if (gridSeatsParty != null) gridSeatsParty.setNumColumns(compactNineSeatStage ? 2 : 4);
         } else {
+            if (socialFriendCenter != null) socialFriendCenter.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.GONE);
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
             roomCenter.setVisibility(View.GONE);
@@ -2623,10 +2629,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         seatRings[idx] = mainSeatView.findViewById(R.id.vsSpeakRing);
         boolean speaking = seatNames[idx] != null && seatSpeaking[idx];
         SpeakRing.set(seatRings[idx], speaking);
+        View hostWave = mainSeatView.findViewById(R.id.vsHostWave);
+        if (hostWave != null) hostWave.setAlpha(speaking ? 1f : 0.58f);
+        avatar.setContentDescription(seatNames[idx] == null ? "房主主位，点击上麦" : seatNames[idx] + "，点击查看资料和操作");
         if (seatNames[idx] == null) {
             avatar.setText("+"); avatar.setBackgroundResource(R.drawable.ww_seat_empty);
-            name.setText("主位"); status.setText("点击上麦");
-            mainSeatView.setBackgroundResource(R.drawable.bg_seat_card_empty);
+            name.setText("房主主位"); status.setText("点击上麦"); status.setTextColor(0xFF00DCE8);
+            mainSeatView.setBackgroundResource(hostWave != null ? R.drawable.bg_room_host_banner : R.drawable.bg_seat_card_empty);
             crown.setVisibility(View.GONE); mic.setVisibility(View.GONE);
             muted.setVisibility(View.GONE); bubble.setVisibility(View.GONE); badge.setVisibility(View.GONE);
             asset.setVisibility(View.GONE);
@@ -2634,9 +2643,14 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         } else {
             Avatar.applySeat(avatar, seatIds[idx], seatNames[idx], seatAvatars[idx], idx);
             name.setText(seatNames[idx]);
-            mainSeatView.setBackgroundResource(speaking ? R.drawable.bg_seat_card_speaking
-                    : isMyUserToken(seatIds[idx]) ? R.drawable.bg_seat_card_me : R.drawable.bg_seat_card);
-            status.setText("★ 主位"); status.setTextColor(0xFFFFD25E);
+            if (hostWave != null) {
+                mainSeatView.setBackgroundResource(R.drawable.bg_room_host_banner);
+            } else {
+                mainSeatView.setBackgroundResource(speaking ? R.drawable.bg_seat_card_speaking
+                        : isMyUserToken(seatIds[idx]) ? R.drawable.bg_seat_card_me : R.drawable.bg_seat_card);
+            }
+            status.setText(seatHost[idx] ? "房主 / 主播" : "主麦位");
+            status.setTextColor(seatHost[idx] ? 0xFFFFD25E : 0xFFB8C4DD);
             crown.setVisibility(seatHost[idx] ? View.VISIBLE : View.GONE);
             mic.setVisibility(seatMic[idx] ? View.VISIBLE : View.GONE);
             muted.setVisibility(seatMuted[idx] ? View.VISIBLE : View.GONE);
