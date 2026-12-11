@@ -23,6 +23,7 @@ try { fs.rmSync(ALERT_LOG, { force: true }); } catch (_) {}
 const store = require('./store');
 const persistence = require('./persistence');
 const Gift = require('./gift');
+const GiftOrderIdentity = require('./gift_order_idempotency');
 let pass = 0;
 function ok(v, name) { assert.ok(v, name); pass++; console.log('  ✓ ' + name); }
 
@@ -54,6 +55,63 @@ function ok(v, name) { assert.ok(v, name); pass++; console.log('  ✓ ' + name);
   ok(fs.readdirSync(BACKUP_DIR).some(x => x.endsWith('.bak')), '权威快照自动生成轮转备份');
   const keys = await persistence.loadOrderKeys();
   ok(keys.some(x => x.key === 'u_persist|order_1'), '重启前可恢复订单幂等键');
+
+  ok(GiftOrderIdentity.matches({ sender_user_id: 'a', receiver_user_id: null,
+    gift_id: 'tea', gift_count: 2, room_id: null },
+  { senderUid: 'a', receiverUid: '', giftId: 'tea', count: 2, roomId: '' }),
+  '订单身份校验兼容 PostgreSQL 字段');
+  ok(!GiftOrderIdentity.matches({ uid: 'a', to_uid: 'b', gift_id: 'tea', cnt: 1, room_id: 'r1' },
+    { senderUid: 'a', receiverUid: 'b', giftId: 'cookie', count: 1, roomId: 'r1' }),
+  '礼物内容改变时订单身份校验失败');
+
+  const retentionState = store.state.platform;
+  retentionState.orders = {};
+  for (let i = 0; i < 5000; i++) {
+    const key = 'history-order-' + i;
+    retentionState.orders[key] = { order_id: key, uid: 'history-user', gift_id: 'tea',
+      cost: 5, cnt: 1, to_uid: '', room_id: '', created_at: i + 1 };
+  }
+  retentionState.walletLedger = Array.from({ length: 20000 }, (_, i) => ({
+    ledgerId: 'history-ledger-' + i, uid: 'history-user', bucket: 'wallet', delta: -1,
+    reference: 'history-ref-' + i, kind: 'historical', at: i + 1,
+  }));
+  const append = persistence.appendWalletLedger({ uid: 'retention-user', bucket: 'wallet',
+    delta: -1, reference: 'retention:append', kind: 'retention_test' });
+  ok(append.ok && store.state.platform.walletLedger.length === 20001
+      && store.state.platform.walletLedger[0].reference === 'history-ref-0',
+  '账本超过两万条仍完整保留历史分录');
+
+  const retentionWallet = Gift.walletOf('retention-user');
+  retentionWallet.diamonds = 100;
+  retentionWallet.expirable = 0;
+  retentionWallet.expireAt = 0;
+  persistence.upsertWallet('retention-user', retentionWallet);
+  const giftInput = { senderUid: 'retention-user', clientOrderId: 'retention_order_1',
+    giftId: 'tea', count: 1, unitPrice: 5, cost: 5, free: false,
+    receiverIncomeDiamonds: 0, roomId: '', eventRef: 'gift:retention-user|retention_order_1',
+    eventPayload: { giftId: 'tea', count: 1 }, at: Date.now() };
+  const giftCommit = persistence.atomicGift(giftInput);
+  ok(giftCommit.ok && Object.keys(store.state.platform.orders).length === 5001
+      && !!store.state.platform.orders['history-order-0']
+      && store.state.platform.walletLedger.length === 20002
+      && store.state.platform.walletLedger[0].reference === 'history-ref-0',
+  '原子送礼不会裁掉旧订单或旧流水');
+  Gift.syncWalletBalance('retention-user', giftCommit.wallet);
+  const conflictingGift = persistence.atomicGift({ ...giftInput, giftId: 'cookie', unitPrice: 1, cost: 1 });
+  ok(!conflictingGift.ok && conflictingGift.code === 'IDEMPOTENCY_KEY_REUSED'
+      && store.state.platform.walletBuckets['retention-user'].diamonds === 95,
+  '订单号冲突不重复扣款');
+  const localPurchase = Gift.localWalletAction('retention-user', 1, 'retention_test',
+    'retention_action_001', 'v1', () => ({}), { spendExpirable: false });
+  ok(localPurchase.ok && store.state.platform.walletLedger.length === 20003
+      && store.state.platform.walletLedger[0].reference === 'history-ref-0',
+  '本机购买流水超过两万条也不裁剪');
+  persistence.insertOrder('history-extra-order', 'history-user', 'tea', 5, 1, '');
+  ok(Object.keys(store.state.platform.orders).length === 5002
+      && !!store.state.platform.orders['history-order-0'],
+  '通用礼物订单索引不会删除最早订单');
+  await store.save();
+
   // 模拟进程重启：主快照损坏时，必须从最近有效备份恢复服务端资产，而不是回到空账本。
   fs.writeFileSync(DATA, '{ broken snapshot', 'utf8');
   const probe = spawnSync(process.execPath, ['-e', `
@@ -70,7 +128,7 @@ function ok(v, name) { assert.ok(v, name); pass++; console.log('  ✓ ' + name);
     '恢复后立即修复主快照');
   const alertText = fs.readFileSync(ALERT_LOG, 'utf8');
   ok(alertText.includes('snapshot_recovered'), '快照恢复写入安全告警审计');
-  console.log(`\n结果: ${pass}/11`);
+  console.log(`\n结果: ${pass} 项检查通过`);
   try { fs.rmSync(DATA, { force: true }); } catch (_) {}
   try { fs.rmSync(BACKUP_DIR, { recursive: true, force: true }); } catch (_) {}
   try { fs.rmSync(SECURITY_LOG, { force: true }); } catch (_) {}

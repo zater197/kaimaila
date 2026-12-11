@@ -13,6 +13,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const GiftOrderIdentity = require('./gift_order_idempotency');
 const AgePolicy = require('./age_policy');
 
 function text(value, max = 256) {
@@ -4094,6 +4095,11 @@ function create(pool, options = {}) {
            FROM km_gift_orders WHERE sender_user_id = $1 AND client_order_id = $2
            FOR UPDATE`, [senderUid, clientOrderId]);
       if (existing.rows && existing.rows[0]) {
+        if (!GiftOrderIdentity.matches(existing.rows[0], {
+          senderUid, receiverUid, giftId, count, roomId: source.roomId,
+        })) {
+          return { ok: false, code: 'IDEMPOTENCY_KEY_REUSED', err: '订单号已用于另一笔礼物交易' };
+        }
         const sender = await client.query(
           `SELECT diamonds, expirable_diamonds, free_gift_tickets,
                   EXTRACT(EPOCH FROM expirable_expires_at) * 1000 AS expire_at

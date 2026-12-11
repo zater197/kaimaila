@@ -367,7 +367,10 @@ const persistenceReady = persistence.hydrate(store, Gift.hydrateWallet)
     // 恢复后必须重算动态自增序号，避免重启后 id 冲突。
     if (Social && typeof Social.recalcMomentSeq === 'function') Social.recalcMomentSeq();
     if (hydrateResult && hydrateResult.ok === true
-        && Social && typeof Social.seedIfEmpty === 'function') Social.seedIfEmpty();
+        && Social && typeof Social.removeLegacySeedMoments === 'function') {
+      const removedSeeds = Social.removeLegacySeedMoments();
+      if (removedSeeds > 0) console.log('[social] removed legacy synthetic feed items', removedSeeds);
+    }
     try {
       const keys = await persistence.loadOrderKeys();
       if (Gift && typeof Gift.restoreSeenOrders === 'function') Gift.restoreSeenOrders(keys);

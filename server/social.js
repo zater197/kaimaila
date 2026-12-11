@@ -93,33 +93,31 @@ function recalcMomentSeq() {
 let momentSeq = 1;
 recalcMomentSeq();
 
-/**
- * 空朋友圈补种子。关键：不在模块加载期写云——那时早于 hydrate 门闸，
- * 若「本地空、云端非空」（重装/新实例）会把种子 upsert 进云并覆盖真实动态 id。
- * 由 server 在 persistenceReady 之后调用：本机快照已填充，这里直接跳过。
- */
-function seedIfEmpty() {
-  if (allMoments().length) return;
-  const seedTexts = [
-    '开麦啦里有谁一起玩狼人杀，晚上组个局～',
-    '今天抽到了预言家，第一晚就验出狼人，太爽了 🎉',
-    '有没有人一起海龟汤？我出题超难的。',
-  ];
-  const added = [];
-  seedTexts.forEach((text, i) => {
-    const m = {
-      id: 'm' + (momentSeq++), from: 'seed' + i, name: '开麦啦玩家',
-      text, time: Date.now() - (i + 1) * 3600000,
-      likes: new Set(), comments: [],
-    };
-    allMoments().push(m);
-    added.push(m);
-  });
-  store.saveSoon();               // 本地落盘（不写云）
-  // 云端此刻确实为空（hydrate 未填），逐条 upsert 种子，不再全表覆盖
-  added.forEach(m => store.saveMoments(allMoments(), m.id));
+const LEGACY_SEED_TEXTS = new Set([
+  '开麦啦里有谁一起玩狼人杀，晚上组个局～',
+  '今天抽到了预言家，第一晚就验出狼人，太爽了 🎉',
+  '有没有人一起海龟汤？我出题超难的。',
+]);
+
+function isLegacySyntheticSeed(moment) {
+  return !!moment
+    && /^seed[0-2]$/.test(String(moment.from || ''))
+    && String(moment.name || '') === '开麦啦玩家'
+    && LEGACY_SEED_TEXTS.has(String(moment.text || ''));
 }
-// 模块加载期只补内存，不写云；云写交给 seedIfEmpty() 在 hydrate 后决定
+
+/** 清理旧版本自动生成的样例动态；真实用户动态和关系不受影响。 */
+function removeLegacySeedMoments() {
+  const before = allMoments();
+  const cleaned = before.filter(moment => !isLegacySyntheticSeed(moment));
+  const removed = before.length - cleaned.length;
+  if (removed) {
+    store.state.moments = cleaned;
+    recalcMomentSeq();
+    if (!persistence.remoteAuthoritative) store.saveSoon();
+  }
+  return removed;
+}
 
 function avatarOf(id) {
   const p = store.getProfile(id);
@@ -357,7 +355,8 @@ function momentView(m, viewerId) {
 
 function momentListFor(viewerId) {
   return [...allMoments()].reverse()
-    .filter(m => !String(m.from || '').startsWith('bot_')
+    .filter(m => !isLegacySyntheticSeed(m)
+      && !String(m.from || '').startsWith('bot_')
       && !momentHidden(m) && !momentBlocked(viewerId, m.from))
     .map(m => momentView(m, viewerId));
 }
@@ -1247,6 +1246,7 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
 module.exports = {
   makeHandler, onlineUsers, momentListFor, pushUserLists, avatarOf,
   profileState,
-  addMoment, setLike, addComment, moderateMoment, broadcastMoments, recalcMomentSeq, seedIfEmpty,
+  addMoment, setLike, addComment, moderateMoment, broadcastMoments, recalcMomentSeq,
+  removeLegacySeedMoments,
   flushOffline,
 };

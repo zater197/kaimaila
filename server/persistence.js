@@ -7,6 +7,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const GiftOrderIdentity = require('./gift_order_idempotency');
 
 function storeRef() { return require('./store'); }
 function platformOf(store) {
@@ -79,7 +80,14 @@ function atomicGift(input = {}) {
       giftIncomeDiamonds: Math.max(0, Math.trunc(Number(row && row.giftIncomeDiamonds) || 0)),
     });
     const existing = platform.orders[orderKey];
-    if (existing) return { ok: true, duplicate: true, order: existing, wallet: walletView(sender) };
+    if (existing) {
+      if (!GiftOrderIdentity.matches(existing, {
+        senderUid, receiverUid, giftId, count, roomId: source.roomId,
+      })) {
+        return { ok: false, code: 'IDEMPOTENCY_KEY_REUSED', err: '订单号已用于另一笔礼物交易' };
+      }
+      return { ok: true, duplicate: true, order: existing, wallet: walletView(sender) };
+    }
 
     const senderWallet = walletView(sender);
     const receiverWallet = receiver ? walletView(receiver) : null;
@@ -125,8 +133,6 @@ function atomicGift(input = {}) {
       `gift:${orderKey}:debit`, 'gift_debit', receiverUid);
     if (receiverUid && expectedIncome > 0) addLedger(receiverUid, 'diamonds', expectedIncome,
       `gift:${orderKey}:income:${receiverUid}`, 'gift_income', senderUid);
-    if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
-
     platform.walletBuckets[senderUid] = nextSender;
     senderProfile.freeGiftTickets = nextSender.freeGiftTickets;
     platform.profiles[senderUid] = senderProfile;
@@ -144,11 +150,6 @@ function atomicGift(input = {}) {
       eventRef, eventRefHash: eventDigest, type: 'gift', status: 'pending',
       payload, attempts: 0, createdAt: at, updatedAt: at, lastErrorHash: '',
     };
-    const orderRows = Object.entries(platform.orders);
-    if (orderRows.length > 5000) {
-      orderRows.sort((a, b) => (Number(a[1].created_at) || 0) - (Number(b[1].created_at) || 0));
-      for (const [key] of orderRows.slice(0, orderRows.length - 5000)) delete platform.orders[key];
-    }
     return { ok: true, duplicate: false, order, wallet: { ...nextSender },
       receiverWallet: nextReceiver && { ...nextReceiver }, receiverIncomeDiamonds: expectedIncome };
   });
@@ -221,11 +222,6 @@ function insertOrder(orderId, uid, giftId, cost, cnt, toUid, receiverIncomeDiamo
     room_id: String(roomId || '').slice(0, 96),
     receiver_income_diamonds: Math.max(0, Math.trunc(Number(receiverIncomeDiamonds) || 0)),
     created_at: Date.now() };
-  const entries = Object.entries(p.orders);
-  if (entries.length > 5000) {
-    entries.sort((a, b) => (Number(a[1].created_at) || 0) - (Number(b[1].created_at) || 0));
-    for (const [key] of entries.slice(0, entries.length - 5000)) delete p.orders[key];
-  }
   store.saveSoon();
 }
 
@@ -267,7 +263,6 @@ function appendWalletLedger(entry) {
     at: Number(source.at) > 0 ? Number(source.at) : Date.now(),
   };
   p.walletLedger.push(row);
-  if (p.walletLedger.length > 20000) p.walletLedger.splice(0, p.walletLedger.length - 20000);
   store.saveSoon();
   return { ok: true, duplicate: false, entry: { ...row } };
 }

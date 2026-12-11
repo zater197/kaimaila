@@ -290,9 +290,6 @@ function localWalletAction(id, amount, action, requestKey, fingerprint, mutate, 
         bucket: 'wallet', delta: -n, reference, kind: `${kind}_purchase`,
         counterpartUid: '', meta: { action: kind, fingerprint: String(fingerprint || '').slice(0, 128) }, at: now,
       });
-      if (platform.walletLedger.length > 20000) {
-        platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
-      }
     }
     platform.walletBuckets[uid] = nextWallet;
     let safeResult = {};
@@ -437,7 +434,8 @@ async function handleRemoteGift(ws, s, m, gift, rooms, to, clientOrderId, cost) 
     eventRef, eventPayload, at: Date.now(),
   });
   if (!result || !result.ok) {
-    ws.send(JSON.stringify({ t: 'err', msg: result && result.err || '礼物暂时无法送出' }));
+    ws.send(JSON.stringify({ t: 'err', code: result && result.code || 'GIFT_REJECTED',
+      msg: result && result.err || '礼物暂时无法送出' }));
     return;
   }
   const settledIncome = Number.isFinite(Number(result.receiverIncomeDiamonds))
@@ -547,7 +545,9 @@ function makeHandler(rooms) {
         const orderKey = `${s.id}|${clientOrderId}`;
         const now = Date.now();
         cleanOrders(now);
-        if (seenOrders.has(orderKey)) {
+        const atomicOrderStore = persistence.remoteAuthoritative === true
+          || persistence.localGiftAtomic === true;
+        if (seenOrders.has(orderKey) && !atomicOrderStore) {
           // 同一订单重放：直接回成功，不重复扣款、不消耗限流额度
           ws.send(JSON.stringify({ t: 'gift_ok', id: clientOrderId, duplicate: true }));
           return true;

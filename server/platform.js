@@ -1156,7 +1156,6 @@ function creditExpirableDraft(platform, wallet, uid, amount, kind, reference, me
   platform.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
     bucket: 'expirable', delta: value, reference: ref, kind: type,
     counterpartUid: '', meta: cloneValue(meta) || {}, at: Date.now() });
-  if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
   return { expirable: wallet.expirable, expireAt: wallet.expireAt };
 }
 function roomLikeChestClaim(roomId, uid, requestId) {
@@ -2027,7 +2026,6 @@ function localDailyReward(id, operation, subject, requestId) {
     platform.walletLedger.push({ ledgerId: 'wl_' + crypto.randomBytes(12).toString('hex'), uid,
       bucket: 'expirable', delta: amount, reference, kind: 'daily_reward', counterpartUid: '',
       meta: { operation: op, subject: value, day }, at: Date.now() });
-    if (platform.walletLedger.length > 20000) platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
     return response;
   });
   if (!result || !result.ok) return { err: result && result.err || '每日奖励失败' };
@@ -2102,9 +2100,6 @@ function freeGiftClaim(id) {
         bucket: 'free_gift_ticket', delta, reference, kind: 'daily_free_gift_claim',
         counterpartUid: '', meta: { giftId: 'daily_rose', day }, at: Date.now(),
       });
-      if (platform.walletLedger.length > 20000) {
-        platform.walletLedger.splice(0, platform.walletLedger.length - 20000);
-      }
     }
     return { tickets: p.freeGiftTickets, giftId: 'daily_rose' };
   });
@@ -3226,7 +3221,6 @@ function familySpin(familyId, uid, requestId) {
       granted = { asset: p.temporaryAssets.family_badge };
     }
     s.spins += 1;
-    if (target.walletLedger.length > 20000) target.walletLedger.splice(0, target.walletLedger.length - 20000);
     return { reward: { id: reward.id, name: reward.name, oddsBps: reward.bps }, ...granted };
   });
   if (!result || !result.ok) return { err: result && result.err || '联盟扭蛋失败' };

@@ -4,11 +4,30 @@ const { spawn } = require('child_process');
 const WebSocket = require('ws');
 const os = require('os');
 const path = require('path');
+const fs = require('fs');
 
 // 3999 可能被本机微信插件占用；使用测试专用高位端口，避免把外部进程
 // 的端口占用误判为社交协议回归失败。
 const PORT = 43999;
-const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0', KM_DATA_FILE: path.join(os.tmpdir(), 'kaimaila-social-' + process.pid + '-' + PORT + '.json') }, stdio: 'ignore' });
+const DATA_FILE = path.join(os.tmpdir(), 'kaimaila-social-' + process.pid + '-' + PORT + '.json');
+const BACKUP_DIR = DATA_FILE + '.backups';
+const legacySeedTexts = [
+  '开麦啦里有谁一起玩狼人杀，晚上组个局～',
+  '今天抽到了预言家，第一晚就验出狼人，太爽了 🎉',
+  '有没有人一起海龟汤？我出题超难的。',
+];
+fs.writeFileSync(DATA_FILE, JSON.stringify({ moments: [
+  ...legacySeedTexts.map((text, i) => ({ id: 'm' + (i + 1), from: 'seed' + i,
+    name: '开麦啦玩家', text, time: Date.now() - (i + 1) * 3600000, likes: [], comments: [] })),
+  { id: 'm10', from: 'history_author', name: '历史作者', text: '保留的历史动态',
+    time: Date.now(), likes: [], comments: [] },
+] }), 'utf8');
+const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env,
+  PORT: String(PORT), SOCIAL_BOTS: '0', KM_CLOUD: '0', KM_DATA_FILE: DATA_FILE,
+  KM_BACKUP_DIR: BACKUP_DIR,
+  KM_SECURITY_LOG: path.join(os.tmpdir(), 'kaimaila-social-security-' + process.pid + '.jsonl'),
+  KM_ALERT_LOG: path.join(os.tmpdir(), 'kaimaila-social-alerts-' + process.pid + '.jsonl'),
+}, stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function waitHealth() {
   for (let i = 0; i < 80; i++) {
@@ -57,6 +76,13 @@ class Client {
   if (!await waitHealth()) { srv.kill(); throw new Error('社交测试服务启动失败'); }
   const a = new Client(), b = new Client();
   await a.open('测试甲'); await b.open('测试乙');
+  a.send({ t: 'moment_list' });
+  const initialMoments = await a.wait(m => m.t === 'moment_list');
+  check('旧虚构样例被清理且已有动态保留', !!initialMoments
+      && initialMoments.moments.length === 1 && initialMoments.moments[0].id === 'm10');
+  await sleep(200);
+  const persistedMoments = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')).moments;
+  check('旧样例不会继续留在本机快照', persistedMoments.length === 1 && persistedMoments[0].id === 'm10');
   console.log('\n=== 在线用户 ===');
   a.send({ t: 'user_list' });
   const ul = await a.wait(m => m.t === 'user_list');

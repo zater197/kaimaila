@@ -165,6 +165,16 @@ async function waitHealth() {
     check('重放未重复扣款', wal.wallet.diamonds === initial - 5,
         'diamonds=' + wal.wallet.diamonds);
 
+    a.drain();
+    a.send({ t: 'gift_send', giftId: 'cookie', to: 'giftB', count: 1, clientOrderId: 'o1' });
+    const reusedOrderId = await a.wait('err');
+    check('同一订单号改用不同礼物会被拒绝', reusedOrderId.code === 'IDEMPOTENCY_KEY_REUSED',
+        JSON.stringify(reusedOrderId));
+    a.send({ t: 'wallet_get' });
+    const afterReusedOrderId = await a.wait('wallet');
+    check('订单号冲突不会再次扣款', afterReusedOrderId.wallet.diamonds === initial - 5,
+        'diamonds=' + afterReusedOrderId.wallet.diamonds);
+
     // 5. 伪造礼物 id 被拒
     a.drain();
     a.send({ t: 'gift_send', giftId: 'free_gold', to: 'giftB', count: 99, clientOrderId: 'o2' });
