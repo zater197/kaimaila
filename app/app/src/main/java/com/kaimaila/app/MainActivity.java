@@ -916,6 +916,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         if (v != null) v.setText(loggedIn ? "账号已登录 · 管理" : "登录 / 注册账号");
         TextView quick = findViewById(R.id.btnAccountQuick);
         if (quick != null) quick.setText(loggedIn ? "账号已登录 · 管理" : "登录 / 注册账号");
+        TextView recharge = findViewById(R.id.btnRecharge);
+        if (recharge != null) recharge.setText(loggedIn ? "充值" : "登录后充值");
     }
 
     /** 身份资产条：数值全部来自服务端权威，客户端只格式化展示 */
@@ -938,7 +940,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
                     sign != null && sign.optBoolean("today") ? "已签到 ✓" : "每日签到");
             TextView diamond = findViewById(R.id.meDiamond);
             // 金币已在身份统计行单独展示；钱包标题只保留主钻石余额，避免小屏换行截断。
-            if (diamond != null) diamond.setText("我的账户：💎 " + pm.diamonds());
+            boolean loggedIn = Net.get().myAccountToken != null && !Net.get().myAccountToken.isEmpty();
+            if (diamond != null) diamond.setText((loggedIn ? "我的账户：💎 " : "游客余额：💎 ") + pm.diamonds());
         } catch (Exception ignored) { }
     }
 
@@ -2019,6 +2022,10 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
     }
 
     private void openRecharge() {
+        if (Net.get().myAccountToken == null || Net.get().myAccountToken.isEmpty()) {
+            startActivityForResult(new Intent(this, LoginActivity.class), REQ_ACCOUNT);
+            return;
+        }
         startActivity(new Intent(this, RechargeActivity.class));
     }
 

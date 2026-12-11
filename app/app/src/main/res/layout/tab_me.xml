@@ -297,6 +297,7 @@
                     android:id="@+id/btnRecharge"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"
+                    android:minWidth="112dp"
                     android:background="@drawable/dm_green_btn"
                     android:gravity="center"
                     android:paddingStart="16dp"

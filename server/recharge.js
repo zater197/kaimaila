@@ -284,6 +284,10 @@ function makeHandler() {
             ? String(process.env.KM_PAYMENT_PROVIDER || 'gateway') : '' });
         return true;
       case 'recharge_create': {
+        if (!s || !s.accountLoginId) {
+          send(ws, { t: 'recharge_error', code: 'LOGIN_REQUIRED', msg: '请先登录或注册账号后再充值' });
+          return true;
+        }
         const clientOrderId = String(m.clientOrderId || '');
         if (!/^[A-Za-z0-9_-]{8,96}$/.test(clientOrderId)) {
           send(ws, { t: 'recharge_error', code: 'INVALID_ORDER_ID', msg: '充值订单号无效，请重试' }); return true;
@@ -310,6 +314,10 @@ function makeHandler() {
         return true;
       }
       case 'recharge_status': {
+        if (!s || !s.accountLoginId) {
+          send(ws, { t: 'recharge_error', code: 'LOGIN_REQUIRED', msg: '请先登录或注册账号后再查询充值订单' });
+          return true;
+        }
         if (persistence.remoteAuthoritative === true) {
           persistence.getRechargeOrder({ orderId: m.orderId, uid: s.id }).then(order => {
             if (!order) send(ws, { t: 'recharge_error', code: 'ORDER_NOT_FOUND', msg: '充值订单不存在' });

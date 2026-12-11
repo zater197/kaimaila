@@ -18,6 +18,15 @@ function ok(condition, name) { assert.ok(condition, name); pass++; console.log('
 
 console.log('==== 充值业务单测 ====');
 ok(Recharge.catalog().length === 3, '服务端商品目录可读');
+const handleRecharge = Recharge.makeHandler();
+let guestReply = null;
+const guestWs = { send: raw => { guestReply = JSON.parse(raw); } };
+ok(handleRecharge(guestWs, { id: 'u_guest_recharge' }, { t: 'recharge_create',
+  productId: 'diamonds_60', clientOrderId: 'guest_recharge_001' })
+  && guestReply.code === 'LOGIN_REQUIRED', '游客不能创建充值订单');
+guestReply = null;
+ok(handleRecharge(guestWs, { id: 'u_guest_recharge' }, { t: 'recharge_status', orderId: 'p_unknown' })
+  && guestReply.code === 'LOGIN_REQUIRED', '游客不能查询充值订单');
 const clientOrderId = 'client_recharge_001';
 const made = Recharge.create('u_recharge_001', 'diamonds_60', clientOrderId);
 ok(made.order.status === P.STATUS.PENDING && made.order.priceFen === 600, '创建订单只进入待支付');
@@ -74,4 +83,4 @@ const rejectedConflict = Recharge.handleCallback(rawConflict, {
 });
 ok(rejectedConflict.ok === false && rejectedConflict.code === 'PROVIDER_EVENT_REUSED',
   '供应商事件号跨订单复用被拒');
-console.log(`\n结果: ${pass}/9`);
+console.log(`\n结果: ${pass}/11`);
