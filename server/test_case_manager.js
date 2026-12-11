@@ -86,4 +86,25 @@ ok(true, '客服不能登记正式证据');
 const escalated = manager.update(mod, alertCase.caseId, { status: 'ESCALATED', note: '升级安全值班' });
 ok(escalated.priority === 'URGENT' && escalated.status === 'ESCALATED', '高风险案件可升级为紧急处置');
 ok(auditRows.some(row => row.action === 'case.claimed') && auditRows.some(row => row.action === 'case.updated'), '领取和处置均写入审计');
-console.log(`\n结果: ${pass}/18`);
+
+for (let i = 0; i < 105; i++) {
+  manager.addLink(mod, alertCase.caseId, {
+    kind: 'review', refType: 'audit', refId: 'review_' + i, status: 'OPEN',
+  });
+}
+const retainedLinks = manager.listLinks(mod, alertCase.caseId);
+const retainedCase = manager.list(mod).find(row => row.caseId === alertCase.caseId);
+ok(retainedLinks.length > 100 && retainedLinks.some(row => row.refId === 'a1'),
+  '超过一百条关联仍保留早期证据引用');
+ok(retainedCase.events.length > 100 && retainedCase.events[0].action === 'created',
+  '超过一百条事件仍保留案件创建与完整处理时间线');
+
+const bulkState = { platform: { ops: { cases: [] } } };
+const bulkManager = new CaseManager({ state: bulkState, clock: () => now });
+const bulkReports = Array.from({ length: 5001 }, (_, i) => ({
+  reportId: 'bulk_report_' + i, orgId: 'kaimaila', risk: 'low', status: 'open', createdAt: now + i,
+}));
+const bulkSync = bulkManager.sync({ reports: bulkReports });
+ok(bulkSync.total === 5001 && bulkManager.list(mod).length === 5001,
+  '案件超过五千条后仍全部保留并可从后台队列读取');
+console.log(`\n结果: ${pass} 项检查通过`);

@@ -249,7 +249,6 @@ class CaseManager {
         priority: PRIORITY.HIGH, risk: 'medium', sourceStatus: row && row.status,
         createdAt: row && row.createdAt }, now)) created += 1;
     });
-    if (this.rows.length > 5000) this.rows.splice(0, this.rows.length - 5000);
     return { created, total: this.rows.length };
   }
 
@@ -267,7 +266,6 @@ class CaseManager {
       row.updatedAt = Math.max(Number(row.updatedAt) || 0, at);
       if (!Array.isArray(row.events)) row.events = [];
       row.events.push(eventRow('sla_breached', { adminId: 'system' }, '案件 SLA 已逾期', at));
-      if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
       this._audit('case.sla_breached', { adminId: 'system', roles: ['system'] }, row, {
         sourceType: row.sourceType, priority: row.priority, slaDueAt: row.slaDueAt,
       });
@@ -289,7 +287,7 @@ class CaseManager {
       && (!wantedStatus || row.status === wantedStatus)
       && (!wantedSource || row.sourceType === wantedSource)
       && (!wantedSla || slaState(row, now) === wantedSla))
-      .slice(-1000).reverse().map(row => ({ ...clone(row), links: clone(row.links || []), slaState: slaState(row, now) }));
+      .reverse().map(row => ({ ...clone(row), links: clone(row.links || []), slaState: slaState(row, now) }));
   }
 
   stats(actor) {
@@ -335,11 +333,9 @@ class CaseManager {
     const duplicate = row.links.find(item => item && item.linkId === record.linkId);
     if (duplicate) return { ...clone(duplicate), duplicate: true };
     row.links.push(record);
-    if (row.links.length > 100) row.links.splice(0, row.links.length - 100);
     row.updatedAt = record.createdAt;
     if (!Array.isArray(row.events)) row.events = [];
     row.events.push(eventRow('link_added', actor, '', record.createdAt));
-    if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
     this._audit('case.linked', actor, row, {
       linkId: record.linkId, kind: record.kind, refType: record.refType,
       status: record.status, actionCode: record.actionCode,
@@ -391,7 +387,6 @@ class CaseManager {
       row.updatedAt = existing.sealedAt;
       if (!Array.isArray(row.events)) row.events = [];
       row.events.push(eventRow('evidence_sealed', actor, '受控证据清单已封存', existing.sealedAt));
-      if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
       this._audit('case.evidence.sealed', actor, row, {
         linkId: existing.linkId, refType: existing.refType, status: existing.status,
       });
@@ -445,7 +440,6 @@ class CaseManager {
     if (slaState(row, now) === SLA_STATE.BREACHED && !Number(row.slaBreachedAt)) row.slaBreachedAt = now;
     if (!Array.isArray(row.events)) row.events = [];
     row.events.push(eventRow(nextStatus.toLowerCase(), actor, patch.note, now));
-    if (row.events.length > 100) row.events.splice(0, row.events.length - 100);
     this._audit('case.updated', actor, row, {
       status: row.status, priority: row.priority, resolutionCode: row.resolutionCode,
     });
