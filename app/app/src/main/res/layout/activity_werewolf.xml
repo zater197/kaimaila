@@ -74,10 +74,12 @@
 
             <Button
                 android:id="@+id/btnStart"
-                android:layout_width="44dp"
+                android:layout_width="56dp"
                 android:layout_height="30dp"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/dm_green_btn"
+                android:gravity="center"
+                android:singleLine="true"
                 android:text="开始"
                 android:textColor="#FF04251B"
                 android:textSize="11sp" />
@@ -917,23 +919,79 @@
 
     <LinearLayout
         android:id="@+id/popCard"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:background="@drawable/bg_glass_card"
+        android:layout_marginHorizontal="20dp"
+        android:background="@drawable/bg_ww_role_card"
         android:orientation="vertical"
         android:padding="16dp"
         android:visibility="gone">
-        <TextView android:id="@+id/popTab" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        <TextView android:id="@+id/popIcon" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        <TextView android:id="@+id/popName" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        <TextView android:id="@+id/popText" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        <Button android:id="@+id/actionSkip" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+        <TextView
+            android:id="@+id/popTab"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:textColor="#FFFFD979"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+        <ImageView
+            android:id="@+id/popRoleArt"
+            android:layout_width="204dp"
+            android:layout_height="204dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_ww_role_art"
+            android:clipToOutline="true"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/popIcon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/popName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:textColor="#FFFFEBC1"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/popText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:paddingHorizontal="6dp"
+            android:lineSpacingExtra="3dp"
+            android:textColor="#FFE9E7F5"
+            android:textSize="14sp" />
+        <Button
+            android:id="@+id/actionSkip"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
         <TextView android:id="@+id/actionTitle" android:layout_width="0dp" android:layout_height="0dp" />
         <TextView android:id="@+id/actionIcon" android:layout_width="0dp" android:layout_height="0dp" />
         <TextView android:id="@+id/actionHint" android:layout_width="0dp" android:layout_height="0dp" />
         <TextView android:id="@+id/actionTimer" android:layout_width="0dp" android:layout_height="0dp" />
-        <Button android:id="@+id/popOk" android:layout_width="wrap_content" android:layout_height="36dp" android:text="确定" />
+        <Button
+            android:id="@+id/popOk"
+            android:layout_width="168dp"
+            android:layout_height="46dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_ww_role_confirm"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:text="确定"
+            android:textAllCaps="false"
+            android:textColor="#FF48290A"
+            android:textSize="16sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout

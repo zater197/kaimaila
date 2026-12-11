@@ -39,6 +39,7 @@ function runRuleChecks(check) {
 
   check('预言家提示准确说明查验阵营', /阵营/.test(WerewolfGame.ROLE_DESC.seer) && /好人/.test(WerewolfGame.ROLE_DESC.seer), WerewolfGame.ROLE_DESC.seer);
   check('守卫提示包含可自守和不可连续守护', /可守自己/.test(WerewolfGame.ROLE_DESC.guard) && /不能连续两晚/.test(WerewolfGame.ROLE_DESC.guard), WerewolfGame.ROLE_DESC.guard);
+  check('六类身份提示都明确阵营', WerewolfGame.ROLE_DESC.werewolf.includes('【狼人】') && ['seer','witch','hunter','guard','villager'].every(role => WerewolfGame.ROLE_DESC[role].includes('【好人】')));
 
   // 1) 同晚双药被拒 + 合法用药生效
   {

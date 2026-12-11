@@ -17,6 +17,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.GridView;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -118,6 +119,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     // 参考图版式：身份卡 / 提示卡 / 投票结果卡 / 全屏技能特效
     private View popCard, voteCard, fxOverlay;
     private TextView popTab, popIcon, popName, popText;
+    private ImageView popRoleArt;
     private TextView voteText, fxIcon, fxTitle;
     private String voteBrief, voteFull;
     private boolean voteDetailOn = false;
@@ -241,6 +243,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         popIcon = findViewById(R.id.popIcon);
         popName = findViewById(R.id.popName);
         popText = findViewById(R.id.popText);
+        popRoleArt = findViewById(R.id.popRoleArt);
         voteCard = findViewById(R.id.voteCard);
         voteText = findViewById(R.id.voteText);
         fxOverlay = findViewById(R.id.fxOverlay);
@@ -819,11 +822,12 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     }
 
     private void resetSeat(int i) {
-        avatars[i].setText("⟳");
+        avatars[i].setText("＋");
         avatars[i].setBackgroundResource(R.drawable.ww_seat_empty);
         avatars[i].setAlpha(0.85f);
         names[i].setText("");
         if (statuses[i] != null) statuses[i].setText("");
+        if (seats[i] != null) seats[i].setContentDescription((i + 1) + "号空位，点击上麦");
         avatars[i].setTag(null);
         crowns[i].setVisibility(View.GONE);
         mics[i].setVisibility(View.GONE);
@@ -1542,7 +1546,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         if (txtTableInfo != null) {
             txtTableInfo.setText(buildBoardText(lobby, alive, day));
         }
-        if (txtAliveTag != null) txtAliveTag.setText(alive + " 人存活");
+        if (txtAliveTag != null) txtAliveTag.setText(lobby ? alive + " 人就位" : alive + " 人存活");
         if (txtPhaseIcon != null) {
             String icon;
             switch (phase) {
@@ -2042,6 +2046,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
 
     /** 身份卡 / 提示卡：橙色标签 + 蓝色卡片 + 单个确定按钮 */
     private void showPopCard(String tab, String icon, String name, String text) {
+        popRoleArt.setVisibility(View.GONE);
         popTab.setText(tab);
         if (TextUtils.isEmpty(icon)) {
             popIcon.setVisibility(View.GONE);
@@ -2272,8 +2277,6 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             // 换座后光圈按玩家 id 重新归属，绝不能留在旧座位上空亮
             speaking[i] = false;
             resetSeat(i);
-            if ("lobby".equals(phase) || "gameover".equals(phase))
-                names[i].setText("点击上麦");
         }
         // 麦位占用：房间里的人数可能远多于 9，只有坐上麦位的人参与
         seatedCount = 0;
@@ -2339,6 +2342,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
                 applySeatAvatar(idx, id, name, av);
                 avatars[idx].setTag(id);
                 names[idx].setText(name);
+                seats[idx].setContentDescription(name + "，" + seat + "号麦位" + (alive ? "" : "，已出局"));
                 names[idx].setAlpha(alive ? 1f : 0.5f);
                 avatars[idx].setAlpha(alive ? 1f : 0.62f);
                 // 出局灰度（设计稿 filter: grayscale(1) brightness(.62)）
@@ -2504,7 +2508,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         }
         btnStart.setVisibility(canDecide ? View.VISIBLE : View.GONE);
         btnEnd.setVisibility(canDecide && playing ? View.VISIBLE : View.GONE);
-        if ("gameover".equals(phase)) btnStart.setText("再来一局");
+        if ("gameover".equals(phase)) btnStart.setText("重开");
         else if ("lobby".equals(phase)) btnStart.setText("开始");
         if ("lobby".equals(phase)) {
             txtNotice.setText(seatedCount >= seatLimit ? "已满足开局人数 · " + seatedCount + "/" + seatLimit
@@ -2539,6 +2543,13 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     private void showRoleCard(String role, String desc) {
         String description = TextUtils.isEmpty(desc) ? roleDesc(role) : desc;
         showPopCard("你的身份", roleIcon(role), roleName(role), description);
+        int artwork = roleArtResource(role);
+        if (artwork != 0) {
+            popRoleArt.setImageResource(artwork);
+            popRoleArt.setVisibility(View.VISIBLE);
+            popIcon.setVisibility(View.GONE);
+        }
+        actionSkip.setVisibility(View.GONE);
     }
 
     private void showGameOver(JSONObject m) {
@@ -2563,7 +2574,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         // 房主/1号位底部按钮直接变成"再来一局"，一点即开局
         if (isHost || isSeat1) {
             btnStart.setVisibility(View.VISIBLE);
-            btnStart.setText("再来一局");
+            btnStart.setText("重开");
         }
     }
 
@@ -2601,6 +2612,18 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             default: return "村民";
         }
     }
+    private int roleArtResource(String r) {
+        switch (r == null ? "" : r) {
+            case "werewolf": return R.drawable.ww_role_werewolf;
+            case "seer": return R.drawable.ww_role_seer;
+            case "witch": return R.drawable.ww_role_witch;
+            case "hunter": return R.drawable.ww_role_hunter;
+            case "guard": return R.drawable.ww_role_guard;
+            case "villager": return R.drawable.ww_role_villager;
+            default: return 0;
+        }
+    }
+
     private String roleIcon(String r) {
         switch (r == null ? "" : r) {
             case "werewolf": return "🐺";
