@@ -1039,4 +1039,84 @@
         <GridView android:id="@+id/gridGifts" android:layout_width="match_parent" android:layout_height="120dp" android:numColumns="3" />
         <Button android:id="@+id/btnSendGift" android:layout_width="match_parent" android:layout_height="36dp" android:text="送出礼物" />
     </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/gameResultOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#D9120B22"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginHorizontal="18dp"
+            android:layout_marginVertical="18dp"
+            android:background="@drawable/bg_ww_role_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/gameResultTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:maxLines="1"
+                android:textColor="#FFFFD979"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/gameResultArt"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_ww_role_art"
+                android:clipToOutline="true"
+                android:contentDescription="狼人杀阵营胜利插画"
+                android:minHeight="160dp"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="本局身份"
+                android:textColor="#FFFFEBC1"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="104dp"
+                android:layout_marginTop="4dp"
+                android:fillViewport="true">
+                <TextView
+                    android:id="@+id/gameResultRoster"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="#FFE9E7F5"
+                    android:textSize="13sp" />
+            </ScrollView>
+
+            <Button
+                android:id="@+id/btnGameResultClose"
+                android:layout_width="168dp"
+                android:layout_height="44dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_ww_role_confirm"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:text="查看身份"
+                android:textAllCaps="false"
+                android:textColor="#FF48290A"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

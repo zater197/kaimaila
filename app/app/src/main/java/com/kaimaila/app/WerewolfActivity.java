@@ -117,9 +117,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     private Button btnWitchSave, btnWitchPoison, btnWitchSkip;
 
     // 参考图版式：身份卡 / 提示卡 / 投票结果卡 / 全屏技能特效
-    private View popCard, voteCard, fxOverlay;
+    private View popCard, voteCard, fxOverlay, gameResultOverlay;
     private TextView popTab, popIcon, popName, popText;
-    private ImageView popRoleArt;
+    private ImageView popRoleArt, gameResultArt;
+    private TextView gameResultTitle, gameResultRoster;
     private TextView voteText, fxIcon, fxTitle;
     private String voteBrief, voteFull;
     private boolean voteDetailOn = false;
@@ -244,6 +245,10 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         popName = findViewById(R.id.popName);
         popText = findViewById(R.id.popText);
         popRoleArt = findViewById(R.id.popRoleArt);
+        gameResultOverlay = findViewById(R.id.gameResultOverlay);
+        gameResultArt = findViewById(R.id.gameResultArt);
+        gameResultTitle = findViewById(R.id.gameResultTitle);
+        gameResultRoster = findViewById(R.id.gameResultRoster);
         voteCard = findViewById(R.id.voteCard);
         voteText = findViewById(R.id.voteText);
         fxOverlay = findViewById(R.id.fxOverlay);
@@ -2029,6 +2034,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     // ------------------------------------------------ 参考图版式：卡片 / 特效 / 票型
     private void popOkBind() {
         findViewById(R.id.popOk).setOnClickListener(v -> hidePopCard());
+        findViewById(R.id.btnGameResultClose).setOnClickListener(v ->
+                gameResultOverlay.setVisibility(View.GONE));
         popCard.setOnClickListener(v -> hidePopCard());
         voteCard.setOnClickListener(v -> voteCard.setVisibility(View.GONE));
         findViewById(R.id.voteDetail).setOnClickListener(v -> {
@@ -2558,24 +2565,45 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         String title = abort ? "⏹ 对局提前结束 · 身份公布" : (wolfWin ? "🐺 狼人获胜" : "🌙 好人获胜");
         StringBuilder sb = new StringBuilder(abort ? "⏹ 对局提前结束，全部身份公布：\n\n"
                 : (wolfWin ? "🐺 狼人获胜！\n\n" : "🌙 好人获胜！\n\n"));
+        StringBuilder roster = new StringBuilder();
         JSONArray reveal = m.optJSONArray("reveal");
         if (reveal != null) {
             for (int i = 0; i < reveal.length(); i++) {
                 JSONObject r = reveal.optJSONObject(i);
-                if (r != null) sb.append(r.optInt("seat")).append("号 ")
-                        .append(r.optString("name")).append(" — ")
-                        .append(roleName(r.optString("role")))
-                        .append(r.optBoolean("alive") ? "（存活）" : "（出局）").append("\n");
+                if (r != null) {
+                    String line = r.optInt("seat") + "号  " + r.optString("name") + " — "
+                            + roleName(r.optString("role"))
+                            + (r.optBoolean("alive") ? " · 存活" : " · 出局");
+                    sb.append(line).append("\n");
+                    roster.append(line).append("\n");
+                }
             }
         }
         addChat(sb.toString());
-        showCard(title, sb.toString());
+        if (abort) showCard(title, sb.toString());
+        else showVictoryCard(wolfWin, title, roster.toString());
         updateSeats(lastPlayers, lastSeats, phase);
         // 房主/1号位底部按钮直接变成"再来一局"，一点即开局
         if (isHost || isSeat1) {
             btnStart.setVisibility(View.VISIBLE);
             btnStart.setText("重开");
         }
+    }
+
+    private void showVictoryCard(boolean wolfWin, String title, String roster) {
+        gameResultTitle.setText(title);
+        gameResultArt.setImageResource(wolfWin ? R.drawable.ww_win_wolf : R.drawable.ww_win_good);
+        gameResultArt.setContentDescription(wolfWin ? "狼人阵营胜利插画" : "好人阵营胜利插画");
+        gameResultRoster.setText(TextUtils.isEmpty(roster) ? "本局身份已公开" : roster.trim());
+        popCard.setVisibility(View.GONE);
+        ruleCard.setVisibility(View.GONE);
+        voteCard.setVisibility(View.GONE);
+        actionBar.setVisibility(View.GONE);
+        witchBar.setVisibility(View.GONE);
+        giftPanel.setVisibility(View.GONE);
+        wolfPanel.setVisibility(View.GONE);
+        waitBar.setVisibility(View.GONE);
+        gameResultOverlay.setVisibility(View.VISIBLE);
     }
 
     private void showRules() {
