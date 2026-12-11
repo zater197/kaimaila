@@ -1,12 +1,21 @@
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const testDir = path.join(os.tmpdir(), 'kaimaila-test-recharge-' + process.pid);
+fs.mkdirSync(testDir, { recursive: true });
 process.env.KM_CLOUD = '0';
 process.env.KM_PAYMENT_SECRET = 'recharge_test_secret';
 process.env.KM_PAYMENT_PROVIDER = 'test-gateway';
-process.env.KM_DATA_FILE = require('path').join(require('os').tmpdir(),
-  'kaimaila-test-recharge-' + process.pid + '.json');
-process.env.KM_SECURITY_LOG = require('path').join(require('os').tmpdir(),
-  'kaimaila-test-recharge-' + process.pid + '.security.jsonl');
+process.env.KM_DATA_FILE = path.join(testDir, 'store.json');
+process.env.KM_BACKUP_DIR = path.join(testDir, 'backups');
+process.env.KM_SECURITY_LOG = path.join(testDir, 'security.jsonl');
+process.env.KM_ALERT_LOG = path.join(testDir, 'alerts.jsonl');
+process.env.KM_ALERT_DELIVERY_FILE = path.join(testDir, 'alert-deliveries.json');
+process.env.KM_ALERT_WEBHOOK_URL = '';
+process.env.KM_ALERT_WEBHOOK_SECRET = '';
+process.on('exit', () => fs.rmSync(testDir, { recursive: true, force: true }));
 
 const assert = require('assert');
 const Recharge = require('./recharge');
