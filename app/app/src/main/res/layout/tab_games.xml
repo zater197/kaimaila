@@ -37,7 +37,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="选一个玩法，马上开局"
+                    android:text="多人组局与轻量小游戏"
                     android:textColor="@color/faint"
                     android:textSize="@dimen/kai_meta_size" />
             </LinearLayout>
@@ -51,58 +51,20 @@
                 android:gravity="center"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="房间"
+                android:text="找房"
                 android:textColor="@color/green"
                 android:textSize="11sp"
                 android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/gameHallHero"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/kai_block_gap"
-            android:background="@drawable/bg_home_banner"
-            android:orientation="vertical"
-            android:padding="@dimen/kai_card_padding">
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="今晚，开一局"
-                android:textColor="@color/txt"
-                android:textSize="@dimen/kai_title_size"
-                android:textStyle="bold" />
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                 android:text="真实房间 · 服务端记录 · 随时可退"
-                android:textColor="@color/txt2"
-                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/kai_section_gap"
-            android:text="一起玩"
+            android:text="多人对局"
             android:textColor="@color/txt"
             android:textSize="15sp"
             android:textStyle="bold" />
-
-        <LinearLayout
-            android:id="@+id/gameEntryChat"
-            style="@style/KaiListCard"
-            android:layout_marginTop="10dp"
-            android:clickable="true"
-            android:focusable="true">
-            <TextView style="@style/KaiGameIcon" android:text="💬" android:background="@drawable/bg_game_memory" />
-            <LinearLayout style="@style/KaiListTextGroup">
-                <TextView style="@style/KaiListTitle" android:text="交友房" />
-                <TextView style="@style/KaiListSub" android:text="多人开麦聊天 · 点头像看资料、关注或拉黑" />
-            </LinearLayout>
-            <TextView style="@style/KaiListGo" android:text="进房 ›" />
-        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/gameEntryWolf"
@@ -143,54 +105,20 @@
             <TextView style="@style/KaiListGo" android:text="开玩 ›" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/gameEntryMovie"
-            style="@style/KaiListCard"
-            android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone">
-            <TextView style="@style/KaiGameIcon" android:text="🎬" android:background="@drawable/bg_game_memory" />
-            <LinearLayout style="@style/KaiListTextGroup">
-                <TextView style="@style/KaiListTitle" android:text="一起看电影" />
-                <TextView style="@style/KaiListSub" android:text="声画同步 · 边看边聊 · 房主控制播放" />
-            </LinearLayout>
-            <TextView style="@style/KaiListGo" android:text="进放映厅 ›" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/gameEntryShare"
-            style="@style/KaiListCard"
-            android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone">
-            <TextView style="@style/KaiGameIcon" android:text="📱" android:background="@drawable/bg_game_snake" />
-            <LinearLayout style="@style/KaiListTextGroup">
-                <TextView style="@style/KaiListTitle" android:text="屏幕共享围观" />
-                <TextView style="@style/KaiListSub" android:text="一人操作全房看 · 语音支招 · 可随时停止" />
-            </LinearLayout>
-            <TextView style="@style/KaiListGo" android:text="去围观 ›" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/gameEntryParty"
-            style="@style/KaiListCard"
-            android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone">
-            <TextView style="@style/KaiGameIcon" android:text="🎤" android:background="@drawable/bg_game_draw" />
-            <LinearLayout style="@style/KaiListTextGroup">
-                <TextView style="@style/KaiListTitle" android:text="语音派对" />
-                <TextView style="@style/KaiListSub" android:text="多人长聊 · 麦位互动 · 房间内可送礼" />
-            </LinearLayout>
-            <TextView style="@style/KaiListGo" android:text="开房 ›" />
-        </LinearLayout>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/kai_section_gap"
+            android:text="轻量同玩"
+            android:textColor="@color/txt"
+            android:textSize="15sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:id="@+id/gameEntryMemory"
             style="@style/KaiListCard"
             android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone">
+            android:focusable="true">
             <TextView style="@style/KaiGameIcon" android:text="🃏" android:background="@drawable/bg_game_memory" />
             <LinearLayout style="@style/KaiListTextGroup">
                 <TextView style="@style/KaiListTitle" android:text="记忆翻牌" />
@@ -203,8 +131,7 @@
             android:id="@+id/gameEntrySnake"
             style="@style/KaiListCard"
             android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone">
+            android:focusable="true">
             <TextView style="@style/KaiGameIcon" android:text="🐍" android:background="@drawable/bg_game_snake" />
             <LinearLayout style="@style/KaiListTextGroup">
                 <TextView style="@style/KaiListTitle" android:text="贪吃蛇" />
@@ -213,18 +140,5 @@
             <TextView style="@style/KaiListGo" android:text="开玩 ›" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/gameMoreToggle"
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/kai_touch_min"
-            android:layout_marginTop="@dimen/kai_block_gap"
-            android:background="@drawable/dm_green_outline"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="更多玩法 · 5"
-            android:textColor="@color/green"
-            android:textSize="12sp"
-            android:textStyle="bold" />
     </LinearLayout>
 </ScrollView>

@@ -311,29 +311,14 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         }
     }
 
-    /** 游戏大厅的正式入口；每张卡都映射到现有真实房间或服务端权威玩法。 */
+    /** 游戏页只列出游戏；语音房、观影和屏幕围观从找房及房间内工具进入。 */
     private void setupGames() {
         click(R.id.gameHallRoom, this::showRoomsDirectory);
-        click(R.id.gameEntryChat, () -> {
-            showRoomsDirectory();
-            setRoomKind("chat");
-        });
         click(R.id.gameEntryWolf, () -> createGameRoom("狼人杀局", "ww"));
         click(R.id.gameEntryTetris, () -> createGameRoom("俄罗斯方块局", "tr"));
         click(R.id.gameEntryDraw, () -> openRoomThenGame("drawguess", "你画我猜房"));
-        click(R.id.gameEntryMovie, () -> openRoomThen("watch", "一起看电影房"));
-        click(R.id.gameEntryShare, () -> openRoomThen("screen", "屏幕共享房"));
-        click(R.id.gameEntryParty, () -> showCreateRoomDialog("music"));
         click(R.id.gameEntryMemory, () -> openRoomThenGame("memory", "记忆翻牌房"));
         click(R.id.gameEntrySnake, () -> openRoomThenGame("snake", "贪吃蛇房"));
-        click(R.id.gameMoreToggle, () -> {
-            boolean open = findViewById(R.id.gameEntryMovie).getVisibility() == View.VISIBLE;
-            int next = open ? View.GONE : View.VISIBLE;
-            int[] extra = {R.id.gameEntryMovie, R.id.gameEntryShare, R.id.gameEntryParty,
-                    R.id.gameEntryMemory, R.id.gameEntrySnake};
-            for (int id : extra) findViewById(id).setVisibility(next);
-            ((TextView) findViewById(R.id.gameMoreToggle)).setText(open ? "更多玩法 · 5" : "收起更多玩法");
-        });
     }
 
     /** 房间目录是广场的二级页，不占用底部四栏；底部“广场”可随时返回。 */
