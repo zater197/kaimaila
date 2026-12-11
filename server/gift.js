@@ -24,6 +24,7 @@ const events = require('./events');
 const EventOutbox = require('./event_outbox');
 const PublicId = require('./public_id');
 const AgePolicy = require('./age_policy');
+const EconomyMode = require('./economy_mode');
 
 // 礼物目录：price 单位=钻，1 钻≈0.01 元（仅展示，测试版不产生真实扣费）
 // 覆盖 1~9999 全价格带，三档特效 float/banner/fullscreen，对标对方的引流→连击→炫耀阶梯。
@@ -104,12 +105,10 @@ function giftById(giftId) {
   return giftCatalog().find(gift => gift.id === String(giftId || '')) || null;
 }
 
-// 测试余额只能出现在显式测试进程；正式本机/未来云服务器默认 0。
-// KM_DATA_FILE 只是持久化位置，不再代表测试环境。
+// 本机非生产模式允许测试启动余额；生产必须显式 KM_PRODUCTION=1，且不能启用测试经济。
+// 预检与礼物服务共用同一判断，避免本机数据文件被误当作生产余额。
 // 生产充值必须走支付成功回调/账本入账，不能由客户端或 hello 触发。
-const TEST_ECONOMY = process.env.KM_TEST_ECONOMY === '1'
-  || (process.env.KM_PRODUCTION !== '1'
-      && (process.env.KM_CLOUD === '0' || !!process.env.KM_DATA_FILE));
+const TEST_ECONOMY = EconomyMode.isTestEconomyEnabled();
 const START_DIAMONDS = TEST_ECONOMY ? 10000 : 0;
 const MAX_COUNT = 99;                    // 单次连击上限
 const IDEMPOTENT_TTL_MS = 5 * 60 * 1000; // 幂等键保留 5 分钟

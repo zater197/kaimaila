@@ -81,6 +81,7 @@ node .\preflight.js --production
 ```
 
 `--production` 返回 `READY` 才能交给运营发布；当前支付按计划留到最后，因此在支付供应商和微信/QQ/短信适配器接入前，生产检查应当保持 `NOT_READY`。
+预检与礼物服务共用同一有效经济模式规则：除显式 `KM_TEST_ECONOMY=1` 外，非生产环境使用 `KM_DATA_FILE` 或 `KM_CLOUD=0` 也会启用 10,000 钻测试余额。生产预检会检查这些派生条件；请通过 `start-local.ps1 -Mode production` 设置与服务一致的 `KM_PRODUCTION=1`，避免只用 `--production` 参数检查却仍以本机测试模式启动。
 
 真实 PostgreSQL 演练使用 `node .\postgres_rehearsal.js`。脚本不会自动执行 schema、不会写业务表、不会打印连接串；它会检查核心表/列/唯一约束、PostgreSQL 15+ 主库、事务回滚、幂等唯一约束和双连接事务锁。未配置 `KM_PG_URL`/`DATABASE_URL` 时必须失败，不把 fake pool 当成真实库。`start-local.ps1 -Mode production` 会在 PostgreSQL 模式下自动执行该闸门，演练失败就拒绝启动。
 

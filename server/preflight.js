@@ -13,6 +13,7 @@ const PhoneOtp = require('./phone_otp');
 const Provider = require('./provider_adapter');
 const DeploymentGuard = require('./deployment_guard');
 const persistence = require('./persistence');
+const EconomyMode = require('./economy_mode');
 const { spawnSync } = require('child_process');
 
 const ROOT = __dirname;
@@ -117,8 +118,10 @@ add('运营后台凭证', adminReady ? 'OK' : production ? 'FAIL' : 'WARN',
 const strictUid = String(process.env.KM_STRICT_UID || '1') === '1';
 add('严格身份模式', strictUid ? 'OK' : 'FAIL', strictUid ? '首次账号由服务端签发' : 'KM_STRICT_UID 不是 1', production);
 
-const testEconomy = String(process.env.KM_TEST_ECONOMY || '0') === '1';
-add('测试经济开关', testEconomy ? 'FAIL' : 'OK', testEconomy ? 'KM_TEST_ECONOMY=1，禁止上线' : '生产记账开关正常', production);
+const testEconomy = EconomyMode.isTestEconomyEnabled();
+const testEconomyStatus = testEconomy ? (production ? 'FAIL' : 'WARN') : 'OK';
+add('测试经济开关', testEconomyStatus,
+  testEconomy ? '当前运行环境会发放测试钻石，禁止上线' : '生产记账开关正常', production);
 
 const dualApproval = String(process.env.KM_REQUIRE_DUAL_APPROVAL || '0') === '1';
 add('高风险二次审批', dualApproval ? 'OK' : production ? 'FAIL' : 'WARN',

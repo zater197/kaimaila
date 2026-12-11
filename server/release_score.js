@@ -38,6 +38,7 @@ const SUITES = [
   ['PostgreSQL 资料更新事务', 'test_profile_postgres.js'],
   ['权威快照单实例锁', 'test_process_lock.js'],
   ['生产部署安全闸门', 'test_deployment_guard.js'],
+  ['测试经济与生产预检', 'test_economy_mode.js'],
   ['账户登录与会话', 'test_account.js'],
   ['账户安全核心', 'test_account_core.js'],
   ['账户隐私注销', 'test_privacy_requests.js'],
