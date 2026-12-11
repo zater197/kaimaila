@@ -41,6 +41,7 @@
 ## 关联项目文档
 
 - [视觉对标与真机差距](UI-DESIGN-2026-12-08.md)
+- [Nano Banana 3 视觉协作与素材交付规范](NANO-BANANA-3-VISUAL-WORKFLOW.md)
 - [同类语音社区研究与设计基线](VOICE-COMMUNITY-BENCHMARK-2026-12-10.md)
 - [交付检查单](DELIVERY-CHECKLIST-2026-12-08.md)
 - [架构与计划体检](ARCHITECTURE-AUDIT-2026-12-09.md)
