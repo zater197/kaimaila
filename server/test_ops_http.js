@@ -37,6 +37,8 @@ const ops = {
   securityAlerts(actor) { return { actor: actor.adminId, alerts: [{ id: 'sa-1', acknowledged: false }] }; },
   acknowledgeSecurityAlert(actor, alertId, note) { return { actor: actor.adminId, alertId, note, acknowledged: true }; },
   listCases(actor) { return [{ actor: actor.adminId, status: 'OPEN' }]; },
+  listCasePage(actor, filter) { return { actor: actor.adminId, filter,
+    items: [{ actor: actor.adminId, status: 'OPEN' }], total: 1, hasMore: false, nextCursor: '' }; },
   claimCase(actor, caseId) { return { actor: actor.adminId, caseId, status: 'IN_PROGRESS' }; },
   updateCase(actor, caseId, patch) { return { actor: actor.adminId, caseId, status: patch.status }; },
   listCaseLinks(actor, caseId) { return [{ actor: actor.adminId, caseId, kind: 'evidence' }]; },
@@ -137,7 +139,15 @@ function request(port, path, token, options = {}) {
     assert.strictEqual(acknowledged.json.data.acknowledged, true);
     const cases = await request(port, '/ops/cases?status=OPEN', 'cs-secret');
     assert.strictEqual(cases.status, 200);
-    assert.strictEqual(cases.json.data[0].actor, 'cs-01');
+    assert.strictEqual(cases.json.data.items[0].actor, 'cs-01');
+    const noCasePageAuth = await request(port, '/ops/cases?limit=50&active=1');
+    assert.strictEqual(noCasePageAuth.status, 401);
+    const casePage = await request(port, '/ops/cases?limit=50&active=1&cursor=opaque-cursor', 'cs-secret');
+    assert.strictEqual(casePage.status, 200);
+    assert.strictEqual(casePage.json.data.actor, 'cs-01');
+    assert.strictEqual(casePage.json.data.filter.limit, '50');
+    assert.strictEqual(casePage.json.data.filter.activeOnly, true);
+    assert.strictEqual(casePage.json.data.filter.cursor, 'opaque-cursor');
     const claimedCase = await request(port, '/ops/cases/claim', 'cs-secret', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ caseId: 'case-1' }),

@@ -74,6 +74,24 @@ function slaState(row, now = Date.now()) {
   return dueAt - now <= window * 0.25 ? SLA_STATE.DUE_SOON : SLA_STATE.ON_TRACK;
 }
 
+function encodeCaseCursor(row) {
+  return Buffer.from(JSON.stringify({ createdAt: Number(row.createdAt) || 0, caseId: row.caseId }), 'utf8')
+    .toString('base64url');
+}
+
+function decodeCaseCursor(value) {
+  const cursor = text(value, 512);
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!parsed || !Number.isSafeInteger(parsed.createdAt) || parsed.createdAt < 0
+      || !/^case_[a-f0-9]{24}$/.test(String(parsed.caseId || ''))) throw new Error('invalid');
+    return { createdAt: parsed.createdAt, caseId: parsed.caseId };
+  } catch (_) {
+    throw Object.assign(new Error('案件分页游标无效，请刷新后重试'), { code: 'CASE_CURSOR_INVALID' });
+  }
+}
+
 function ensureState(state) {
   if (!state.platform || typeof state.platform !== 'object') state.platform = {};
   if (!state.platform.ops || typeof state.platform.ops !== 'object') state.platform.ops = {};
@@ -288,6 +306,42 @@ class CaseManager {
       && (!wantedSource || row.sourceType === wantedSource)
       && (!wantedSla || slaState(row, now) === wantedSla))
       .reverse().map(row => ({ ...clone(row), links: clone(row.links || []), slaState: slaState(row, now) }));
+  }
+
+  listPage(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: orgOf(actor), assignedTo: actor.adminId, type: 'case_queue' });
+    const wantedStatus = enumValue(filter.status, STATUS, '');
+    const wantedSource = text(filter.sourceType, 32);
+    const wantedSla = enumValue(filter.slaState, SLA_STATE, '');
+    const activeOnly = filter.activeOnly === true;
+    const rawLimit = Number(filter.limit);
+    const limit = Number.isSafeInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 100;
+    const cursor = decodeCaseCursor(filter.cursor);
+    const now = this.clock();
+    const compare = (a, b) => {
+      const timeDelta = (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+      if (timeDelta) return timeDelta;
+      const left = String(a.caseId || ''), right = String(b.caseId || '');
+      return left === right ? 0 : (right > left ? 1 : -1);
+    };
+    const matches = this.rows.filter(row => row && canSee(actor, row)
+      && (!activeOnly || ![STATUS.RESOLVED, STATUS.CLOSED].includes(row.status))
+      && (!wantedStatus || row.status === wantedStatus)
+      && (!wantedSource || row.sourceType === wantedSource)
+      && (!wantedSla || slaState(row, now) === wantedSla)).sort(compare);
+    const total = matches.length;
+    const remaining = cursor ? matches.filter(row => {
+      const createdAt = Number(row.createdAt) || 0;
+      return createdAt < cursor.createdAt
+        || (createdAt === cursor.createdAt && String(row.caseId) < cursor.caseId);
+    }) : matches;
+    const selected = remaining.slice(0, limit);
+    const items = selected.map(row => ({ ...clone(row), links: clone(row.links || []), slaState: slaState(row, now) }));
+    const hasMore = remaining.length > selected.length;
+    return {
+      items, total, hasMore,
+      nextCursor: hasMore && selected.length ? encodeCaseCursor(selected[selected.length - 1]) : '',
+    };
   }
 
   stats(actor) {

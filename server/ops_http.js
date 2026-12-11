@@ -143,10 +143,12 @@ function createHandler({ ops, roomList, roomSnapshot }) {
           status: query.get('status') || '', category: query.get('category') || '',
         }) });
       }
-      if (method === 'GET' && pathname === '/ops/cases') {
+      if (method === 'GET' && (pathname === '/ops/cases' || pathname === '/ops/cases/page')) {
         const query = new URL(req.url, 'http://localhost').searchParams;
-        return send(res, 200, { ok: true, data: ops.listCases(actor, {
+        return send(res, 200, { ok: true, data: ops.listCasePage(actor, {
           status: query.get('status') || '', sourceType: query.get('sourceType') || '',
+          slaState: query.get('slaState') || '', cursor: query.get('cursor') || '',
+          limit: query.get('limit') || '', activeOnly: query.get('active') === '1',
         }) });
       }
       if (method === 'POST' && pathname === '/ops/cases/claim') {

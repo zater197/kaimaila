@@ -284,6 +284,14 @@ class OpsCenter {
     return this.cases.list(actor, filter);
   }
 
+  listCasePage(actor, filter = {}) {
+    this._must(actor, RBAC.PERMISSIONS.CASE_READ, { orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'case_queue' });
+    const synced = this._syncCases();
+    if (synced.created) this.persist();
+    this._sweepCases();
+    return this.cases.listPage(actor, filter);
+  }
+
   caseStats(actor) {
     const scope = { orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'case_queue' };
     if (!RBAC.hasPermission(actor, RBAC.PERMISSIONS.CASE_READ, scope)) {

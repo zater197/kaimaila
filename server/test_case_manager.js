@@ -107,4 +107,22 @@ const bulkReports = Array.from({ length: 5001 }, (_, i) => ({
 const bulkSync = bulkManager.sync({ reports: bulkReports });
 ok(bulkSync.total === 5001 && bulkManager.list(mod).length === 5001,
   '案件超过五千条后仍全部保留并可从后台队列读取');
+const firstPage = bulkManager.listPage(mod, { activeOnly: true, limit: 200 });
+ok(firstPage.items.length === 200 && firstPage.total === 5001 && firstPage.hasMore
+    && !!firstPage.nextCursor,
+  '案件队列分页返回上限、总数和下一游标');
+const pagedIds = new Set(firstPage.items.map(row => row.caseId));
+let cursor = firstPage.nextCursor;
+while (cursor) {
+  const nextPage = bulkManager.listPage(mod, { activeOnly: true, limit: 200, cursor });
+  for (const item of nextPage.items) {
+    assert.ok(!pagedIds.has(item.caseId), '稳定游标分页不得重复返回案件');
+    pagedIds.add(item.caseId);
+  }
+  cursor = nextPage.nextCursor;
+}
+ok(pagedIds.size === 5001, '连续翻页能完整读取全部五千零一条未结案件');
+assert.throws(() => bulkManager.listPage(mod, { cursor: 'not-a-cursor' }),
+  error => error && error.code === 'CASE_CURSOR_INVALID');
+ok(true, '无效案件游标会被拒绝并要求刷新');
 console.log(`\n结果: ${pass} 项检查通过`);

@@ -52,6 +52,13 @@ const appealView = ops.listAppeals(root).find(row => row.appealId === appeal.app
 assert.strictEqual(appealView.userPublicId, u2PublicId);
 assert.strictEqual(Object.prototype.hasOwnProperty.call(appealView, 'userId'), false);
 assert.ok(ops.listCases(root).some(row => row.sourceType === 'appeal' && row.sourceId === appeal.appealId));
+const firstCasePage = ops.listCasePage(root, { activeOnly: true, limit: 1 });
+assert.strictEqual(firstCasePage.items.length, 1);
+assert.ok(firstCasePage.total >= 1);
+if (firstCasePage.hasMore) {
+  const secondCasePage = ops.listCasePage(root, { activeOnly: true, limit: 1, cursor: firstCasePage.nextCursor });
+  assert.notStrictEqual(secondCasePage.items[0].caseId, firstCasePage.items[0].caseId);
+}
 assert.strictEqual(ops.reviewAppeal(root, appeal.appealId, 'APPROVE', 'MANUAL_REVIEWED', '已完成复核').status, 'APPROVED');
 assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_created'));
 assert.ok(sentNotifications.some(row => row.to === 'u2' && row.kind === 'appeal_reviewed' && row.data.status === 'APPROVED'));
