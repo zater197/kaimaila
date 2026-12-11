@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_page">#0C0A24</color>
-    <color name="bg_card">#1D193E</color>
-    <color name="bg_card2">#2A2550</color>
+    <color name="bg_page">#0E1022</color>
+    <color name="bg_card">#191A31</color>
+    <color name="bg_card2">#242641</color>
     <color name="bg_input">#22FFFFFF</color>
-    <color name="green">#2FE6A7</color>
-    <color name="green_dark">#12C98D</color>
-    <color name="aurora_blue">#3AA8F0</color>
-    <color name="aurora_purple">#8B6CF0</color>
-    <color name="pink">#FF5D7E</color>
-    <color name="gold">#FFC65C</color>
-    <color name="gold2">#FF9A3D</color>
-    <color name="txt">#F2F1FA</color>
-    <color name="txt2">#A49EC4</color>
-    <color name="faint">#948EC0</color>
+    <color name="green">#00F2FE</color>
+    <color name="green_dark">#00C9DA</color>
+    <color name="aurora_blue">#35B9FF</color>
+    <color name="aurora_purple">#9A62FF</color>
+    <color name="pink">#FF2D55</color>
+    <color name="gold">#FFB800</color>
+    <color name="gold2">#FF963D</color>
+    <color name="txt">#F5F6FF</color>
+    <color name="txt2">#A9ADC9</color>
+    <color name="faint">#848AA9</color>
     <color name="line">#17FFFFFF</color>
-    <color name="brand_cyan">#2FE6A7</color>
-    <color name="brand_blue">#3AA8F0</color>
-    <color name="brand_purple">#8B6CF0</color>
-    <color name="brand_pink">#FF5D7E</color>
-    <color name="brand_orange">#FF9A3D</color>
-    <color name="surface_raised">#2A2550</color>
+    <color name="brand_cyan">#00F2FE</color>
+    <color name="brand_blue">#35B9FF</color>
+    <color name="brand_purple">#8A2BE2</color>
+    <color name="brand_pink">#FF2D55</color>
+    <color name="brand_orange">#FFB800</color>
+    <color name="surface_raised">#242641</color>
 </resources>

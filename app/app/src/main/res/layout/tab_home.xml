@@ -119,7 +119,7 @@
             android:layout_marginTop="@dimen/kai_block_gap"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:visibility="visible">
+            android:visibility="gone">
             <TextView android:layout_width="wrap_content" android:layout_height="match_parent"
                 android:gravity="center" android:text="推荐" android:textColor="@color/txt"
                 android:textSize="@dimen/kai_section_title_size" android:textStyle="bold" />
@@ -260,13 +260,16 @@
             android:paddingStart="@dimen/kai_card_padding"
             android:text="⌕   搜房间 / 开麦号 / 昵称"
             android:textColor="@color/faint"
-            android:textSize="13sp" />
+            android:textSize="13sp"
+            android:visibility="gone" />
 
         <HorizontalScrollView
+            android:id="@+id/homeCategoryStrip"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/kai_block_gap"
-            android:scrollbars="none">
+            android:scrollbars="none"
+            android:visibility="gone">
             <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
                 <TextView android:id="@+id/homeCatRecommend" android:layout_width="wrap_content" android:layout_height="40dp" android:gravity="center" android:background="@drawable/bg_cat_on" android:paddingStart="@dimen/kai_card_padding" android:paddingEnd="@dimen/kai_card_padding" android:text="推荐" android:textColor="#04231A" android:textSize="13sp" android:textStyle="bold" />
                 <TextView android:id="@+id/homeCatChat" android:layout_width="wrap_content" android:layout_height="40dp" android:layout_marginStart="@dimen/kai_item_gap" android:gravity="center" android:background="@drawable/bg_cat_off" android:paddingStart="@dimen/kai_card_padding" android:paddingEnd="@dimen/kai_card_padding" android:text="聊天" android:textColor="@color/txt2" android:textSize="13sp" />
@@ -284,7 +287,7 @@
             android:background="@drawable/bg_ticker"
             android:gravity="center_vertical"
             android:padding="@dimen/kai_block_gap"
-            android:visibility="visible">
+            android:visibility="gone">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎁" android:textSize="18sp" />
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="@dimen/kai_block_gap" android:layout_weight="1" android:text="礼物、开局、好友上线 · 实时动态" android:textColor="@color/txt2" android:textSize="11sp" android:ellipsize="end" android:maxLines="1" />
             <TextView android:id="@+id/btnRankHome" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="排行榜 ›" android:textColor="@color/gold" android:textSize="11sp" />
@@ -389,29 +392,31 @@
             android:layout_marginTop="20dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:visibility="gone">
+            android:visibility="visible">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="一起玩" android:textColor="@color/txt" android:textSize="15sp" android:textStyle="bold" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="每个入口都能直接开局 ›" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="选个玩法 ›" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
         </LinearLayout>
         <LinearLayout
             android:id="@+id/homeGameRowLarge"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="9dp"
-            android:orientation="horizontal"
-            android:visibility="gone">
-            <LinearLayout android:id="@+id/homeGameWolf" android:layout_width="0dp" android:layout_height="126dp" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/bg_game_wolf" android:clickable="true" android:focusable="true" android:gravity="bottom" android:orientation="vertical" android:padding="13dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🐺" android:textSize="24sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="狼人杀" android:textColor="@color/txt" android:textSize="16sp" android:textStyle="bold" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="9/12人 · 服务端裁判" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
-            </LinearLayout>
+            android:orientation="horizontal">
+            <FrameLayout android:id="@+id/homeGameWolf" android:layout_width="0dp" android:layout_height="126dp" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/bg_game_wolf" android:clickable="true" android:focusable="true" android:clipToOutline="true">
+                <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ww_role_werewolf" android:scaleType="centerCrop" android:alpha="0.68" android:contentDescription="狼人杀主题插画" />
+                <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_home_card_overlay" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="bottom" android:orientation="vertical" android:padding="13dp">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="狼人杀" android:textColor="@color/txt" android:textSize="16sp" android:textStyle="bold" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="语音推理 · 开局入房" android:textColor="#D5D9EF" android:textSize="@dimen/kai_micro_size" />
+                </LinearLayout>
+            </FrameLayout>
             <LinearLayout android:id="@+id/homeGameDraw" android:layout_width="0dp" android:layout_height="126dp" android:layout_marginStart="5dp" android:layout_weight="1" android:background="@drawable/bg_glass_card" android:clickable="true" android:focusable="true" android:gravity="bottom" android:orientation="vertical" android:padding="13dp">
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎨" android:textSize="24sp" />
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="你画我猜" android:textColor="@color/txt" android:textSize="16sp" android:textStyle="bold" />
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="2人起 · 同步画板" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />
             </LinearLayout>
         </LinearLayout>
-        <LinearLayout android:id="@+id/homeGameRowSmall" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal" android:visibility="gone">
+        <LinearLayout android:id="@+id/homeGameRowSmall" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
             <LinearLayout android:id="@+id/homeGameTetris" android:layout_width="0dp" android:layout_height="82dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:background="@drawable/bg_glass_card" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="vertical" android:padding="11dp">
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🧩 方块对战" android:textColor="@color/txt" android:textSize="13sp" android:textStyle="bold" />
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="1v1 / 2v2" android:textColor="@color/faint" android:textSize="@dimen/kai_micro_size" />

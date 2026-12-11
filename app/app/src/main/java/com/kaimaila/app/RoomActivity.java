@@ -55,6 +55,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private RoomChatAdapter roomChatAdapter;
     private TextView roomMoodTag, roomMoodTitle, roomMoodSub;
     private ImageView roomMoodCover;
+    private View roomMoodCard;
     private GiftManager.Listener giftListener;
     private EditText edtMsg;
     private ImageButton btnMic;
@@ -188,6 +189,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         roomMoodTitle = findViewById(R.id.roomMoodTitle);
         roomMoodSub = findViewById(R.id.roomMoodSub);
         roomMoodCover = findViewById(R.id.roomMoodCover);
+        roomMoodCard = findViewById(R.id.roomMoodCard);
         edtMsg = findViewById(R.id.vrInput);
         btnMic = findViewById(R.id.vrMic);
         txtMicLabel = findViewById(R.id.vrMicLabel);
@@ -468,6 +470,12 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         if (roomMoodTag != null) roomMoodTag.setText(tag);
         if (roomMoodTitle != null) roomMoodTitle.setText(title);
         if (roomMoodSub != null) roomMoodSub.setText(sub);
+        boolean atmosphereRoom = "companion".equals(roomKind) || "party".equals(roomKind)
+                || "wedding".equals(roomKind);
+        if (roomMoodCard != null) roomMoodCard.setVisibility(atmosphereRoom ? View.VISIBLE : View.GONE);
+        View root = findViewById(R.id.voiceRoot);
+        if (root != null) root.setBackgroundResource("companion".equals(roomKind)
+                ? R.drawable.bg_voice_companion : R.drawable.bg_voice_aurora);
     }
 
     /** 九座标准房主位居中，下方两排各四座；陪伴房保留双座网格。 */
@@ -2145,6 +2153,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                         roomId = joinedRoomId;
                         roomName = rm.optString("name", roomName);
                         roomKind = rm.optString("kind", roomKind);
+                        if (txtTitle != null) txtTitle.setText(roomName);
+                        applyRoomMood();
                         int lim = rm.optInt("seatLimit", seatLimit);
                         if (lim >= 2 && lim <= MAX_SEATS && lim != seatLimit) {
                             seatLimit = lim;

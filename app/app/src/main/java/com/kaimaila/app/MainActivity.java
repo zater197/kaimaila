@@ -182,10 +182,22 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
     // ---------------------------------------------------------------- 导航
     private void setupTabs() {
         bindNav(R.id.navHome, tabHome);
-        bindNav(R.id.navRooms, tabGames);
+        bindNav(R.id.navRooms, tabRooms);
         bindNav(R.id.navMsgs, tabMsgs);
         bindNav(R.id.navSquare, tabSquare);
         bindNav(R.id.navMe, tabMe);
+        int[] navs = {R.id.navHome, R.id.navRooms, R.id.navMsgs, R.id.navSquare, R.id.navMe};
+        for (int i = 0; i < navs.length; i++) {
+            View nav = findViewById(navs[i]);
+            int color = getResources().getColor(i == 0 ? R.color.green : R.color.txt2);
+            TextView label = nav.findViewById(getResources().getIdentifier("navLabel" + i, "id", getPackageName()));
+            TextView icon = nav.findViewById(getResources().getIdentifier("navIcon" + i, "id", getPackageName()));
+            if (label != null) label.setTextColor(color);
+            if (icon != null) {
+                if (icon.getBackground() != null) icon.getBackground().setTint(color);
+                else icon.setTextColor(color);
+            }
+        }
     }
 
     /** 红点：每个 Tab 只看自己的业务键，互不串台（此前共用一个 keys 导致全 Tab 同亮） */
@@ -194,13 +206,13 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         runOnUiThread(() -> {
             int[] navs = {R.id.navHome, R.id.navRooms, R.id.navMsgs, R.id.navSquare, R.id.navMe};
             String[][] perTab = {
-                {"activity", "mission", "sign", "chest"}, // 广场：活动/任务/签到/宝箱
-                {"gift"},                                  // 游戏：礼物/对局
-                {"intimacy", "fans"},                      // 消息：亲密/粉丝
-                {},                                        // 动态：不占主导航
-                {"mission", "sign"}                        // 我的：任务/签到
+                {"activity"},                // 首页：运营活动
+                {"gift"},                    // 房间大厅：房间互动
+                {"intimacy", "fans"},       // 消息列表：关系通知
+                {},                           // 动态广场：动态由列表本身呈现
+                {"mission", "sign", "chest"} // 个人中心：任务与奖励
             };
-            String[] base = {"广场", "游戏", "消息", "动态", "我的"};
+            String[] base = {"首页", "房间大厅", "消息列表", "动态广场", "个人中心"};
             for (int i = 0; i < navs.length; i++) {
                 TextView label = findViewById(navs[i]).findViewById(
                         getResources().getIdentifier("navLabel" + i, "id", getPackageName()));
@@ -220,7 +232,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             for (View t : new View[]{tabHome, tabGames, tabRooms, tabMsgs, tabSquare, tabMe})
                 t.setVisibility(t == target ? View.VISIBLE : View.GONE);
             int[] navs = {R.id.navHome, R.id.navRooms, R.id.navMsgs, R.id.navSquare, R.id.navMe};
-            View[] tabs = {tabHome, tabGames, tabMsgs, tabSquare, tabMe};
+            View[] tabs = {tabHome, tabRooms, tabMsgs, tabSquare, tabMe};
             for (int i = 0; i < navs.length; i++) {
                 View nav = findViewById(navs[i]);
                 TextView label = (TextView) nav.findViewById(
@@ -240,6 +252,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             if (target == tabMsgs) {
                 refreshConversations(); clearUnread(); send("played_together", null); send("notifications", null); send("relationship_hub", null);
             }
+            if (target == tabRooms) send("room_list", null);
             if (target == tabSquare) send("moment_list", null);
             if (target == tabHome) send("user_list", null);
         });
@@ -321,23 +334,10 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         click(R.id.gameEntrySnake, () -> openRoomThenGame("snake", "贪吃蛇房"));
     }
 
-    /** 房间目录是广场的二级页，不占用底部四栏；底部“广场”可随时返回。 */
+    /** 统一从房间大厅入口进入房间目录，顶部和首页快捷入口复用同一条导航。 */
     private void showRoomsDirectory() {
-        for (View t : new View[]{tabHome, tabGames, tabRooms, tabMsgs, tabSquare, tabMe})
-            t.setVisibility(t == tabRooms ? View.VISIBLE : View.GONE);
-        // 二级页仍归属于广场，保持底部选中态，不制造第 5 个主入口。
-        int[] navs = {R.id.navHome, R.id.navRooms, R.id.navMsgs, R.id.navSquare, R.id.navMe};
-        for (int i = 0; i < navs.length; i++) {
-            View nav = findViewById(navs[i]);
-            TextView label = nav.findViewById(getResources().getIdentifier("navLabel" + i, "id", getPackageName()));
-            if (label != null) label.setTextColor(getResources().getColor(i == 0 ? R.color.green : R.color.txt2));
-            TextView icon = nav.findViewById(getResources().getIdentifier("navIcon" + i, "id", getPackageName()));
-            if (icon != null) {
-                int color = getResources().getColor(i == 0 ? R.color.green : R.color.txt2);
-                if (icon.getBackground() != null) icon.getBackground().setTint(color); else icon.setTextColor(color);
-            }
-        }
-        onMsgsTab = false;
+        View roomsNav = findViewById(R.id.navRooms);
+        if (roomsNav != null) roomsNav.performClick();
     }
 
     private void refreshHomeRecommend() {
@@ -1430,7 +1430,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         boolean noRooms = rooms.isEmpty();
         if (empty != null) empty.setVisibility(noRooms ? View.VISIBLE : View.GONE);
         View createTop = findViewById(R.id.btnReserve);
-        if (createTop != null) createTop.setVisibility(noRooms ? View.GONE : View.VISIBLE);
+        if (createTop != null) createTop.setVisibility(View.VISIBLE);
         TextView emptyTitle = findViewById(R.id.roomEmptyTitle);
         TextView emptySubtitle = findViewById(R.id.roomEmptySubtitle);
         TextView emptyAction = findViewById(R.id.btnEmptyCreate);
@@ -1445,6 +1445,8 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
             emptyAction.setText(!roomSnapshotAvailable ? (searching ? "清除搜索" : "等待连接")
                     : searching ? "清除搜索" : "创建房间");
             emptyAction.setEnabled(roomSnapshotAvailable || searching);
+            // 搜索无结果时提供“清除搜索”；普通空态由顶部常驻的“创建房间”承接，避免重复 CTA。
+            emptyAction.setVisibility(searching ? View.VISIBLE : View.GONE);
         }
         refreshHomeParties();
         int playing = 0;
@@ -2034,7 +2036,7 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         View nav = findViewById(R.id.navMsgs);
         if (nav == null) return;
         TextView label = nav.findViewById(getResources().getIdentifier("navLabel2", "id", getPackageName()));
-        if (label != null) label.setText(text);
+        if (label != null) label.setText("消息列表");
     }
 
     private void toast(String s) {

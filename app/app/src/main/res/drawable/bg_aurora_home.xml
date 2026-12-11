@@ -3,13 +3,13 @@
     <!-- 收敛成单一底色和很轻的顶部层次，保证文字、头像和房间关系线清楚。 -->
     <item>
         <shape android:shape="rectangle">
-            <gradient android:angle="270" android:startColor="#241A56" android:centerColor="#171233" android:endColor="#0C0A24" />
+            <gradient android:angle="270" android:startColor="#211A43" android:centerColor="#15172D" android:endColor="#0E1022" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <gradient android:type="radial" android:centerX="0.85" android:centerY="0.0" android:gradientRadius="430dp"
-                android:startColor="#3A2A7855" android:centerColor="#241A5624" android:endColor="#00000000" />
+            <gradient android:type="radial" android:centerX="0.88" android:centerY="0.0" android:gradientRadius="430dp"
+                android:startColor="#302A78E8" android:centerColor="#201A5670" android:endColor="#00000000" />
         </shape>
     </item>
 </layer-list>
