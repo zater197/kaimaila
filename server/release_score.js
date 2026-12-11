@@ -206,8 +206,18 @@ function p0Checks() {
       && read('server/store.js').includes('persistence.upsertUser')
       && read('server/gift.js').includes('persistence.insertOrder')
       && read('server/server.js').includes('persistence.hydrate')],
-    ['服务端脚本陪玩（不出网）', read('server/social_bots.js').includes('const AI_ENABLED = false')
-      && read('server/social_bots.js').includes('REPLIES')],
+    ['服务端 AI 陪伴透明且无虚假互动', (() => {
+      const bots = read('server/social_bots.js');
+      const server = read('server/server.js');
+      return server.includes("enabled: process.env.SOCIAL_BOTS === '1'")
+        && bots.includes('this.enabled = options.enabled === true;')
+        && bots.includes('automated: true')
+        && bots.includes("accountLabel: 'AI陪伴'")
+        && bots.includes('我是 AI 陪伴账号，不是真人用户。')
+        && bots.includes('onConnect() {}')
+        && bots.includes('onFollow() {}')
+        && bots.includes('onMomentPost() {}');
+    })()],
     ['说话光圈（音量检测→广播→渲染）',
       fs.existsSync(path.join(__dirname, '..', 'app/app/src/main/java/com/kaimaila/app/SpeakRing.java'))
       && read('app/app/src/main/java/com/kaimaila/app/VoiceManager.java').includes('startLevelMonitor')
