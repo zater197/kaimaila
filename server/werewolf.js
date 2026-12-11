@@ -125,11 +125,24 @@ class WerewolfGame {
   aliveIds() { return this.alivePlayers().map(p => p.id); }
   roleName(r) { return ROLE_NAME[r] || r; }
 
+  publicDeathMark(how) {
+    // Death causes are already announced publicly; expose only the coarse visual mark,
+    // never the player's role or internal cause string.
+    switch (how) {
+      case '被狼人袭击': return 'wolf';
+      case '中毒身亡': return 'poison';
+      case '被投票处决': return 'vote';
+      case '被猎人射杀': return 'hunter';
+      default: return null;
+    }
+  }
+
   publicPlayers() {
     return [...this.players.values()].map(p => ({
       publicId: this.publicIdOf(p.id), name: p.name, seat: p.seat, alive: p.alive, ready: p.ready,
       avatar: typeof this.room.memberAvatar === 'function' ? this.room.memberAvatar(p.id) : '',
       dead: !p.alive, isHost: p.id === this.host,
+      deathMark: p.alive ? null : this.publicDeathMark(p.deadHow),
       isBadge: !!(this.badge && this.badge.holder === p.id),
       // 警上报名：true=上警 / false=警下 / null=本局不设警长或未报名
       badgeSignup: this.badge && this.badge.signups

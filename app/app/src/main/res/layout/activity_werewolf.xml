@@ -898,8 +898,8 @@
         android:padding="8dp"
         android:visibility="gone">
         <TextView android:id="@+id/witchTimer" android:layout_width="match_parent" android:layout_height="wrap_content" />
-        <Button android:id="@+id/btnWitchSave" android:layout_width="match_parent" android:layout_height="36dp" android:text="💊 救人" />
-        <Button android:id="@+id/btnWitchPoison" android:layout_width="match_parent" android:layout_height="36dp" android:text="☠️ 毒人" />
+        <Button android:id="@+id/btnWitchSave" android:layout_width="match_parent" android:layout_height="46dp" android:text="💊 救人" />
+        <Button android:id="@+id/btnWitchPoison" android:layout_width="match_parent" android:layout_height="46dp" android:text="☠️ 毒人" />
         <Button android:id="@+id/btnWitchSkip" android:layout_width="match_parent" android:layout_height="36dp" android:text="✋ 放弃" />
     </LinearLayout>
 
@@ -1011,10 +1011,44 @@
         android:id="@+id/fxOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="#D80B1026"
         android:gravity="center"
+        android:orientation="vertical"
+        android:padding="22dp"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone">
-        <TextView android:id="@+id/fxIcon" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        <TextView android:id="@+id/fxTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+        <ImageView
+            android:id="@+id/fxArt"
+            android:layout_width="280dp"
+            android:layout_height="210dp"
+            android:background="@drawable/bg_ww_role_art"
+            android:clipToOutline="true"
+            android:contentDescription="技能场景"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/fxIcon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="#FFFFEBC1"
+            android:textSize="28sp" />
+        <TextView
+            android:id="@+id/fxTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#FFFFD979"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="轻触继续"
+            android:textColor="#CCFFFFFF"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <LinearLayout

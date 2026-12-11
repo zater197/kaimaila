@@ -15,6 +15,7 @@ function makeRoom(n = 9) {
   }
   return {
     id: 'TEST', members, game: null, sent,
+    broadcast: payload => sent.push(payload),
     memberName: id => members.get(id)?.name || '?',
   };
 }
@@ -40,6 +41,24 @@ function runRuleChecks(check) {
   check('预言家提示准确说明查验阵营', /阵营/.test(WerewolfGame.ROLE_DESC.seer) && /好人/.test(WerewolfGame.ROLE_DESC.seer), WerewolfGame.ROLE_DESC.seer);
   check('守卫提示包含可自守和不可连续守护', /可守自己/.test(WerewolfGame.ROLE_DESC.guard) && /不能连续两晚/.test(WerewolfGame.ROLE_DESC.guard), WerewolfGame.ROLE_DESC.guard);
   check('六类身份提示都明确阵营', WerewolfGame.ROLE_DESC.werewolf.includes('【狼人】') && ['seer','witch','hunter','guard','villager'].every(role => WerewolfGame.ROLE_DESC[role].includes('【好人】')));
+
+  // 死因角标只使用服务端已公开的四类原因，不夹带身份信息。
+  {
+    const { g, ids } = fixedGame();
+    const cases = [
+      [ids[0], '被狼人袭击', 'wolf'],
+      [ids[1], '中毒身亡', 'poison'],
+      [ids[2], '被投票处决', 'vote'],
+      [ids[3], '被猎人射杀', 'hunter'],
+    ];
+    cases.forEach(([id, how]) => g.killPlayer(id, how));
+    const rows = g.publicPlayers();
+    check('四类公开死因映射为稳定角标编码',
+      cases.every(([id, , mark]) => rows.find(row => row.publicId === id)?.deathMark === mark),
+      rows.filter(row => !row.alive).map(row => row.deathMark).join(','));
+    check('中途出局仍不公开身份', rows.filter(row => !row.alive).every(row => row.role === null));
+    g.cancelTimers();
+  }
 
   // 1) 同晚双药被拒 + 合法用药生效
   {

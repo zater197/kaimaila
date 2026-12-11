@@ -84,12 +84,14 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     private final TextView[] crowns = new TextView[MAX_SEATS];
     private final TextView[] mics = new TextView[MAX_SEATS];
     private final TextView[] emotions = new TextView[MAX_SEATS];
+    private final ImageView[] deathMarkViews = new ImageView[MAX_SEATS];
     private final View[] rings = new View[MAX_SEATS];
     private final boolean[] speaking = new boolean[MAX_SEATS];
     private final String[] seatEmotionIds = new String[MAX_SEATS];
     private final long[] seatEmotionUntil = new long[MAX_SEATS];
     private final boolean[] aliveFlags = new boolean[MAX_SEATS];
     private final boolean[] badgeFlags = new boolean[MAX_SEATS];
+    private final String[] deathMarks = new String[MAX_SEATS];
 
     /** 本地说话 → 我的座位光圈立即亮/灭；夜间狼人走私密频道 */
     private VoiceManager.SpeakingListener speakingCb;
@@ -119,7 +121,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     // 参考图版式：身份卡 / 提示卡 / 投票结果卡 / 全屏技能特效
     private View popCard, voteCard, fxOverlay, gameResultOverlay;
     private TextView popTab, popIcon, popName, popText;
-    private ImageView popRoleArt, gameResultArt;
+    private ImageView popRoleArt, gameResultArt, fxArt;
     private TextView gameResultTitle, gameResultRoster;
     private TextView voteText, fxIcon, fxTitle;
     private String voteBrief, voteFull;
@@ -254,12 +256,15 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         fxOverlay = findViewById(R.id.fxOverlay);
         fxIcon = findViewById(R.id.fxIcon);
         fxTitle = findViewById(R.id.fxTitle);
+        fxArt = findViewById(R.id.fxArt);
         fxOverlayGlobal = new FxOverlay(this);
         popOkBind();
         witchBar = findViewById(R.id.witchBar);
         btnWitchSave = findViewById(R.id.btnWitchSave);
         btnWitchPoison = findViewById(R.id.btnWitchPoison);
         btnWitchSkip = findViewById(R.id.btnWitchSkip);
+        setWitchButtonArt(btnWitchSave, R.drawable.ww_action_witch_save);
+        setWitchButtonArt(btnWitchPoison, R.drawable.ww_action_witch_poison);
         actionSkip.setOnClickListener(v -> onActionSkip());
         ruleCard = findViewById(R.id.ruleCard);
         cardTitle = findViewById(R.id.cardTitle);
@@ -737,6 +742,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             crowns[i] = v.findViewById(R.id.seatCrown);
             mics[i] = v.findViewById(R.id.seatMic);
             emotions[i] = v.findViewById(R.id.seatEmotion);
+            deathMarkViews[i] = v.findViewById(R.id.seatDeathMark);
             rings[i] = v.findViewById(R.id.seatSpeakRing);
             badges[i].setText(String.valueOf(i + 1));
             resetSeat(i);
@@ -842,6 +848,11 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         seatEmotionUntil[i] = 0L;
         roleBadges[i].setVisibility(View.GONE);
         roleBadges[i].setText("");
+        if (deathMarkViews[i] != null) {
+            deathMarkViews[i].setImageDrawable(null);
+            deathMarkViews[i].setVisibility(View.GONE);
+        }
+        deathMarks[i] = "";
         badgeFlags[i] = false;
         aliveFlags[i] = false;
         SpeakRing.set(rings[i], speaking[i]);
@@ -2100,6 +2111,15 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
         final int seq = ++fxSeq;
         fxTitle.setText(item[0]);
         fxIcon.setText(item[1]);
+        int art = fxArtResource(item[0]);
+        if (art != 0) {
+            fxArt.setImageResource(art);
+            fxArt.setContentDescription(item[0]);
+            fxArt.setVisibility(View.VISIBLE);
+        } else {
+            fxArt.setImageDrawable(null);
+            fxArt.setVisibility(View.GONE);
+        }
         fxOverlay.setVisibility(View.VISIBLE);
         fxOverlay.clearAnimation();
         fxOverlay.startAnimation(AnimationUtils.loadAnimation(this, R.anim.ww_fx_show));
@@ -2112,6 +2132,38 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
                 nextFx();
             }, 400);
         }, 2000);
+    }
+
+    private int fxArtResource(String title) {
+        if ("狼人".equals(title) || "狼刀淘汰".equals(title)) return R.drawable.ww_action_wolf;
+        if ("猎人开枪".equals(title)) return R.drawable.ww_action_hunter;
+        if ("使用解药".equals(title)) return R.drawable.ww_action_witch_save;
+        if ("使用毒药".equals(title)) return R.drawable.ww_action_witch_poison;
+        return 0;
+    }
+
+    private int deathMarkResource(String mark) {
+        if ("vote".equals(mark)) return R.drawable.ww_dead_vote;
+        if ("wolf".equals(mark)) return R.drawable.ww_dead_wolf;
+        if ("poison".equals(mark)) return R.drawable.ww_dead_poison;
+        if ("hunter".equals(mark)) return R.drawable.ww_dead_hunter;
+        return 0;
+    }
+
+    private String deathMarkLabel(String mark) {
+        if ("vote".equals(mark)) return "被投票放逐";
+        if ("wolf".equals(mark)) return "被狼人袭击";
+        if ("poison".equals(mark)) return "被女巫毒药淘汰";
+        if ("hunter".equals(mark)) return "被猎人射杀";
+        return "已出局";
+    }
+
+    private void setWitchButtonArt(Button button, int resource) {
+        android.graphics.drawable.Drawable art = getResources().getDrawable(resource);
+        art.setBounds(0, 0, dp(50), dp(38));
+        button.setCompoundDrawablesRelative(art, null, null, null);
+        button.setCompoundDrawablePadding(dp(10));
+        button.setGravity(Gravity.CENTER);
     }
 
     private String actionActorLabel() {
@@ -2306,6 +2358,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
                 }
                 applySeatAvatar(idx, id, name, av);
                 avatars[idx].setTag(id);
+                aliveFlags[idx] = true;
                 JSONObject emotion = s.optJSONObject("emotion");
                 if (emotion != null && emotion.optLong("until", 0L) > System.currentTimeMillis()) {
                     String emotionId = emotion.optString("id", "");
@@ -2337,6 +2390,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
                 String id = publicToken(p), name = p.optString("name");
                 boolean alive = p.optBoolean("alive", true);
                 aliveFlags[idx] = alive;
+                deathMarks[idx] = alive ? "" : p.optString("deathMark", "");
                 badgeFlags[idx] = p.optBoolean("isBadge");
                 boolean isHostSeat = p.optBoolean("isHost") || sameUserToken(id, hostId);
                 boolean isReady = p.optBoolean("ready");
@@ -2380,7 +2434,16 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             Object tag = avatars[i].getTag();
             if (!(tag instanceof String)) continue;
             String id = (String) tag;
-            boolean alive = !names[i].getText().toString().contains("出局");
+            boolean alive = aliveFlags[i];
+            int deathArt = alive ? 0 : deathMarkResource(deathMarks[i]);
+            if (deathArt != 0) {
+                roleBadges[i].setVisibility(View.GONE);
+                deathMarkViews[i].setImageResource(deathArt);
+                deathMarkViews[i].setContentDescription(deathMarkLabel(deathMarks[i]));
+                deathMarkViews[i].setVisibility(View.VISIBLE);
+                continue;
+            }
+            deathMarkViews[i].setVisibility(View.GONE);
             String badge = null;
             int bg = R.drawable.ww_badge_you;
             // 出局：设计稿骷髅 + 灰度；我：设计稿蓝色星标
