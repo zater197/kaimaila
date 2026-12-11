@@ -1170,11 +1170,9 @@ class OpsCenter {
   walletAudit(actor, filter = {}) {
     this._must(actor, RBAC.PERMISSIONS.FINANCE_RECONCILE, { orgId: actorOrg(actor), type: 'wallet_audit' });
     const LedgerAudit = require('./ledger_audit');
-    const Gift = require('./gift');
     const result = LedgerAudit.audit(this.store, {
       publicId: text(filter.publicId, 128),
       limit: filter.limit,
-      initialDiamonds: Gift.START_DIAMONDS,
     });
     if (result.criticalCount > 0) {
       Security.record('wallet_ledger_inconsistent', 'critical', null, {
@@ -1183,9 +1181,12 @@ class OpsCenter {
     }
     this.audit.append({ action: 'finance.wallet_ledger_audit', actor,
       target: { type: 'wallet_ledger', id: result.requestedPublicId || 'all' },
-      result: result.ok ? 'success' : 'warning',
+      result: result.ok && result.coverageComplete ? 'success' : 'warning',
       metadata: {
-        ok: result.ok, scannedWallets: result.scannedWallets,
+        ok: result.ok, coverageComplete: result.coverageComplete,
+        unbaselinedWallets: result.unbaselinedWallets,
+        legacyUnverifiedCount: result.legacyUnverifiedCount,
+        scannedWallets: result.scannedWallets,
         scannedEntries: result.scannedEntries, issueCount: result.issueCount,
         criticalCount: result.criticalCount,
       } });

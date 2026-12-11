@@ -241,8 +241,10 @@ function audit(store, options = {}) {
   ]);
   const criticalCount = issues.filter(row => criticalTypes.has(row.type)).length;
   const legacyUnverifiedCount = issues.filter(row => row.type === 'legacy_gift_order_unverifiable').length;
+  const coverageComplete = unbaselinedWallets === 0 && legacyUnverifiedCount === 0;
   return {
     ok: criticalCount === 0,
+    coverageComplete,
     requestedPublicId,
     initialDiamonds,
     scannedWallets: requestedUid ? (buckets[requestedUid] ? 1 : 0) : Object.keys(buckets).length,

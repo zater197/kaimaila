@@ -29,6 +29,7 @@ const clean = storeOf(
 );
 const good = audit(clean, { initialDiamonds: 10000, publicId: '1024' });
 ok(good.ok && good.scannedWallets === 1 && good.scannedEntries === 2, '正常钱包余额可由账本解释');
+ok(good.coverageComplete, '已知开户基线和流水覆盖完整时标记审计覆盖完整');
 ok(good.issues.length === 0, '正常账本没有异常');
 ok(!JSON.stringify(good).includes('u1') && !JSON.stringify(good).includes('order-1'), '审计结果不泄露内部 UID 或完整业务凭证');
 
@@ -89,6 +90,7 @@ const legacyNoBaseline = storeOf(
 const legacyResult = audit(legacyNoBaseline);
 ok(legacyResult.ok && legacyResult.unbaselinedWallets === 1,
   '没有可靠开户基线的历史钱包不误报余额篡改，并暴露未覆盖数量');
+ok(!legacyResult.coverageComplete, '缺少开户基线时不能把审计标为覆盖完整');
 
 const orderBroken = storeOf(
   { u1: { diamonds: 9990, expirable: 0 } },
@@ -125,4 +127,4 @@ const postCutoffResult = audit(postCutoffGift);
 ok(!postCutoffResult.ok && postCutoffResult.issues.some(x => x.type === 'gift_order_without_debit_ledger'),
   '账本上线后的订单缺少扣款流水仍按严重异常处理');
 
-console.log(`\n结果: ${pass}/14`);
+console.log(`\n结果: ${pass}/16`);

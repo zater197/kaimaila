@@ -146,4 +146,19 @@ else process.env.KM_REQUIRE_DUAL_APPROVAL = oldDualApproval;
 assert.ok(ops.auditQuery(root).length >= 5);
 assert.ok(ops.auditQuery(root, { action: 'sales.attribution.bind' }).length >= 1);
 assert.ok(ops.auditQuery(root, { action: 'sales.commission.order_record' }).length >= 1);
+
+const financeStore = { state: { platform: {
+  walletBuckets: { oldGuest: { diamonds: 10000, expirable: 0 } },
+  walletLedger: [], orders: {},
+  publicIds: { next: 1, byUid: { oldGuest: '700001' }, byId: { '700001': 'oldGuest' } },
+}, users: {}, reports: [] }, saveSoon() {} };
+const financeOps = new OpsCenter(financeStore);
+const financeActor = { adminId: 'finance-audit', roles: ['finance_operator'],
+  tenantId: 'kaimaila', orgIds: ['kaimaila'] };
+const walletAudit = financeOps.walletAudit(financeActor);
+assert.strictEqual(walletAudit.ok, true, '缺少历史基线不会伪造余额不平');
+assert.strictEqual(walletAudit.coverageComplete, false, '默认 10000 不能冒充历史账户开户基线');
+assert.strictEqual(walletAudit.unbaselinedWallets, 1);
+const auditEvent = financeOps.auditQuery(root, { action: 'finance.wallet_ledger_audit' })[0];
+assert.strictEqual(auditEvent.result, 'warning', '未覆盖的财务审计在后台留为警告而非成功');
 console.log('ops_center tests: ok');
