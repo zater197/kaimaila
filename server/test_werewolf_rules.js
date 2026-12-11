@@ -37,6 +37,9 @@ const byRole = (g, role) => [...g.players.values()].find(p => p.role === role);
 function runRuleChecks(check) {
   console.log('\n===== 规则引擎确定性测试 =====');
 
+  check('预言家提示准确说明查验阵营', /阵营/.test(WerewolfGame.ROLE_DESC.seer) && /好人/.test(WerewolfGame.ROLE_DESC.seer), WerewolfGame.ROLE_DESC.seer);
+  check('守卫提示包含可自守和不可连续守护', /可守自己/.test(WerewolfGame.ROLE_DESC.guard) && /不能连续两晚/.test(WerewolfGame.ROLE_DESC.guard), WerewolfGame.ROLE_DESC.guard);
+
   // 1) 同晚双药被拒 + 合法用药生效
   {
     const { g } = fixedGame();

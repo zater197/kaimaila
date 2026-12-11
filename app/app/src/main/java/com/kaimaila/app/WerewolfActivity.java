@@ -121,7 +121,6 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
     private TextView voteText, fxIcon, fxTitle;
     private String voteBrief, voteFull;
     private boolean voteDetailOn = false;
-    private String pendingTipRole = null;
     private final Queue<String[]> fxQueue = new LinkedList<>();
     private boolean fxPlaying = false;
     private int fxSeq = 0;
@@ -2069,34 +2068,6 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
 
     private void hidePopCard() {
         popCard.setVisibility(View.GONE);
-        if (pendingTipRole != null) {
-            String role = pendingTipRole;
-            pendingTipRole = null;
-            showRoleTip(role);
-        }
-    }
-
-    /** 开局提示卡：身份卡点确定后紧接着出现，触屏只需再点一次 */
-    private void showRoleTip(String role) {
-        String tip;
-        switch (role == null ? "" : role) {
-            case "werewolf":
-                tip = "作为【狼人】，夜晚与队友统一意见选择袭击目标。你能在自己的界面与队友打字、开语音密聊；白天隐藏身份，别让【好人】阵营从发言里找出你。";
-                break;
-            case "seer":
-                tip = "作为【预言家】，你会是【狼人】阵营最优先攻击的目标，所以你要把自己查验到的身份信息及时传递给【好人】阵营！";
-                break;
-            case "witch":
-                tip = "作为【女巫】，需要在适当的时机使用自己的两瓶药，能有效的帮助【好人】阵营取得优势！";
-                break;
-            case "hunter":
-                tip = "作为【猎人】，要谨慎判断其他玩家的身份。当你使用技能时，正确或错误的选择将产生差异巨大的影响！";
-                break;
-            default:
-                tip = "作为【平民】，一定要大胆投票，积极发言，让其他【好人】阵营的玩家认可你的身份，这样才有助于你们找出【狼人】玩家哦！";
-                break;
-        }
-        showPopCard("提示", "❕", "", tip);
     }
 
     /** 全屏技能特效：进队列依次播放，每个约 2 秒，点屏幕跳过当前一个 */
@@ -2566,9 +2537,8 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
 
     // ---------------------------------------------------------------- 弹窗
     private void showRoleCard(String role, String desc) {
-        String server = TextUtils.isEmpty(desc) ? "" : desc + "\n\n";
-        showPopCard("你的身份", roleIcon(role), roleName(role), server + roleDesc(role));
-        pendingTipRole = role;
+        String description = TextUtils.isEmpty(desc) ? roleDesc(role) : desc;
+        showPopCard("你的身份", roleIcon(role), roleName(role), description);
     }
 
     private void showGameOver(JSONObject m) {
@@ -2628,7 +2598,7 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             case "witch": return "女巫";
             case "hunter": return "猎人";
             case "guard": return "守卫";
-            default: return "平民";
+            default: return "村民";
         }
     }
     private String roleIcon(String r) {
@@ -2637,16 +2607,18 @@ public class WerewolfActivity extends AppCompatActivity implements Net.Listener,
             case "seer": return "🧙";
             case "witch": return "🧙‍♀️";
             case "hunter": return "🤠";
+            case "guard": return "🛡️";
             default: return "🧑‍🌾";
         }
     }
     private String roleDesc(String r) {
         switch (r == null ? "" : r) {
-            case "werewolf": return "狼人属于【狼人】阵营，夜晚与队友统一意见袭击一名玩家（可自刀）；白天隐藏身份，误导好人。";
-            case "seer": return "预言家属于【好人】阵营，每晚可以查验一名玩家的身份。预言家的目标是找出全部狼人，并带领【好人】阵营的玩家把【狼人】全部投票放逐出局。";
-            case "witch": return "女巫属于【好人】阵营，她拥有两瓶药水，每晚最多可以使用一瓶药水。使用解药可以拯救当晚被狼人淘汰的玩家，毒药可以淘汰一名玩家。";
-            case "hunter": return "猎人属于【好人】阵营，猎人在被淘汰时，可以选择任意一名存活的玩家一起被淘汰。不过猎人被【女巫】毒药淘汰时，无法发动这个技能。";
-            default: return "平民属于【好人】阵营，没有特殊技能。平民需要分辨出狼人，并把他们全部放逐出局来获胜。";
+            case "werewolf": return "狼人属于【狼人】阵营，夜晚与存活狼队友商量并选择一名玩家作为袭击目标（可自刀）；白天隐藏身份，争取狼人阵营胜利。";
+            case "seer": return "预言家属于【好人】阵营，每晚查验一名玩家的阵营，结果为【好人】或【狼人】。";
+            case "witch": return "女巫属于【好人】阵营，拥有解药和毒药各一瓶，每晚最多使用一瓶。解药可救当晚被袭击的玩家（含自己），毒药可淘汰一名存活玩家。";
+            case "hunter": return "猎人属于【好人】阵营，被狼人袭击或被投票处决时可开枪带走一名存活玩家；被女巫毒死时不能发动技能。";
+            case "guard": return "守卫属于【好人】阵营，每晚可守护一名玩家（可守自己），不能连续两晚守同一人；若与女巫同守同救，该玩家仍会出局。";
+            default: return "村民属于【好人】阵营，没有夜间技能；白天通过发言、推理和投票放逐狼人。";
         }
     }
 
