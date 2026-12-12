@@ -212,8 +212,16 @@ class OpsCenter {
     this._must(actor, RBAC.PERMISSIONS.USER_READ_BASIC, {
       tenantId: actor.tenantId || '', orgId: actorOrg(actor), assignedTo: actor.adminId, type: 'overview',
     });
-    const reports = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
-    const openReports = reports.filter((row) => row && (!row.status || ['open', 'escalated'].includes(row.status)));
+    const orgId = actorOrg(actor);
+    const reportScope = { tenantId: actor.tenantId || '', orgId, assignedTo: actor.adminId, type: 'report' };
+    const canReadReports = RBAC.hasPermission(actor, RBAC.PERMISSIONS.REPORT_READ, reportScope);
+    let openReports = [];
+    if (canReadReports) {
+      const reports = Array.isArray(this.store.state.reports) ? this.store.state.reports : [];
+      openReports = reports.filter((row) => row && (!row.status || ['open', 'escalated'].includes(row.status))
+        && (actor.global || (row.orgId || orgId) === orgId)
+        && (actor.global || !actor.roles.includes('customer_service') || !row.assignedTo || row.assignedTo === actor.adminId));
+    }
     const ticketScope = { tenantId: actor.tenantId || '', orgId: actorOrg(actor), type: 'ticket_queue' };
     const ticketRows = RBAC.hasPermission(actor, RBAC.PERMISSIONS.SUPPORT_TICKET_READ, ticketScope)
       ? this.tickets.list(actor) : [];
@@ -226,9 +234,27 @@ class OpsCenter {
     }, {});
     const canAuditOutbox = RBAC.hasPermission(actor, RBAC.PERMISSIONS.AUDIT_READ,
       { orgId: actorOrg(actor), type: 'event_outbox' });
+    const canReadRooms = RBAC.hasPermission(actor, RBAC.PERMISSIONS.ROOM_READ,
+      { id: 'live-rooms', orgId: orgId || 'kaimaila', type: 'room_queue' });
+    const visibleRooms = canReadRooms ? this.listLiveRooms(actor, rooms) : [];
+    const catalogScope = { tenantId: actor.tenantId || '', orgId: orgId || '', type: 'catalog' };
+    const canReadCatalog = RBAC.hasPermission(actor, RBAC.PERMISSIONS.CATALOG_READ, catalogScope);
+    const catalogSkus = canReadCatalog ? this.listCatalog(actor, catalogScope).skus : [];
+    const canReadActivities = RBAC.hasPermission(actor, RBAC.PERMISSIONS.CAMPAIGN_READ,
+      { orgId, type: 'activity' });
+    const activityRows = canReadActivities ? this.listActivities(actor) : [];
+    const canReadPromotions = RBAC.hasPermission(actor, RBAC.PERMISSIONS.PROMOTION_READ,
+      { orgId, type: 'promotion' });
+    const promotionRows = canReadPromotions ? this.listPromotions(actor) : [];
+    const auctionScope = { tenantId: actor.tenantId || '', orgId, type: 'relation_auction' };
+    const canReadAuctions = RBAC.hasPermission(actor, RBAC.PERMISSIONS.RELATION_AUCTION_READ, auctionScope)
+      || RBAC.hasPermission(actor, RBAC.PERMISSIONS.RELATION_AUCTION_SETTLE, auctionScope);
+    const auctionRows = canReadAuctions ? this.listRelationAuctions(actor, auctionScope) : [];
+    const canReadAudit = RBAC.hasPermission(actor, RBAC.PERMISSIONS.AUDIT_READ,
+      { orgId, type: 'audit' });
     return {
-      rooms: Array.isArray(rooms) ? rooms.length : 0,
-      activeRooms: Array.isArray(rooms) ? rooms.filter((room) => room && room.playing).length : 0,
+      rooms: visibleRooms.length,
+      activeRooms: visibleRooms.filter((room) => room && room.playing).length,
       reports: openReports.length,
       highRiskReports: openReports.filter((row) => reportRisk(row) === 'high').length,
       supportOpen: ticketRows.filter((row) => !['RESOLVED', 'CLOSED'].includes(row.status)).length,
@@ -237,12 +263,12 @@ class OpsCenter {
       urgentCases: caseStats.urgent,
       breachedCases: caseStats.breached,
       casesDueSoon: caseStats.dueSoon,
-      catalogDrafts: this.catalog.listSkus({ status: 'DRAFT' }).length,
-      catalogReview: this.catalog.listSkus({ status: 'IN_REVIEW' }).length,
-      catalogPublished: this.catalog.listSkus({ status: 'PUBLISHED' }).length,
-      activeActivities: Object.values(this.activity.state.activities || {}).filter((item) => item && item.status === 'published').length,
-      activePromotions: Object.values(this.promotions.state.promotions || {}).filter((item) => item && item.status === 'published' && this.promotions.isLive(item)).length,
-      activeRelationAuctions: RelationAuction.list({ status: 'ACTIVE' }).length,
+      catalogDrafts: catalogSkus.filter((item) => item && item.status === 'DRAFT').length,
+      catalogReview: catalogSkus.filter((item) => item && item.status === 'IN_REVIEW').length,
+      catalogPublished: catalogSkus.filter((item) => item && item.status === 'PUBLISHED').length,
+      activeActivities: activityRows.filter((item) => item && item.status === 'published').length,
+      activePromotions: promotionRows.filter((item) => item && item.status === 'published' && this.promotions.isLive(item)).length,
+      activeRelationAuctions: auctionRows.filter((item) => item && item.status === 'ACTIVE').length,
       pendingApprovals: RBAC.hasPermission(actor, RBAC.PERMISSIONS.APPROVAL_READ,
         { orgId: actorOrg(actor), type: 'approval_queue' })
         ? this.approvals.list({ status: Approval.STATUS.PENDING, orgId: actorOrg(actor) }).length : 0,
@@ -251,7 +277,7 @@ class OpsCenter {
         ? Privacy.list(actor, this.store).filter((item) => ['PENDING', 'APPROVED'].includes(item.status)).length : 0,
       eventOutboxRetry: canAuditOutbox ? Number(outboxCounts.retry) || 0 : 0,
       eventOutboxUncertain: canAuditOutbox ? Number(outboxCounts.uncertain) || 0 : 0,
-      auditEvents: this.audit.count(),
+      auditEvents: canReadAudit ? this.audit.count() : 0,
     };
   }
 
@@ -906,9 +932,13 @@ class OpsCenter {
   }
 
   listRelationAuctions(actor, filter = {}) {
-    this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_READ, {
+    const scope = {
       tenantId: filter.tenantId || actor.tenantId || '', orgId: filter.orgId || actorOrg(actor), type: 'relation_auction',
-    });
+    };
+    // 财务需要读取结算目标和状态，但不应获得关系草稿的发布/编辑权限。
+    if (!RBAC.hasPermission(actor, RBAC.PERMISSIONS.RELATION_AUCTION_READ, scope)) {
+      this._must(actor, RBAC.PERMISSIONS.RELATION_AUCTION_SETTLE, scope);
+    }
     const rows = RelationAuction.adminList(actor, filter);
     if (actor && (actor.global || (Array.isArray(actor.roles) && actor.roles.includes('super_admin')))) return rows;
     return rows.filter((row) => (!row.tenantId || row.tenantId === (actor.tenantId || ''))
