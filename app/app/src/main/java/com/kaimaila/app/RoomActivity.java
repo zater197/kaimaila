@@ -279,7 +279,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         applyRoomLayout();
 
         // 座位网格
-        gridSeats.setAdapter(new SeatAdapter(0, false));
+        gridSeats.setAdapter(new SeatAdapter(0, seatLimit > 9));
         gridSeats.setOnItemClickListener((p, v, pos, id) -> {
             int seat = normalSeatNumberAt(pos);
             if (seat > 0) onSeatTouch(seat);
@@ -535,9 +535,17 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             if (roomTable != null && roomTable.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
                 android.widget.LinearLayout.LayoutParams tableParams =
                         (android.widget.LinearLayout.LayoutParams) roomTable.getLayoutParams();
-                tableParams.weight = "party".equals(roomKind) ? 2.5f
-                        : (usesRaisedHostLayout() ? 2.2f : 1.3f);
+                tableParams.weight = "party".equals(roomKind) ? 2.2f : 1.05f;
+                roomTable.setMinimumHeight(dp("party".equals(roomKind) ? 360 : 232));
                 roomTable.setLayoutParams(tableParams);
+            }
+            View chatPanel = findViewById(R.id.vrChatPanel);
+            if (chatPanel != null && chatPanel.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams chatParams =
+                        (android.widget.LinearLayout.LayoutParams) chatPanel.getLayoutParams();
+                chatParams.weight = "party".equals(roomKind) ? 1.05f : 1.35f;
+                chatPanel.setMinimumHeight(dp("party".equals(roomKind) ? 132 : 144));
+                chatPanel.setLayoutParams(chatParams);
             }
             if (mainSeatSlot != null) {
                 ViewGroup.LayoutParams slotParams = mainSeatSlot.getLayoutParams();
@@ -568,21 +576,39 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
             roomCenter.setVisibility(View.GONE);
             gridSeats.setVisibility(View.VISIBLE);
-            gridSeats.setNumColumns(usesDatingRingLayout() ? 3 : "companion".equals(roomKind) ? 2 : 3);
+            boolean compactGrid = seatLimit > 9;
+            if (gridSeats.getAdapter() instanceof SeatAdapter
+                    && ((SeatAdapter) gridSeats.getAdapter()).compact != compactGrid) {
+                gridSeats.setAdapter(new SeatAdapter(0, compactGrid));
+            }
+            gridSeats.setNumColumns(usesDatingRingLayout() ? 3
+                    : "companion".equals(roomKind) ? 2 : compactGrid ? 4 : 3);
             gridSeats.setHorizontalSpacing(dp(usesDatingRingLayout() ? 4 : 6));
             gridSeats.setVerticalSpacing(dp(usesDatingRingLayout() ? 2 : 4));
             if (roomTable != null && roomTable.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
                 android.widget.LinearLayout.LayoutParams tableParams =
                         (android.widget.LinearLayout.LayoutParams) roomTable.getLayoutParams();
-                tableParams.weight = usesDatingRingLayout() ? 2.15f : 1.3f;
+                boolean companionRoom = "companion".equals(roomKind);
+                tableParams.weight = usesDatingRingLayout() ? 1.05f : companionRoom ? 0.85f : 1.1f;
+                int columns = compactGrid ? 4 : usesDatingRingLayout() ? 3
+                        : companionRoom ? 2 : 3;
+                int rows = (seatLimit + columns - 1) / columns;
+                int seatHeight = compactGrid ? 74 : 100;
+                int rowGap = usesDatingRingLayout() ? 2 : 4;
+                int minGridHeight = rows * seatHeight + Math.max(0, rows - 1) * rowGap + 12;
+                int minTableHeight = usesDatingRingLayout() ? 240 : companionRoom ? 220
+                        : Math.max(196, minGridHeight);
+                roomTable.setMinimumHeight(dp(minTableHeight));
                 roomTable.setLayoutParams(tableParams);
             }
             View chatPanel = findViewById(R.id.vrChatPanel);
             if (chatPanel != null && chatPanel.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
                 android.widget.LinearLayout.LayoutParams chatParams =
                         (android.widget.LinearLayout.LayoutParams) chatPanel.getLayoutParams();
-                chatParams.weight = usesDatingRingLayout() ? 0.85f : 1f;
-                chatPanel.setMinimumHeight(dp(usesDatingRingLayout() ? 96 : 118));
+                boolean companionRoom = "companion".equals(roomKind);
+                chatParams.weight = usesDatingRingLayout() ? 1.35f : companionRoom ? 1.4f : 1.25f;
+                chatPanel.setMinimumHeight(dp(compactGrid ? 104
+                        : usesDatingRingLayout() ? 144 : companionRoom ? 160 : 144));
                 chatPanel.setLayoutParams(chatParams);
             }
             if (relationStage != null) relationStage.setNormalSeatPositions(usesDatingRingLayout()
