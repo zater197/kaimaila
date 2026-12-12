@@ -465,7 +465,7 @@
             android:clickable="false"
             android:focusable="false" />
 
-        <!-- 普通语音房：真实房主主位 + 8 个可点击麦位；中心氛围只占两列间的留白。 -->
+        <!-- 九座语音房：房主主位 + 两排四席，关系线来自服务端确认的关系。 -->
         <LinearLayout
             android:id="@+id/partySeatArea"
             android:layout_width="match_parent"
@@ -489,53 +489,14 @@
                 android:minHeight="168dp"
                 android:clipChildren="false">
 
-                <LinearLayout
-                    android:id="@+id/socialFriendCenter"
-                    android:layout_width="88dp"
-                    android:layout_height="88dp"
-                    android:layout_gravity="center"
-                    android:background="@drawable/bg_room_friend_center"
-                    android:clickable="false"
-                    android:focusable="false"
-                    android:gravity="center"
-                    android:importantForAccessibility="no"
-                    android:orientation="vertical"
-                    android:padding="8dp"
-                    android:visibility="gone">
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_voice_wave"
-                        android:tint="@color/green" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center"
-                        android:text="语音交友"
-                        android:textColor="@color/txt"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="自由连麦"
-                        android:textColor="@color/txt2"
-                        android:textSize="9sp" />
-                </LinearLayout>
-
                 <GridView
                     android:id="@+id/vrSeatsParty"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:numColumns="2"
+                    android:numColumns="4"
                     android:gravity="center"
-                    android:horizontalSpacing="88dp"
-                    android:verticalSpacing="4dp"
+                    android:horizontalSpacing="8dp"
+                    android:verticalSpacing="6dp"
                     android:stretchMode="columnWidth"
                     android:scrollbars="none"
                     android:clipChildren="false" />
@@ -738,10 +699,11 @@
 
             <TextView
                 android:id="@+id/vrChatEmpty"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:text="还没有消息"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:padding="10dp"
+                android:text="还没有消息 · 先打个招呼"
                 android:textColor="@color/faint"
                 android:textSize="12sp" />
         </FrameLayout>

@@ -110,7 +110,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private boolean spectator = false;         // 满员旁观者：只能打字不能语音
     private boolean seatedAtStart = false;     // 进房瞬间是否已上座（决定 ZEGO 首帧是否推流）
     private GridView gridSeatsParty;           // 标准房/聚会房主位下方网格
-    private View partySeatArea, roomCenter, roomCompanionHint, socialFriendCenter;
+    private View partySeatArea, roomCenter, roomCompanionHint;
     private TextView txtCompanionProgress;
     private android.view.ViewGroup mainSeatSlot;
     private View mainSeatView;                 // 标准房/聚会房顶部主位（1号座）
@@ -210,7 +210,6 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         gridSeatsParty = findViewById(R.id.vrSeatsParty);
         roomTable = findViewById(R.id.roomTable);
         partySeatArea = findViewById(R.id.partySeatArea);
-        socialFriendCenter = findViewById(R.id.socialFriendCenter);
         roomCompanionHint = findViewById(R.id.roomCompanionHint);
         txtCompanionProgress = findViewById(R.id.companionProgress);
         mainSeatSlot = (android.view.ViewGroup) findViewById(R.id.mainSeatSlot);
@@ -557,17 +556,13 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                 TextView avatar = mainSeatView.findViewById(R.id.vsAvatar);
                 avatar.setOnClickListener(v -> showSeatMenu(1));
             }
-            if (socialFriendCenter != null) {
-                boolean socialRoom = "chat".equals(roomKind) || "music".equals(roomKind);
-                socialFriendCenter.setVisibility(compactNineSeatStage && socialRoom ? View.VISIBLE : View.GONE);
-            }
+            // 九座房采用房主主位加两排四席；关系线只按服务端确认的关系绘制。
             if (gridSeatsParty != null) {
-                gridSeatsParty.setNumColumns(compactNineSeatStage ? 2 : 4);
-                gridSeatsParty.setHorizontalSpacing(dp(compactNineSeatStage ? 88 : 8));
-                gridSeatsParty.setVerticalSpacing(0);
+                gridSeatsParty.setNumColumns(4);
+                gridSeatsParty.setHorizontalSpacing(dp(8));
+                gridSeatsParty.setVerticalSpacing(dp(6));
             }
         } else {
-            if (socialFriendCenter != null) socialFriendCenter.setVisibility(View.GONE);
             partySeatArea.setVisibility(View.GONE);
             if (mainSeatSlot != null) mainSeatSlot.setVisibility(View.GONE);
             // 标准语音房只展示麦位；中心圆盘属于旧验收/游戏房视觉，不再占据第 5 个位置。
