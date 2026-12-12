@@ -1520,7 +1520,19 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
 
     /** 触屏一步到位：点「创建派对」直接开房，不弹输入框 */
     private void showCreateRoomDialog(String kind) {
-        String name = myName + (kind.equals("game") ? "的对战局" : "的派对");
+        String suffix;
+        switch (kind == null ? "" : kind) {
+            case "dating": suffix = "的交友房"; break;
+            case "companion": suffix = "的陪伴房"; break;
+            case "chat": suffix = "的聊天房"; break;
+            case "music": suffix = "的音乐房"; break;
+            case "party": suffix = "的派对房"; break;
+            case "ww": suffix = "的狼人杀房"; break;
+            case "tr": suffix = "的方块对战房"; break;
+            case "game": suffix = "的对战局"; break;
+            default: suffix = "的语音房"; break;
+        }
+        String name = myName + suffix;
         if (createGameRoom(name, kind)) toast("已创建：" + name);
     }
 
