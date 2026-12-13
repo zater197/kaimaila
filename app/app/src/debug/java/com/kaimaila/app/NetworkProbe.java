@@ -202,7 +202,7 @@ public final class NetworkProbe {
     public static void onDispatched(JSONObject message, int listenerCount) {
         if (!active || !serverEnabled || message == null) return;
         String deliveryId = message.optString("_probeDeliveryId", "");
-        if (deliveryId.isEmpty()) return;
+        if (deliveryId.isEmpty() || listenerCount <= 0) return;
         add("消息已分发到本机页面", "id=" + shortId(deliveryId) + " · 监听器=" + nonNegative(listenerCount));
         Net.get().sendProbeControl("net_probe_seen", deliveryId);
     }
