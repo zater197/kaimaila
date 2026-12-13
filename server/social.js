@@ -1272,7 +1272,7 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange, onProbeDeliv
 
 module.exports = {
   makeHandler, onlineUsers, momentListFor, pushUserLists, avatarOf,
-  profileState,
+  profileState, validateAvatar,
   addMoment, setLike, addComment, moderateMoment, broadcastMoments, recalcMomentSeq,
   removeLegacySeedMoments,
   flushOffline,

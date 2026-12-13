@@ -3,8 +3,8 @@ package com.kaimaila.app;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,8 +12,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.graphics.drawable.RoundedBitmapDrawable;
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
 
 import org.json.JSONObject;
 
@@ -105,14 +109,20 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
         frame.setClickable(true);
         frame.setElevation(dp(activity, 8));
 
-        TextView avatar = new TextView(activity);
-        avatar.setGravity(Gravity.CENTER);
-        avatar.setTextSize(20);
-        avatar.setTextColor(Color.WHITE);
-        avatar.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        Avatar.apply(avatar, roomName, roomAvatar);
-        if (!avatar.getText().toString().isEmpty()) {
-            avatar.setBackground(circle(0xFF24364A, 0xFF2FE6A7, dp(activity, 2)));
+        ImageView avatar = new ImageView(activity);
+        avatar.setContentDescription(roomName + " 房间图标");
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap roomImage = Avatar.decode(roomAvatar);
+        if (roomImage != null) {
+            RoundedBitmapDrawable image = RoundedBitmapDrawableFactory.create(activity.getResources(), roomImage);
+            image.setCircular(true);
+            avatar.setImageDrawable(image);
+        } else {
+            avatar.setImageResource(R.drawable.ic_empty_voice_room);
+            avatar.setColorFilter(0xFFB9F8F1);
+            int inset = dp(activity, 15);
+            avatar.setPadding(inset, inset, inset, inset);
+            avatar.setBackground(circle(0xFF24364A, 0xFF2FE6A7, dp(activity, 1)));
         }
         FrameLayout.LayoutParams avatarLp = new FrameLayout.LayoutParams(
                 dp(activity, 54), dp(activity, 54), Gravity.CENTER);
@@ -299,6 +309,24 @@ public final class RoomSessionMiniPlayer implements Application.ActivityLifecycl
             roomKind = nextKind;
             roomAvatar = nextAvatar;
             roomPayload = message.toString();
+            Activity host = hostRef.get();
+            if (host != null && !(host instanceof RoomActivity)) {
+                if (displayChanged) detachBubble();
+                attachBubble(host);
+            }
+        } else if ("room_settings".equals(type)) {
+            JSONObject room = message.optJSONObject("room");
+            if (room == null || !roomId.equals(room.optString("id", ""))) return;
+            String nextName = room.optString("name", roomName);
+            String nextAvatar = room.optString("avatar", roomAvatar);
+            boolean displayChanged = !nextName.equals(roomName) || !nextAvatar.equals(roomAvatar);
+            roomName = nextName;
+            roomAvatar = nextAvatar;
+            try {
+                JSONObject payload = new JSONObject(roomPayload);
+                payload.put("room", room);
+                roomPayload = payload.toString();
+            } catch (Exception ignored) { }
             Activity host = hostRef.get();
             if (host != null && !(host instanceof RoomActivity)) {
                 if (displayChanged) detachBubble();

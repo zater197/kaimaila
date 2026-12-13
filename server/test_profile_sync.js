@@ -78,9 +78,16 @@ async function main() {
     const a = new Bot('房主甲'), b = new Bot('客人乙');
     await a.open(); await b.open();
 
+    const INITIAL_ROOM_AVATAR = 'data:image/jpeg;base64,' + 'I'.repeat(300);
+    a.send({ t: 'profile_update', setup: true, name: '稳定甲', gender: 'female',
+      birthDate: '1990-01-02', avatar: INITIAL_ROOM_AVATAR });
+    const setup = await a.wait(m => m.t === 'profile_ok');
+    check('创建者资料头像已由服务端确认', !!setup && setup.profile.avatar === INITIAL_ROOM_AVATAR);
+
     a.send({ t: 'room_create', name: '资料同步测试房', kind: 'chat' });
     const ja = await a.wait(m => m.t === 'room_joined', 3000);
     check('房主建房成功', !!ja, ja ? ja.room.id : '无');
+    check('新房间默认快照创建时头像', !!ja && ja.room.avatar === INITIAL_ROOM_AVATAR);
     b.send({ t: 'room_join', roomId: ja.room.id });
     const jb = await b.wait(m => m.t === 'room_joined', 3000);
     check('客人进房成功', !!jb);
@@ -104,6 +111,10 @@ async function main() {
     const listMsg = afterAvatar.find(m => m.t === 'room_list'
       && (m.rooms || []).some(x => x.hostPublicId === a.publicId && x.hostAvatar === NEW_AVATAR));
     check('房间列表房主头像同步', !!listMsg);
+    const roomIconSnapshot = afterAvatar.find(m => m.t === 'room_list'
+      && (m.rooms || []).some(x => x.id === ja.room.id
+        && x.avatar === INITIAL_ROOM_AVATAR && x.hostAvatar === NEW_AVATAR));
+    check('改个人头像后房间图标仍是旧快照', !!roomIconSnapshot);
     const listName = afterAvatar.find(m => m.t === 'room_list'
       && (m.rooms || []).some(x => x.hostPublicId === a.publicId && x.host === NEW_NAME));
     check('房间列表房主昵称同步', !!listName);
@@ -113,6 +124,21 @@ async function main() {
     const seatMsg = await b.wait(m => m.t === 'room_seats'
       && JSON.stringify(m).includes(NEW_NAME), 4000);
     check('语音房座位快照同步新昵称', !!seatMsg);
+
+    const CUSTOM_ROOM_AVATAR = 'data:image/jpeg;base64,' + 'C'.repeat(320);
+    a.send({ t: 'room_profile_set', name: '资料同步测试房', avatar: CUSTOM_ROOM_AVATAR });
+    const customRoom = await a.wait(m => m.t === 'room_settings' && m.room
+      && m.room.id === ja.room.id && m.room.avatar === CUSTOM_ROOM_AVATAR);
+    check('房主明确选图后更新独立房间图标', !!customRoom);
+    a.send({ t: 'room_profile_set', name: '资料同步测试房·夜聊' });
+    const lockedRename = await a.wait(m => m.t === 'err'
+      && String(m.msg || '').includes('达到1级后才能修改名称'));
+    check('未解锁时服务端单独限制改名', !!lockedRename);
+    a.send({ t: 'room_profile_set', name: '资料同步测试房' });
+    const keepCustomRoom = await a.wait(m => m.t === 'room_settings' && m.room
+      && m.room.id === ja.room.id && m.room.name === '资料同步测试房'
+      && m.room.avatar === CUSTOM_ROOM_AVATAR);
+    check('不改房名时保留已选房间图标', !!keepCustomRoom);
 
     a.close(); b.close();
   } finally {

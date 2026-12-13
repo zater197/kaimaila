@@ -72,7 +72,7 @@ class Room {
     this.weddingRoles = {};
     this.weddingAudience = new Set();
     this.host = host;          // 成员 id
-    this.avatar = String(avatar || '').slice(0, 160);
+    this.avatar = String(avatar || '').slice(0, 60000);
     this.locked = !!String(password || '').trim();
     this.passwordHash = this.locked ? roomPasswordHash(String(password).trim()) : '';
     this.members = new Map();  // id -> {id,name,ws}
@@ -1626,8 +1626,14 @@ function handle(ws, s, m) {
       const safeName = moderateText(ws, s, null, requestedName, 'room_profile_name');
       if (!safeName) break;
       if (roomOf(ws)) leaveRoom(ws, true);
+      const requestedRoomAvatar = m.avatar == null ? '' : String(m.avatar || '');
+      if (requestedRoomAvatar && !Social.validateAvatar(requestedRoomAvatar)) {
+        ws.send(JSON.stringify({ t: 'err', msg: '房间图片格式或大小不合法' })); break;
+      }
+      const profile = store.getProfile(s.id) || {};
+      const roomAvatar = requestedRoomAvatar || String(profile.avatar || '');
       const id = String(crypto.randomInt(100000, 999999));
-      const room = new Room(id, safeName.displayText, s.id, m.kind, m.avatar, password);
+      const room = new Room(id, safeName.displayText, s.id, m.kind, roomAvatar, password);
       rooms.set(id, room);
       room.members.set(s.id, { id: s.id, name: s.name, ws, joinedAt: Date.now() });
       room.autoSeat(s.id); // 房主默认坐 1 号麦位
@@ -2219,17 +2225,25 @@ function handle(ws, s, m) {
       if (!room || !room.isModerator(s.id)) {
         ws.send(JSON.stringify({ t: 'err', msg: '只有房主或管理员能修改房间资料' })); break;
       }
-      if (!Platform.roomLevelView(room.id).benefits.customProfile) {
-        ws.send(JSON.stringify({ t: 'err', msg: '房间达到1级后才能自定义头像和名称' })); break;
-      }
-      const name = String(m.name || '').trim();
+      const name = Object.prototype.hasOwnProperty.call(m, 'name') && m.name != null
+        ? String(m.name).trim() : room.name;
       if (name.length < 1 || name.length > 20) {
         ws.send(JSON.stringify({ t: 'err', msg: '房间名称需为1~20个字符' })); break;
       }
-      const safeName = moderateText(ws, s, room, name, 'room_profile_name');
-      if (!safeName) break;
-      room.name = safeName.displayText;
-      if (m.avatar != null) room.avatar = String(m.avatar || '').slice(0, 160);
+      const wantsRename = name !== room.name;
+      if (wantsRename && !Platform.roomLevelView(room.id).benefits.customProfile) {
+        ws.send(JSON.stringify({ t: 'err', msg: '房间达到1级后才能修改名称' })); break;
+      }
+      const safeName = wantsRename ? moderateText(ws, s, room, name, 'room_profile_name') : null;
+      if (wantsRename && !safeName) break;
+      const hasRoomAvatar = Object.prototype.hasOwnProperty.call(m, 'avatar') && m.avatar != null;
+      const requestedRoomAvatar = hasRoomAvatar ? String(m.avatar || '').trim() : '';
+      if (requestedRoomAvatar && !Social.validateAvatar(requestedRoomAvatar)) {
+        ws.send(JSON.stringify({ t: 'err', msg: '房间图片格式或大小不合法' })); break;
+      }
+      if (wantsRename) room.name = safeName.displayText;
+      // 未显式选择新图时保留建房时的头像快照；个人头像更新不会写入 room.avatar。
+      if (requestedRoomAvatar) room.avatar = requestedRoomAvatar;
       room.broadcast({ t: 'room_settings', room: room.info() });
       room.broadcast({ t: 'chat', from: '系统', text: '房间资料已更新' });
       const event = Platform.roomActivityPush(room.id, 'room_profile', { actor: s.id, text: '房间资料已更新' });

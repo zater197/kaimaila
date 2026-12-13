@@ -4,11 +4,16 @@ import android.text.TextUtils;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.net.Uri;
+import android.util.Base64;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,6 +31,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.graphics.drawable.RoundedBitmapDrawable;
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
+
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -34,6 +42,8 @@ import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -49,6 +59,7 @@ import java.util.List;
 public class RoomActivity extends AppCompatActivity implements Net.Listener, Net.SessionListener {
 
     private static final int REQ_MIC = 1;
+    private static final int REQ_ROOM_AVATAR = 1004;
 
     private TextView txtTitle, txtRoomNo, txtRoomLevel, txtRoomOnline, txtMicCount, txtQuality, txtChatEmpty, txtDiamonds;
     private ListView listChat;
@@ -60,6 +71,9 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private EditText edtMsg;
     private ImageButton btnMic;
     private Button btnSpeaker, btnSeatAction, btnQueueAction, btnMore, btnRoomManage, btnReportRoom, btnRoomStats;
+    private ImageView roomProfileAvatarPreview;
+    private String selectedRoomAvatar = "";
+    private boolean roomAvatarSelected;
     private TextView txtMicLabel, txtRelationshipHint, roomRocketBanner, roomLikeChestBanner, waitingCount;
     private TextView roomActivityText;
     private LinearLayout waitingStrip, waitingAvatars;
@@ -132,7 +146,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private VoiceManager.SpeakingListener speakingCb;
     private final Handler diagHandler = new Handler(Looper.getMainLooper());
     private String qualityLabel = "语音良好";
-    private String myId, myPublicId, myName, roomId, roomName;
+    private String myId, myPublicId, myName, roomId, roomName, roomAvatar = "";
+    private boolean canCustomizeRoomName;
     private boolean isHost = false, micOn = false;
     private boolean isModerator = false;
     private boolean roomLocked = false;
@@ -704,6 +719,8 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private void applyRoomControlState(JSONObject rm) {
         if (rm == null) return;
         roomAnnouncement = rm.optString("announcement", "");
+        if (rm.has("avatar")) roomAvatar = rm.optString("avatar", "");
+        updateRoomProfilePermission(rm);
         roomLocked = rm.optBoolean("locked", false);
         lastMemberCount = rm.optInt("count", lastMemberCount);
         lastSpectatorCount = rm.optInt("spectatorCount", lastSpectatorCount);
@@ -729,6 +746,16 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         updateMemberSummary();
         renderQueueButton();
         updatePermissionHint();
+    }
+
+    private void updateRoomProfilePermission(JSONObject source) {
+        if (source == null) return;
+        JSONObject level = source.optJSONObject("roomLevel");
+        JSONObject benefits = level == null ? null : level.optJSONObject("benefits");
+        if (benefits == null) benefits = source.optJSONObject("permissions");
+        if (benefits != null && benefits.has("customProfile")) {
+            canCustomizeRoomName = benefits.optBoolean("customProfile", false);
+        }
     }
 
     private void updateRoomLikes(JSONObject data) {
@@ -1247,21 +1274,128 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         EditText name = new EditText(this);
         name.setSingleLine(true); name.setHint("房间名称"); name.setText(roomName);
         name.setTextColor(0xFFF2F1FA); name.setHintTextColor(0xFF948EC0);
+        name.setEnabled(canCustomizeRoomName);
         box.addView(name, new LinearLayout.LayoutParams(-1, dp(48)));
-        EditText avatar = new EditText(this);
-        avatar.setSingleLine(true); avatar.setHint("房间头像链接（可留空）");
-        avatar.setTextColor(0xFFF2F1FA); avatar.setHintTextColor(0xFF948EC0);
-        box.addView(avatar, new LinearLayout.LayoutParams(-1, dp(48)));
+        if (!canCustomizeRoomName) {
+            TextView nameHint = new TextView(this);
+            nameHint.setText("房间图标可随时更换 · 房间名需 Lv.1 解锁");
+            nameHint.setTextColor(0xFF9AA5C2);
+            nameHint.setTextSize(12);
+            nameHint.setGravity(Gravity.CENTER_VERTICAL);
+            box.addView(nameHint, new LinearLayout.LayoutParams(-1, dp(30)));
+        }
+
+        LinearLayout avatarRow = new LinearLayout(this);
+        avatarRow.setGravity(Gravity.CENTER_VERTICAL);
+        roomProfileAvatarPreview = new ImageView(this);
+        roomProfileAvatarPreview.setContentDescription("当前房间图标");
+        renderRoomProfileAvatarPreview(roomAvatar);
+        avatarRow.addView(roomProfileAvatarPreview,
+                new LinearLayout.LayoutParams(dp(58), dp(58)));
+        Button chooseAvatar = new Button(this);
+        chooseAvatar.setText("选择房间图片");
+        LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+        chooseParams.leftMargin = dp(14);
+        avatarRow.addView(chooseAvatar, chooseParams);
+        box.addView(avatarRow);
+
+        selectedRoomAvatar = "";
+        roomAvatarSelected = false;
+        chooseAvatar.setOnClickListener(v -> pickRoomAvatar());
         android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setTitle("房间资料")
                 .setView(box).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
         dlg.setOnShowListener(v -> dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
             String n = name.getText().toString().trim();
             if (n.length() < 1 || n.length() > 20) { toast("房间名称需为1~20个字符"); return; }
             JSONObject o = new JSONObject();
-            try { o.put("name", n); o.put("avatar", avatar.getText().toString().trim()); } catch (Exception ignored) { return; }
-            send("room_profile_set", o); dlg.dismiss();
+            try {
+                o.put("name", n);
+                if (roomAvatarSelected) o.put("avatar", selectedRoomAvatar);
+            } catch (Exception ignored) { return; }
+            send("room_profile_set", o);
+            roomProfileAvatarPreview = null;
+            dlg.dismiss();
         }));
         dlg.show(); ThemeApplier.applyDialog(dlg);
+    }
+
+    private void pickRoomAvatar() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("image/*");
+        startActivityForResult(picker, REQ_ROOM_AVATAR);
+    }
+
+    private void renderRoomProfileAvatarPreview(String value) {
+        if (roomProfileAvatarPreview == null) return;
+        Bitmap bitmap = Avatar.decode(value);
+        if (bitmap != null) {
+            RoundedBitmapDrawable image = RoundedBitmapDrawableFactory.create(getResources(), bitmap);
+            image.setCircular(true);
+            roomProfileAvatarPreview.setImageDrawable(image);
+            roomProfileAvatarPreview.setBackground(null);
+            roomProfileAvatarPreview.clearColorFilter();
+            roomProfileAvatarPreview.setPadding(0, 0, 0, 0);
+        } else {
+            GradientDrawable fallback = new GradientDrawable();
+            fallback.setShape(GradientDrawable.OVAL);
+            fallback.setColor(0xFF26304A);
+            fallback.setStroke(dp(1), 0xFF46D9E8);
+            roomProfileAvatarPreview.setBackground(fallback);
+            roomProfileAvatarPreview.setImageResource(R.drawable.ic_empty_voice_room);
+            roomProfileAvatarPreview.setColorFilter(0xFFB9F8F1);
+            int inset = dp(15);
+            roomProfileAvatarPreview.setPadding(inset, inset, inset, inset);
+        }
+    }
+
+    private String encodeRoomAvatar(Uri uri) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) return null;
+                BitmapFactory.decodeStream(input, null, bounds);
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (Math.max(bounds.outWidth / sample, bounds.outHeight / sample) > 512) sample *= 2;
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap decoded;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) return null;
+                decoded = BitmapFactory.decodeStream(input, null, options);
+            }
+            if (decoded == null) return null;
+            int side = Math.min(decoded.getWidth(), decoded.getHeight());
+            Bitmap square = Bitmap.createBitmap(decoded,
+                    (decoded.getWidth() - side) / 2, (decoded.getHeight() - side) / 2, side, side);
+            Bitmap thumbnail = Bitmap.createScaledBitmap(square, 128, 128, true);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            thumbnail.compress(Bitmap.CompressFormat.JPEG, 72, output);
+            String encoded = "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+            if (thumbnail != square && thumbnail != decoded) thumbnail.recycle();
+            if (square != decoded) square.recycle();
+            decoded.recycle();
+            return encoded;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_ROOM_AVATAR) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        String encoded = encodeRoomAvatar(data.getData());
+        if (encoded == null) { toast("图片处理失败，请换一张试试"); return; }
+        selectedRoomAvatar = encoded;
+        roomAvatarSelected = true;
+        renderRoomProfileAvatarPreview(encoded);
+        toast("已选择房间图片，保存资料后生效");
     }
 
     private void showRoomLockDialog() {
@@ -2344,6 +2478,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
                 }
                 case "room_level": {
                     updateRoomLevelBadge(m);
+                    updateRoomProfilePermission(m);
                     addChat("🏠 房间等级 " + m.optInt("level", 0) + " · 经验 " + m.optInt("exp", 0));
                     break;
                 }
