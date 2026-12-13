@@ -14,9 +14,14 @@
         android:name=".KaimailaApp"
         android:allowBackup="false"
         android:label="开麦啦"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.KaiMaila">
+        <activity
+            android:name=".BrandIntroActivity"
+            android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

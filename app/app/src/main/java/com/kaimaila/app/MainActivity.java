@@ -79,9 +79,20 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
     private final PlatformManager.Listener platformListener = this::renderPlatform;
     private FxOverlay fx; // 全服飘屏：大厅也可见的大额礼物广播
 
+    private boolean showFirstRunBrandIntro() {
+        SharedPreferences introPrefs = getSharedPreferences("kaimaila_brand", MODE_PRIVATE);
+        if (introPrefs.getBoolean("intro_shown_v1", false)) return false;
+        // 写入后再播：被系统回收或用户跳过后，下次不重复打扰。
+        introPrefs.edit().putBoolean("intro_shown_v1", true).apply();
+        startActivity(new Intent(this, BrandIntroActivity.class));
+        finish();
+        return true;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (showFirstRunBrandIntro()) return;
         // 清除旧版本曾缓存的生日明文；年龄分层状态仍以服务端返回为准。
         getSharedPreferences("kaimaila", MODE_PRIVATE).edit().remove("birthDate").apply();
         setContentView(R.layout.activity_main);
