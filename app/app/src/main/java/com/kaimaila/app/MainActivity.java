@@ -881,6 +881,11 @@ public class MainActivity extends AppCompatActivity implements Net.Listener, Net
         click(R.id.btnThemeNight, () -> switchTheme(false));
         click(R.id.btnThemeDay, () -> switchTheme(true));
         click(R.id.btnSaveSettings, this::saveSettings);
+        View probeButton = findViewById(R.id.btnNetworkProbe);
+        if (probeButton != null) {
+            probeButton.setVisibility(NetworkProbe.isAvailable() ? View.VISIBLE : View.GONE);
+            click(R.id.btnNetworkProbe, () -> NetworkProbe.open(this));
+        }
         click(R.id.btnRecharge, this::openRecharge);
         // 成长中心：身份资产 / 签到 / 称号 / 亲密 / 粉丝团 / 守护 / 师徒 / 家族
         click(R.id.btnGrowth, this::openGrowth);

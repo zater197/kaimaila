@@ -31,8 +31,7 @@ public final class ChatManager {
         text = safe(text);
         if (text.isEmpty()) return false;
         if (!throttle()) return false;
-        Net.get().send(new JSONObjectSafe().put("t", "chat").put("text", text).get());
-        return true;
+        return Net.get().send(new JSONObjectSafe().put("t", "chat").put("text", text).get());
     }
 
     /** 狼人发言（白天公开，走游戏裁判通道） */
@@ -40,8 +39,7 @@ public final class ChatManager {
         text = safe(text);
         if (text.isEmpty()) return false;
         if (!throttle()) return false;
-        Net.get().send(new JSONObjectSafe().put("t", "ww_speak").put("text", text).get());
-        return true;
+        return Net.get().send(new JSONObjectSafe().put("t", "ww_speak").put("text", text).get());
     }
 
     /** 狼人密语（夜间私密，仅狼人可见） */
@@ -49,8 +47,7 @@ public final class ChatManager {
         text = safe(text);
         if (text.isEmpty()) return false;
         if (!throttle()) return false;
-        Net.get().send(new JSONObjectSafe().put("t", "ww_wolf_chat").put("text", text).get());
-        return true;
+        return Net.get().send(new JSONObjectSafe().put("t", "ww_wolf_chat").put("text", text).get());
     }
 
     /** 私聊 DM */
@@ -58,9 +55,8 @@ public final class ChatManager {
         text = safe(text);
         if (text.isEmpty() || toUid == null || toUid.isEmpty()) return false;
         if (!throttle()) return false;
-        Net.get().send(new JSONObjectSafe()
+        return Net.get().send(new JSONObjectSafe()
                 .put("t", "dm_send").put("to", toUid).put("text", text).get());
-        return true;
     }
 
     private String safe(String s) {

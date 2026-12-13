@@ -38,6 +38,9 @@ const ReportService = require('./report_service');
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+// Network probes are opt-in, debug-build only, and disabled unless the operator sets this flag.
+const NETWORK_PROBES_ENABLED = process.env.KM_NET_PROBES === '1';
+const probeDeliveries = new Map();
 const roomReportRateHits = new Map();
 const deploymentGate = DeploymentGuard.check();
 if (!deploymentGate.ok) {
@@ -324,11 +327,14 @@ class Room {
     const m = this.members.get(id);
     if (m && m.ws.readyState === WebSocket.OPEN) m.ws.send(JSON.stringify(msg));
   }
-  broadcast(msg, exceptId = null) {
+  broadcast(msg, exceptId = null, deliveryProbe = null) {
     // 序列化一次复用：N 个成员不再重复 JSON.stringify 同一对象
     const wire = JSON.stringify(msg);
+    const probeWire = deliveryProbe && deliveryProbe.expected.size
+      ? JSON.stringify({ ...msg, _probeDeliveryId: deliveryProbe.probeId }) : wire;
     for (const [id, m] of this.members) {
-      if (id !== exceptId && m.ws.readyState === WebSocket.OPEN) m.ws.send(wire);
+      if (id !== exceptId && m.ws.readyState === WebSocket.OPEN)
+        m.ws.send(deliveryProbe && deliveryProbe.expected.has(m.ws) ? probeWire : wire);
     }
   }
 }
@@ -552,6 +558,36 @@ class TetrisGame {
 // ---------------------------------------------------------------- 连接与房间管理
 const rooms = new Map();       // roomId -> Room
 const sessions = new Map();    // ws -> {id, name, roomId, accountId}
+
+function validProbeId(value) { return typeof value === 'string' && /^p[0-9a-f]{12}$/i.test(value); }
+function sendProbeResult(ws, probeId, messageType, status, serverRecipients, peerExpected) {
+  const session = sessions.get(ws);
+  if (!NETWORK_PROBES_ENABLED || !session || !session.netProbeEnabled || !validProbeId(probeId)) return;
+  try { ws.send(JSON.stringify({ t: 'net_probe_result', probeId, messageType: String(messageType || '').slice(0, 32),
+    status: String(status || '').slice(0, 32), serverRecipients: Math.max(0, Number(serverRecipients) || 0),
+    peerExpected: Math.max(0, Number(peerExpected) || 0) })); } catch (_) {}
+}
+function registerProbeDelivery(probeId, senderWs, recipientWss) {
+  const empty = { probeId: '', expected: new Set() };
+  if (!NETWORK_PROBES_ENABLED || !validProbeId(probeId) || !sessions.get(senderWs)?.netProbeEnabled) return empty;
+  const expected = new Set((recipientWss || []).filter(targetWs => targetWs !== senderWs
+    && targetWs.readyState === WebSocket.OPEN && sessions.get(targetWs)?.netProbeEnabled));
+  if (!expected.size) return empty;
+  const now = Date.now();
+  for (const [id, delivery] of probeDeliveries) if (delivery.expiresAt <= now) probeDeliveries.delete(id);
+  while (probeDeliveries.size >= 500) probeDeliveries.delete(probeDeliveries.keys().next().value);
+  probeDeliveries.set(probeId, { senderWs, expected: new Set(expected), seen: new Set(), expiresAt: now + 120000 });
+  return { probeId, expected };
+}
+function acceptProbeSeen(ws, probeId) {
+  if (!NETWORK_PROBES_ENABLED || !validProbeId(probeId)) return;
+  const delivery = probeDeliveries.get(probeId);
+  if (!delivery || delivery.expiresAt <= Date.now() || !delivery.expected.has(ws) || delivery.seen.has(ws)) return;
+  delivery.seen.add(ws);
+  try { if (delivery.senderWs.readyState === WebSocket.OPEN) delivery.senderWs.send(JSON.stringify({
+    t: 'net_probe_delivery', probeId, received: delivery.seen.size, expected: delivery.expected.size })); } catch (_) {}
+  if (delivery.seen.size >= delivery.expected.size) probeDeliveries.delete(probeId);
+}
 const botFills = new Map();    // roomId -> { children: [子进程...], nextName: 名字序号 }（点一下加一个）
 
 function liveSession(session) {
@@ -1127,10 +1163,10 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocket.Server({ server, maxPayload: 256 * 1024 });
 
 wss.on('connection', (ws) => {
-  console.log('[conn] new client from', ws._socket ? ws._socket.remoteAddress : '?');
+  console.log('[conn] new client');
   const s = { id: 'u' + (idCounter++) + crypto.randomBytes(2).toString('hex'),
               name: '玩家' + idCounter, roomId: null, accountId: null,
-              accountLoginId: '', ws };
+              accountLoginId: '', netProbeEnabled: false, ws };
   let resolveIdentity;
   s.identityReady = new Promise(resolve => { resolveIdentity = resolve; });
   s.identityReadyDone = false;
@@ -1145,7 +1181,26 @@ wss.on('connection', (ws) => {
     }
     let m;
     try { m = JSON.parse(raw.toString()); } catch { return; }
-    console.log('[msg]', s.id, s.name, '<-', m.t);
+    if (!m || typeof m.t !== 'string') return;
+    console.log('[msg]', m.t);
+    // 探针控制帧永远不进入业务 handler；启用状态仅绑定当前 WebSocket 会话。
+    if (m.t === 'net_probe_enable') {
+      s.netProbeEnabled = NETWORK_PROBES_ENABLED;
+      try { ws.send(JSON.stringify({ t: 'net_probe_enabled', enabled: NETWORK_PROBES_ENABLED })); } catch (_) {}
+      return;
+    }
+    if (m.t === 'net_probe_disable') { s.netProbeEnabled = false; return; }
+    if (m.t === 'net_probe_ping') {
+      if (NETWORK_PROBES_ENABLED && s.netProbeEnabled && validProbeId(m.probeId)) {
+        try { ws.send(JSON.stringify({ t: 'net_probe_pong', probeId: m.probeId, serverAt: Date.now() })); } catch (_) {}
+      }
+      return;
+    }
+    if (m.t === 'net_probe_seen') { acceptProbeSeen(ws, m.probeId); return; }
+    if (NETWORK_PROBES_ENABLED && s.netProbeEnabled && validProbeId(m._probeId)) {
+      try { ws.send(JSON.stringify({ t: 'net_probe_ack', probeId: m._probeId,
+        messageType: m.t, stage: 'server_received', at: Date.now() })); } catch (_) {}
+    }
     const identityMessage = ['hello', 'account_register', 'account_login', 'account_provider_begin',
       'account_provider_complete', 'account_phone_code', 'account_phone_login', 'account_me'].includes(m.t);
     try {
@@ -1156,7 +1211,9 @@ wss.on('connection', (ws) => {
       const beforeIdentity = s.id;
       const moderationGate = UserModeration.gateMessage(store, s.id, m.t);
       if (!moderationGate.allowed) {
-        ws.send(JSON.stringify({ t: 'err', code: moderationGate.code, msg: moderationGate.msg }));
+        const probeRef = NETWORK_PROBES_ENABLED && s.netProbeEnabled && validProbeId(m._probeId)
+          ? { _probeId: m._probeId } : {};
+        ws.send(JSON.stringify({ t: 'err', code: moderationGate.code, msg: moderationGate.msg, ...probeRef }));
         return;
       }
       handle(ws, s, m);
@@ -1172,7 +1229,11 @@ wss.on('connection', (ws) => {
     catch (e) {
       // 单条消息异常不能拖垮整个服务器（曾因变量笔误导致全服崩溃）
       console.error('[handle error]', m.t, e);
-      try { ws.send(JSON.stringify({ t: 'err', msg: '服务器处理失败: ' + e.message })); } catch (_) {}
+      try {
+        const probeRef = NETWORK_PROBES_ENABLED && s.netProbeEnabled && validProbeId(m._probeId)
+          ? { _probeId: m._probeId } : {};
+        ws.send(JSON.stringify({ t: 'err', msg: '服务器处理失败: ' + e.message, ...probeRef }));
+      } catch (_) {}
     }
     finally {
       if (identityMessage && !s.identityReadyDone) {
@@ -1198,7 +1259,9 @@ wss.on('connection', (ws) => {
 
 // 社交协议（在线用户/私聊/朋友圈）先于游戏协议处理，未命中再走原有逻辑
 const handleSocial = Social.makeHandler(sessions, sendAll, socialBots,
-  (uid, name, avatar) => broadcastProfileEverywhere(uid, name, avatar));
+  (uid, name, avatar) => broadcastProfileEverywhere(uid, name, avatar),
+  (probeId, senderWs, recipientWs) => registerProbeDelivery(probeId, senderWs, [recipientWs]),
+  sendProbeResult);
 const handleAccount = Account.makeHandler({ store, sessions });
 
 // 礼物协议（独立于语音/对话/游戏）：gift_list / wallet_get / gift_send
@@ -1742,15 +1805,23 @@ function handle(ws, s, m) {
     }
     case 'chat': {
       const room = roomOf(ws);
-      if (!room) break;
-      if (!allowChat(s)) { ws.send(JSON.stringify({ t: 'err', msg: '说话太快了，请稍等一下' })); break; }
+      if (!room) { sendProbeResult(ws, m._probeId, m.t, 'rejected_no_room', 0, 0); break; }
+      if (!allowChat(s)) {
+        ws.send(JSON.stringify({ t: 'err', msg: '说话太快了，请稍等一下' }));
+        sendProbeResult(ws, m._probeId, m.t, 'rejected_rate_limit', 0, 0);
+        break;
+      }
       const text = moderateText(ws, s, room, m.text, 'room');
-      if (!text) break;
+      if (!text) { sendProbeResult(ws, m._probeId, m.t, 'rejected_policy', 0, 0); break; }
       const sender = room.memberInfo(s.id);
       const fromRole = s.id === room.host ? '房主'
         : room.admins.has(s.id) ? '房管' : '';
-      room.broadcast({ t: 'chat', from: sender.name, fromName: sender.name,
-        fromPublicId: sender.publicId, fromRole, text: text.displayText, at: Date.now() });
+      const packet = { t: 'chat', from: sender.name, fromName: sender.name,
+        fromPublicId: sender.publicId, fromRole, text: text.displayText, at: Date.now() };
+      const recipients = [...room.members.values()].filter(member => member.ws.readyState === WebSocket.OPEN);
+      const deliveryProbe = registerProbeDelivery(m._probeId, ws, recipients.map(member => member.ws));
+      room.broadcast(packet, null, deliveryProbe);
+      sendProbeResult(ws, m._probeId, m.t, 'accepted', recipients.length, deliveryProbe.expected.size);
       events.emit('chat', { from: s.id, roomId: room.id,
         eventRef: `room_chat:${s.id}:${Date.now()}:${crypto.randomBytes(4).toString('hex')}` });
       break;

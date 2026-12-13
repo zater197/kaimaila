@@ -69,11 +69,17 @@ function acquire(dataFile) {
     }
   };
 
-  // 测试进程和本机服务都可能由父进程用 SIGTERM 停止。只监听 exit
-  // 不足以覆盖所有平台的信号退出路径，容易把死锁文件留到下一次启动。
-  // 先释放锁，再以标准退出码结束；release 本身保持幂等。
-  const onTerm = () => { release(); process.exit(143); };
-  const onInt = () => { release(); process.exit(130); };
+  // 让服务自身已注册的 SIGTERM/SIGINT 收尾处理先执行（例如 flush 钱包与快照）。
+  // 若没有其他处理器，再由这里兜底退出并释放锁；不能抢先 process.exit，
+  // 否则会绕过 server.js 的 gracefulExit，丢失最近的防抖写入。
+  const deferExitIfUnhandled = (signal, code) => setImmediate(() => {
+    if (process.listenerCount(signal) === 0) {
+      release();
+      process.exit(code);
+    }
+  });
+  const onTerm = () => deferExitIfUnhandled('SIGTERM', 143);
+  const onInt = () => deferExitIfUnhandled('SIGINT', 130);
   process.once('SIGTERM', onTerm);
   process.once('SIGINT', onInt);
   detachSignals = () => {

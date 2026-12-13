@@ -60,8 +60,21 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
             EditText input = findViewById(R.id.chatInput);
             String text = input.getText().toString().trim();
             if (text.isEmpty()) return;
-            // 乐观插入：先本地显示自己的消息，不等服务端回执。
-            // 之前只靠 dm_sent 回执，一旦回执的 to 与会话 id 不一致就永远看不到自己发的。
+            boolean sent = false;
+            String probeId = "";
+            try {
+                JSONObject o = new JSONObject();
+                o.put("t", "dm_send");
+                if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
+                o.put("text", text);
+                sent = Net.get().send(o);
+                probeId = o.optString("_probeId", "");
+            } catch (Exception ignored) { }
+            if (!sent) {
+                toast("未连接，消息未发出");
+                return; // 保留输入，且不把未入队的消息伪装成本地已发送。
+            }
+            // 本机队列接收后先展示；dm_sent 回执到达时会用服务端消息替换这条临时消息。
             try {
                 JSONObject mine = new JSONObject();
                 mine.put("from", Net.get().myPublicId == null || Net.get().myPublicId.isEmpty()
@@ -69,19 +82,11 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
                 mine.put("text", text);
                 mine.put("avatar", Net.get().myAvatar == null ? "" : Net.get().myAvatar);
                 mine.put("localId", text + "|" + System.currentTimeMillis());
+                if (!probeId.isEmpty()) mine.put("_probeId", probeId);
                 msgs.add(mine);
                 adapter.notifyDataSetChanged();
                 ((ListView) findViewById(R.id.chatList)).setSelection(msgs.size() - 1);
             } catch (Exception ignored) { }
-            boolean sent = false;
-            try {
-                JSONObject o = new JSONObject();
-                o.put("t", "dm_send");
-                if (!peerPublicId.isEmpty()) o.put("toPublicId", peerPublicId); else o.put("to", peerId);
-                o.put("text", text);
-                sent = Net.get().send(o);
-            } catch (Exception ignored) { }
-            if (!sent) toast("未连接，消息未发出");
             input.setText("");
         });
     }
@@ -131,6 +136,16 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
             return;
         }
         if ("err".equals(t)) {
+            String failedProbeId = m.optString("_probeId", "");
+            if (!failedProbeId.isEmpty()) {
+                for (int i = msgs.size() - 1; i >= 0; i--) {
+                    if (failedProbeId.equals(msgs.get(i).optString("_probeId"))) {
+                        msgs.remove(i);
+                        adapter.notifyDataSetChanged();
+                        break;
+                    }
+                }
+            }
             String requestId = m.optString("requestId");
             if (!waitingReportId.isEmpty() && waitingReportId.equals(requestId)) {
                 waitingReportId = "";
@@ -161,8 +176,12 @@ public class ChatActivity extends AppCompatActivity implements Net.Listener {
             if (sentAck) {
                 // 回执到达：移除一条本地乐观插入的同文消息，避免重复显示
                 String ackText = m.optString("text");
+                String ackProbeId = m.optString("_probeId", "");
                 for (int i = msgs.size() - 1; i >= 0; i--) {
                     JSONObject lm = msgs.get(i);
+                    if (!ackProbeId.isEmpty() && ackProbeId.equals(lm.optString("_probeId"))) {
+                        msgs.remove(i); break;
+                    }
                     if (lm.has("localId") && ackText.equals(lm.optString("text"))) {
                         msgs.remove(i); break;
                     }

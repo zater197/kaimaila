@@ -658,6 +658,18 @@
                 android:textSize="13sp"
                 android:layout_marginTop="8dp" />
 
+            <TextView
+                android:id="@+id/btnNetworkProbe"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/dm_pill"
+                android:gravity="center"
+                android:text="网络联调探针（仅调试版）"
+                android:textColor="@color/green"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
             <Button
                 android:id="@+id/btnSaveSettings"
                 android:layout_width="match_parent"

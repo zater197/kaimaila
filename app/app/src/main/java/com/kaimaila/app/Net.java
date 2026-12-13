@@ -100,12 +100,22 @@ public final class Net {
     }
 
     private void dispatchMsg(JSONObject m) {
-        String s = m.toString();
-        Log.d(TAG, "recv: " + (s.length() > 200 ? m.optString("t") + " (long)" : s));
+        final String type = m.optString("t", "unknown");
+        NetworkProbe.onInbound(m);
         // 头像统一登记：无论消息来自哪个页面，所有页面渲染时都能读到同一份
         Avatar.rememberFrom(m);
         MAIN.post(() -> {
-            for (Listener l : new java.util.ArrayList<>(listeners)) l.onMessage(m);
+            int delivered = 0;
+            for (Listener l : new java.util.ArrayList<>(listeners)) {
+                try {
+                    l.onMessage(m);
+                    delivered++;
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "message listener failed: " + type, e);
+                    NetworkProbe.onListenerFailure(type, e);
+                }
+            }
+            NetworkProbe.onDispatched(m, delivered);
         });
     }
 
@@ -141,6 +151,7 @@ public final class Net {
                     open = true;
                     retryCount = 0;
                     helloSentByNet = false;
+                    NetworkProbe.onSocketOpen();
                     // MainActivity 在前台时会自己发 hello；它在后台时由这里补发，
                     // 否则自动重连会拿到一个新的临时 uid，钱包/头像/私聊全丢。
                     if (reconnected && myId != null) {
@@ -166,7 +177,7 @@ public final class Net {
             @Override public void onMessage(WebSocket webSocket, String text) {
                 if (gen != generation) return;
                 try { dispatchMsg(new JSONObject(text)); }
-                catch (Exception e) { Log.w(TAG, "bad json: " + text); }
+                catch (Exception e) { Log.w(TAG, "bad json frame"); }
             }
             @Override public void onMessage(WebSocket webSocket, ByteString bytes) {
                 if (gen != generation) return;
@@ -179,6 +190,7 @@ public final class Net {
                 MAIN.post(() -> {
                     if (gen != generation) return;
                     open = false;
+                    NetworkProbe.onSocketClosed(reason, false);
                     notifySessionEnded(reason);
                     for (Listener x : new java.util.ArrayList<>(listeners)) x.onClosed(reason);
                     scheduleReconnect(gen);
@@ -189,6 +201,7 @@ public final class Net {
                     if (gen != generation) return;
                     open = false;
                     String reason = t.getMessage() == null ? "连接失败" : t.getMessage();
+                    NetworkProbe.onSocketClosed(t.getClass().getSimpleName(), true);
                     notifySessionEnded(reason);
                     for (Listener x : new java.util.ArrayList<>(listeners)) x.onError(reason);
                     scheduleReconnect(gen);
@@ -213,8 +226,22 @@ public final class Net {
     }
 
     public boolean send(JSONObject o) {
+        String probeId = NetworkProbe.beforeSend(o);
         WebSocket cur = ws;
-        return open && cur != null && cur.send(o.toString());
+        boolean queued = open && cur != null && cur.send(o.toString());
+        NetworkProbe.onSend(o.optString("t", "unknown"), probeId, queued);
+        return queued;
+    }
+
+    /** 调试控制帧绕过业务探针，避免探针消息互相递归。 */
+    public boolean sendProbeControl(String type, String probeId) {
+        JSONObject message = new JSONObject();
+        try {
+            message.put("t", type);
+            if (probeId != null && !probeId.isEmpty()) message.put("probeId", probeId);
+        } catch (Exception ignored) { }
+        WebSocket cur = ws;
+        return open && cur != null && cur.send(message.toString());
     }
 
     /** 发送二进制帧（屏幕共享的 JPEG 帧）。断线时返回 false，不抛异常 */

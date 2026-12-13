@@ -753,9 +753,14 @@ function enqueueMomentMutation(uid, work) {
 }
 
 /** 注册协议处理器。返回 true 表示已处理 */
-function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
+function makeHandler(sessions, broadcastAll, bots, onProfileChange, onProbeDelivery, onProbeResult) {
   const notifyProfile = (id, name, avatar) => {
     if (typeof onProfileChange === 'function') onProfileChange(id, name, avatar);
+  };
+  const trackProbeDelivery = (probeId, senderWs, recipientWs) =>
+    typeof onProbeDelivery === 'function' ? onProbeDelivery(probeId, senderWs, recipientWs) : { probeId: '', expected: new Set() };
+  const reportProbe = (ws, probeId, messageType, status, serverRecipients, peerExpected) => {
+    if (typeof onProbeResult === 'function') onProbeResult(ws, probeId, messageType, status, serverRecipients, peerExpected);
   };
   const broadcastProfile = (id, name, avatar) => {
     const profile = JSON.stringify({ t: 'profile', id, publicId: PublicId.publicIdOf(store, id),
@@ -923,19 +928,33 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         return true;
       }
       case 'dm_send': {
-        if (!rateAllowed(ws, 'dm_send')) { rateDenied(ws); return true; }
+        if (!rateAllowed(ws, 'dm_send')) {
+          rateDenied(ws);
+          reportProbe(ws, m._probeId, m.t, 'rejected_rate_limit', 0, 0);
+          return true;
+        }
         const to = targetId(m);
         const text = String(m.text || '').trim().slice(0, 300);
         if (m.toPublicId && !to) {
-          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号' }));
+          const probeRef = m._probeId ? { _probeId: m._probeId } : {};
+          ws.send(JSON.stringify({ t: 'err', code: 'user_not_found', msg: '没有找到这个开麦号', ...probeRef }));
+          reportProbe(ws, m._probeId, m.t, 'rejected_user_not_found', 0, 0);
           return true;
         }
-        if (!to || !text || to === s.id) return true;
+        if (!to || !text || to === s.id) {
+          reportProbe(ws, m._probeId, m.t, 'rejected_invalid', 0, 0);
+          return true;
+        }
         const checked = moderateSocialText(ws, s, text, 'private_message', to);
-        if (!checked) return true;
+        if (!checked) {
+          reportProbe(ws, m._probeId, m.t, 'rejected_policy', 0, 0);
+          return true;
+        }
         const safeText = checked.displayText;
         if (store.isBlocked(s.id, to) || store.isBlocked(to, s.id)) {
-          ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '你们之间暂时无法发送消息' }));
+          const probeRef = m._probeId ? { _probeId: m._probeId } : {};
+          ws.send(JSON.stringify({ t: 'err', code: 'blocked', msg: '你们之间暂时无法发送消息', ...probeRef }));
+          reportProbe(ws, m._probeId, m.t, 'rejected_blocked', 0, 0);
           return true;
         }
         const at = Date.now();
@@ -957,20 +976,28 @@ function makeHandler(sessions, broadcastAll, bots, onProfileChange) {
         const bot = bots && bots.isBot(to) ? bots.profile(to) : null;
         if (bot) {
           if (ws.readyState === 1) ws.send(JSON.stringify(ack(bot.name, avatarOf(to))));
-           bots.receiveDM(s, to, safeText);
+          reportProbe(ws, m._probeId, m.t, 'bot_handler', 0, 0);
+          bots.receiveDM(s, to, safeText);
           return true;
         }
         const tgt = findSession(sessions, to);
         if (tgt && tgt.ws.readyState === 1) {
+          const deliveryProbe = trackProbeDelivery(m._probeId, ws, tgt.ws);
+          if (deliveryProbe.expected.size) payload._probeDeliveryId = deliveryProbe.probeId;
           tgt.ws.send(JSON.stringify(payload));
-          ws.send(JSON.stringify(ack(tgt.name, avatarOf(to))));
+          const sentAck = ack(tgt.name, avatarOf(to));
+          if (m._probeId) sentAck._probeId = m._probeId;
+          ws.send(JSON.stringify(sentAck));
+          reportProbe(ws, m._probeId, m.t, 'accepted', 1, deliveryProbe.expected.size);
         } else {
           // 对方离线：消息入队待其上线补投，并给发送方回执（会话列表可见、标注未送达）。
           // 旧实现只回 err 并丢掉消息，私聊退化成「必须同时在线」。
           queueOffline(to, payload);
           const a = ack('玩家', avatarOf(to));
           a.delivered = false;
+          if (m._probeId) a._probeId = m._probeId;
           if (ws.readyState === 1) ws.send(JSON.stringify(a));
+          reportProbe(ws, m._probeId, m.t, 'queued_offline', 0, 0);
         }
         return true;
       }
