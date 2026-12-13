@@ -1,6 +1,6 @@
 # 开麦啦 App — 项目移交文档（2026-12-07 更新版）
 
-> **当前增量快照（2026-12-13）**：ARM64 Debug APK SHA-256 `F1BC39E5DE8AB85FC3B4490956B33CC3301F740A1DBDA5A7248453E1AFBDE284`。新增树洞声波 WebP 桌面图标与首次启动轻摆引导；已在 HUAWEI LNA-AL00 真机安装，首次打开播放一次，强制停止后再次启动跳过动画并进入大厅。USB `adb reverse tcp:3000 tcp:3000` 与本机服务正常。此轮只验收图标/首开流程与 APK 启动，不代表完整语音、游戏或视觉质量已验收。
+> **当前增量快照（2026-12-13，品牌字标版）**：ARM64 Debug APK SHA-256 `D57AE594B97F127306E18B637511D2BD253E4D1B357C776873514B16BE2C47B2`。新增两款用户提供的透明品牌字标：笔刷款用于首次亮相，霓虹款用于首页；两张资源合计约 300 KB，较约 7.56 MB 原图缩小约 96%。首开与首页已在 emulator-5560 查看，更新安装后直接进入 MainActivity、未重播首开引导。此轮物理手机未连接；构建和模拟器观察不代表整款 App 真机视觉验收。
 
 > **2026-12-10 真机恢复与“我的”页复验**：Android SDK 位于 `C:\Users\sky\AppData\Local\Android\Sdk`；adb 设备 HUAWEI LNA-AL00 `[设备序列号已脱敏]` 在线。已用 `adb reverse tcp:3000 tcp:3000` 让手机连接本机服务，`http://127.0.0.1:3000/health` 返回 `ok`。ARM64 Debug APK 已安装：`app/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`，SHA-256 `9CA05E93E9CAEEE018AE1F29EC2F7A2AF761EB896683423C5AF05C95086BC007`。真机首页、游戏页、房间发现和“我的”页可打开；空房间状态有明确说明和创建入口；修复并复验“我的账户”余额行不再把金币数拆到下一行。尚未完成关系、朋友圈、语音和游戏完整闭环验收。
 

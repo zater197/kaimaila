@@ -17,7 +17,7 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="@dimen/kai_top_bar"
+            android:layout_height="74dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
             <TextView
@@ -60,13 +60,14 @@
                         android:textColor="@color/gold"
                         android:textSize="12sp" />
                 </LinearLayout>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/kai_text_gap"
-                    android:text="开麦啦"
-                    android:textColor="@color/faint"
-                    android:textSize="12sp" />
+                <ImageView
+                    android:id="@+id/homeBrandWordmark"
+                    android:layout_width="88dp"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="2dp"
+                    android:contentDescription="开麦啦"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/brand_wordmark_neon" />
             </LinearLayout>
             <TextView
                 android:id="@+id/homeDiamond"

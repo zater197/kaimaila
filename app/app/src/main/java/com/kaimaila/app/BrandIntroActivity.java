@@ -13,6 +13,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -74,11 +75,33 @@ public final class BrandIntroActivity extends AppCompatActivity {
         logo.setScaleX(0.82f);
         logo.setScaleY(0.82f);
         logo.setRotation(-8f);
-        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(228), dp(228), Gravity.CENTER);
-        root.addView(logo, logoParams);
+        LinearLayout brandStack = new LinearLayout(this);
+        brandStack.setGravity(Gravity.CENTER_HORIZONTAL);
+        brandStack.setOrientation(LinearLayout.VERTICAL);
+        brandStack.addView(logo, new LinearLayout.LayoutParams(dp(228), dp(228)));
+
+        ImageView wordmark = new ImageView(this);
+        wordmark.setImageResource(R.drawable.brand_wordmark_brush);
+        wordmark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        wordmark.setContentDescription("开麦啦");
+        wordmark.setAlpha(0f);
+        wordmark.setScaleX(0.92f);
+        wordmark.setScaleY(0.92f);
+        LinearLayout.LayoutParams wordmarkParams = new LinearLayout.LayoutParams(dp(270), dp(152));
+        wordmarkParams.topMargin = dp(4);
+        brandStack.addView(wordmark, wordmarkParams);
+
+        FrameLayout.LayoutParams brandStackParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        root.addView(brandStack, brandStackParams);
 
         TimeInterpolator easeOut = new DecelerateInterpolator();
         TimeInterpolator ease = new AccelerateDecelerateInterpolator();
+        wordmark.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setStartDelay(300).setDuration(520).setInterpolator(ease).start();
+
         logo.animate().alpha(1f).scaleX(1.04f).scaleY(1.04f).rotation(5f)
                 .setDuration(400).setInterpolator(easeOut)
                 .withEndAction(() -> logo.animate().rotation(-2.5f).scaleX(0.99f).scaleY(0.99f)
