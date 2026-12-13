@@ -40,6 +40,7 @@ public final class NetworkProbe {
 
     public static void start() {
         active = true;
+        VoiceProbe.start();
         serverEnabled = false;
         negotiationTimedOut = false;
         negotiationComplete = false;
@@ -49,6 +50,7 @@ public final class NetworkProbe {
     }
 
     public static void stop() {
+        VoiceProbe.stop();
         if (active && socketOpen) Net.get().sendProbeControl("net_probe_disable", null);
         active = false;
         serverEnabled = false;
@@ -68,6 +70,7 @@ public final class NetworkProbe {
 
     public static void clear() {
         synchronized (LOCK) { EVENTS.clear(); }
+        VoiceProbe.clear();
         add("记录已清空", "");
     }
 

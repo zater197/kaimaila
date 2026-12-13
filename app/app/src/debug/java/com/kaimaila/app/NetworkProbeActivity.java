@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -27,7 +28,7 @@ public final class NetworkProbeActivity extends AppCompatActivity {
     private static final int CARD = Color.rgb(27, 30, 54);
     private static final int CYAN = Color.rgb(0, 220, 235);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView status, events;
+    private TextView status, rtcStatus, events;
     private ScrollView scroll;
     private Runnable refresh;
     private String lastRendered = "";
@@ -59,9 +60,14 @@ public final class NetworkProbeActivity extends AppCompatActivity {
         statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         status = text(NetworkProbe.status(), 15, CYAN, true);
         statusCard.addView(status);
-        TextView note = text("只记录消息类型、关联号和状态，不记录聊天正文、账号或令牌。", 12, 0xffaeb4cf, false);
+        TextView note = text("只记录脱敏状态与传输指标；不录音、不记录聊天正文、账号或令牌。", 12, 0xffaeb4cf, false);
         note.setPadding(0, dp(6), 0, 0);
         statusCard.addView(note);
+        rtcStatus = text("RTC 语音链路 · 等待探针开启", 12, 0xffd8d9ef, false);
+        rtcStatus.setMaxLines(3);
+        rtcStatus.setEllipsize(TextUtils.TruncateAt.END);
+        rtcStatus.setPadding(0, dp(8), 0, 0);
+        statusCard.addView(rtcStatus);
         root.addView(statusCard, margin(0, 8, 0, 10));
 
         LinearLayout controls = new LinearLayout(this);
@@ -126,6 +132,11 @@ public final class NetworkProbeActivity extends AppCompatActivity {
         List<String> snapshot = NetworkProbe.snapshot();
         StringBuilder out = new StringBuilder();
         for (String line : snapshot) out.append(line).append('\n');
+        List<String> rtc = VoiceProbe.snapshot();
+        StringBuilder rtcOut = new StringBuilder();
+        for (String line : rtc) rtcOut.append(line).append('\n');
+        if (rtcStatus != null) rtcStatus.setText(VoiceProbe.summary());
+        out.append('\n').append(rtcOut);
         String rendered = out.length() == 0 ? "尚无记录" : out.toString();
         if (!rendered.equals(lastRendered)) {
             lastRendered = rendered;
@@ -137,6 +148,7 @@ public final class NetworkProbeActivity extends AppCompatActivity {
     private void copySnapshot() {
         StringBuilder out = new StringBuilder(NetworkProbe.status()).append('\n');
         for (String line : NetworkProbe.snapshot()) out.append(line).append('\n');
+        for (String line : VoiceProbe.snapshot()) out.append(line).append('\n');
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText("开麦啦联调记录", out));
         Toast.makeText(this, "已复制脱敏诊断记录", Toast.LENGTH_SHORT).show();

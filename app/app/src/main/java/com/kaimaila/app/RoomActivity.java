@@ -145,7 +145,7 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
     private FxOverlay fx;
     private VoiceManager.SpeakingListener speakingCb;
     private final Handler diagHandler = new Handler(Looper.getMainLooper());
-    private String qualityLabel = "语音良好";
+    private String qualityLabel = "等待语音连接";
     private String myId, myPublicId, myName, roomId, roomName, roomAvatar = "";
     private boolean canCustomizeRoomName;
     private boolean isHost = false, micOn = false;
@@ -349,10 +349,10 @@ public class RoomActivity extends AppCompatActivity implements Net.Listener, Net
         GiftManager.get().setListener(giftListener);
         GiftManager.get().requestCatalog();
 
-        // 语音质量 + 本地音量自检：一眼区分「没开麦 / 没检测到声音 / 网络断开」
+        // 连接状态与本地音量分开呈现；ICE 连通不代表对方实际听感清晰。
         voice.setQualityListener((level, peerId) -> runOnUiThread(() -> {
-            String[] labels = {"语音断开", "语音较弱", "语音一般", "语音良好"};
-            qualityLabel = level >= 0 && level < labels.length ? labels[level] : "语音良好";
+            String[] labels = {"语音未连接", "语音连接中断", "语音正在连接", "语音链路已连接"};
+            qualityLabel = level >= 0 && level < labels.length ? labels[level] : "等待语音连接";
         }));
         // ZEGO 音量直接驱动"我在说话"：用自己的采集电平，避开 AudioRecord 抢麦克风
         ZegoAudio.get(this).setLevelListener(level -> runOnUiThread(() -> {

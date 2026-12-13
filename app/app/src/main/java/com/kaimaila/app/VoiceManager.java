@@ -9,6 +9,8 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.SystemClock;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -18,6 +20,8 @@ import org.webrtc.IceCandidate;
 import org.webrtc.MediaConstraints;
 import org.webrtc.PeerConnection;
 import org.webrtc.PeerConnectionFactory;
+import org.webrtc.RTCStats;
+import org.webrtc.RTCStatsReport;
 import org.webrtc.SdpObserver;
 import org.webrtc.SessionDescription;
 
@@ -62,6 +66,150 @@ public final class VoiceManager {
     private boolean speakerOn = true;     // 默认外放，插耳机自动切
     private String myId;
     private static VoiceManager inst;
+    private final Handler rtcProbeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable rtcProbePoll = new Runnable() {
+        @Override public void run() {
+            pollRtcStats();
+            if (VoiceProbe.isActive() && started) rtcProbeHandler.postDelayed(this, 2000);
+        }
+    };
+
+    /** Called only when the Debug-only probe is explicitly toggled. */
+    public static void onRtcProbeChanged() {
+        VoiceManager manager;
+        synchronized (VoiceManager.class) { manager = inst; }
+        if (manager != null) manager.rtcProbeHandler.post(manager::updateRtcProbePolling);
+    }
+
+    public static void onRtcProbeCleared() {
+        VoiceManager manager;
+        synchronized (VoiceManager.class) { manager = inst; }
+        if (manager != null) manager.rtcProbeHandler.post(() -> {
+            synchronized (manager) {
+                for (Peer peer : manager.peers.values()) peer.probeAlias = "";
+                manager.updateRtcProbePolling();
+            }
+        });
+    }
+
+    private synchronized void updateRtcProbePolling() {
+        rtcProbeHandler.removeCallbacks(rtcProbePoll);
+        if (VoiceProbe.isActive() && started) {
+            VoiceProbe.onMicEnabled(micEnabled);
+            rtcProbeHandler.post(rtcProbePoll);
+        }
+    }
+
+    private void pollRtcStats() {
+        final ArrayList<Peer> snapshot;
+        synchronized (this) {
+            if (!VoiceProbe.isActive() || !started) return;
+            snapshot = new ArrayList<>(peers.values());
+            for (Peer peer : snapshot) ensureProbeAlias(peer);
+        }
+        for (Peer peer : snapshot) {
+            final String alias = peer.probeAlias;
+            if (alias.isEmpty() || peer.pc == null) continue;
+            try {
+                peer.pc.getStats(report -> {
+                    if (!VoiceProbe.isActive()) return;
+                    try { VoiceProbe.onStats(alias, collectAudioStats(report)); }
+                    catch (Exception e) { VoiceProbe.onStatsError(alias, e.getClass().getSimpleName()); }
+                });
+            } catch (Exception e) {
+                VoiceProbe.onStatsError(alias, e.getClass().getSimpleName());
+            }
+        }
+        VoiceProbe.onRoute(currentAudioRoute());
+    }
+
+    private void ensureProbeAlias(Peer peer) {
+        synchronized (peer) {
+            if (VoiceProbe.isActive() && peer.probeAlias.isEmpty()) {
+                peer.probeAlias = VoiceProbe.registerPeer(peer.channel);
+                VoiceProbe.onState(peer.probeAlias, peer.iceState);
+            }
+        }
+    }
+
+    private static Map<String, Double> collectAudioStats(RTCStatsReport report) {
+        Map<String, Double> out = new HashMap<>();
+        Map<String, RTCStats> stats = report.getStatsMap();
+        double rxBytes = 0, txBytes = 0, rxPackets = 0, rxLost = 0, txPackets = 0;
+        boolean hasRxBytes = false, hasTxBytes = false, hasRxPackets = false;
+        boolean hasRxLost = false, hasTxPackets = false;
+        double jitterTotal = 0, jitterCount = 0, audioLevelTotal = 0, audioLevelCount = 0;
+        double remoteRtt = -1, txLoss = -1, selectedRtt = -1, fallbackRtt = -1;
+        for (RTCStats stat : stats.values()) {
+            Map<String, Object> m = stat.getMembers();
+            String type = stat.getType();
+            if ("inbound-rtp".equals(type) && isAudio(m)) {
+                double v = number(m.get("bytesReceived"));
+                if (v >= 0) { rxBytes += v; hasRxBytes = true; }
+                v = number(m.get("packetsReceived"));
+                if (v >= 0) { rxPackets += v; hasRxPackets = true; }
+                v = number(m.get("packetsLost"));
+                if (v >= 0) { rxLost += v; hasRxLost = true; }
+                double jitter = number(m.get("jitter"));
+                if (jitter >= 0) { jitterTotal += jitter; jitterCount++; }
+                double level = number(m.get("audioLevel"));
+                if (level >= 0) { audioLevelTotal += level; audioLevelCount++; }
+            } else if ("outbound-rtp".equals(type) && isAudio(m)) {
+                double v = number(m.get("bytesSent"));
+                if (v >= 0) { txBytes += v; hasTxBytes = true; }
+                v = number(m.get("packetsSent"));
+                if (v >= 0) { txPackets += v; hasTxPackets = true; }
+            } else if ("remote-inbound-rtp".equals(type) && isAudio(m)) {
+                remoteRtt = Math.max(remoteRtt, number(m.get("roundTripTime")));
+                txLoss = Math.max(txLoss, number(m.get("fractionLost")));
+            } else if ("candidate-pair".equals(type)) {
+                double rtt = number(m.get("currentRoundTripTime"));
+                if ("succeeded".equals(String.valueOf(m.get("state"))) && rtt >= 0)
+                    fallbackRtt = fallbackRtt < 0 ? rtt : Math.min(fallbackRtt, rtt);
+                if ((Boolean.TRUE.equals(m.get("selected")) || Boolean.TRUE.equals(m.get("nominated"))) && rtt >= 0)
+                    selectedRtt = rtt;
+            }
+        }
+        if (hasRxBytes) out.put("rxBytes", rxBytes);
+        if (hasTxBytes) out.put("txBytes", txBytes);
+        if (hasRxPackets) out.put("rxPackets", rxPackets);
+        if (hasRxLost) out.put("rxLost", rxLost);
+        if (hasTxPackets) out.put("txPackets", txPackets);
+        if (jitterCount > 0) out.put("jitterMs", jitterTotal / jitterCount * 1000d);
+        double rtt = selectedRtt >= 0 ? selectedRtt : remoteRtt >= 0 ? remoteRtt : fallbackRtt;
+        if (rtt >= 0) out.put("rttMs", rtt * 1000d);
+        if (txLoss >= 0) out.put("txLossFraction", txLoss);
+        if (audioLevelCount > 0) out.put("audioLevel", audioLevelTotal / audioLevelCount);
+        return out;
+    }
+
+    private static boolean isAudio(Map<String, Object> members) {
+        Object kind = members.get("kind");
+        if (kind == null) kind = members.get("mediaType");
+        return "audio".equalsIgnoreCase(String.valueOf(kind));
+    }
+
+    private static double number(Object value) {
+        if (value instanceof Number) return ((Number) value).doubleValue();
+        try { return value == null ? -1 : Double.parseDouble(String.valueOf(value)); }
+        catch (Exception ignored) { return -1; }
+    }
+
+    private String currentAudioRoute() {
+        try {
+            if (audioManager.isBluetoothScoOn() || audioManager.isBluetoothA2dpOn()) return "蓝牙耳机";
+            for (android.media.AudioDeviceInfo d : audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET) return "蓝牙耳机";
+                if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET) return "有线耳机";
+                if (t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET) return "USB耳机";
+            }
+            return audioManager.isSpeakerphoneOn() ? "扬声器" : "听筒/系统路由";
+        } catch (Exception ignored) { return "路由读取失败"; }
+    }
 
     /** 连接质量回调：0=未连接 1=弱 2=一般 3=良好 */
     public interface QualityListener { void onQuality(int level, String peerId); }
@@ -87,6 +235,7 @@ public final class VoiceManager {
     private int lastReportedLevel = -1;
     private int logTick = 0;   // 真机自检：周期性打印 RMS，便于区分“没检测到”和“没画出来”
     private volatile int lastRms = 0;
+    private long lastProbeMicAt = 0;
 
     /** TURN 中继配置（可选）。自建/公益 TURN 可运行时注入，无需改代码重编译。
      *  格式：url 形如 "turn:host:3478?transport=udp"，user/cred 为账号密码。 */
@@ -106,6 +255,8 @@ public final class VoiceManager {
         boolean initiator;              // 只有发起方做 ICE 重协商 offer，避免双方 glare
         boolean negotiating;            // 协商中标志，防止 onRenegotiationNeeded 重入
         long lastIceRestart = 0;
+        volatile String probeAlias = "";
+        volatile String iceState = "NEW";
         // WebRTC 信令线程 add、业务线程遍历，必须用线程安全容器
         final java.util.List<org.webrtc.MediaStreamTrack> remoteTracks = new CopyOnWriteArrayList<>();
     }
@@ -119,6 +270,7 @@ public final class VoiceManager {
                     || AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED.equals(a)
                     || "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED".equals(a)) {
                 applyAudioMode();
+                VoiceProbe.onRoute(currentAudioRoute());
                 Log.d(TAG, "audio route changed: " + a + " speaker=" + speakerOn);
             }
         }
@@ -216,6 +368,9 @@ public final class VoiceManager {
         started = true;
         startLevelMonitor();
         registerAudioRouteReceiver();
+        VoiceProbe.onMicEnabled(micEnabled);
+        VoiceProbe.onRoute(currentAudioRoute());
+        updateRtcProbePolling();
         Log.i(TAG, "voice engine started, myId=" + myId + ", turn=" + (turnUrl.isEmpty() ? "off" : "on"));
     }
 
@@ -249,6 +404,7 @@ public final class VoiceManager {
     /** 静音/取消静音本地麦克风（只由用户点击触发，游戏阶段绝不自动调用） */
     public synchronized void setMicEnabled(boolean on) {
         micEnabled = on;
+        VoiceProbe.onMicEnabled(on);
         applyTrackStates();
         if (!on && speaking) reportSpeaking(false, 0);   // 闭麦立刻熄灭光圈
     }
@@ -336,6 +492,7 @@ public final class VoiceManager {
     public synchronized void peerLeft(String peerId, String channel) {
         Peer p = peers.remove(key(peerId, channel));
         if (p != null && p.pc != null) {
+            VoiceProbe.onState(p.probeAlias, "CLOSED");
             try { sendBye(peerId, channel); p.pc.close(); } catch (Exception ignored) { }
         }
     }
@@ -346,6 +503,7 @@ public final class VoiceManager {
             if (!k.startsWith(channel + "|")) continue;
             Peer p = peers.remove(k);
             if (p != null && p.pc != null) {
+                VoiceProbe.onState(p.probeAlias, "CLOSED");
                 try { p.pc.close(); } catch (Exception ignored) { }
             }
         }
@@ -372,8 +530,10 @@ public final class VoiceManager {
 
     /** 退出房间：拆所有专线、释放麦克风 */
     public synchronized void stop() {
+        rtcProbeHandler.removeCallbacks(rtcProbePoll);
         unregisterAudioRouteReceiver();
         for (Peer p : peers.values()) {
+            VoiceProbe.onState(p.probeAlias, "CLOSED");
             try { if (p.pc != null) p.pc.close(); } catch (Exception ignored) { }
         }
         peers.clear();
@@ -479,6 +639,11 @@ public final class VoiceManager {
                     reportSpeaking(true, lv);
                 }
             }
+            long probeNow = SystemClock.elapsedRealtime();
+            if (probeNow - lastProbeMicAt >= 1000) {
+                lastProbeMicAt = probeNow;
+                VoiceProbe.onMicSample(rms, noiseFloor, speaking);
+            }
             sleepQuiet(28);
         }
     }
@@ -555,6 +720,9 @@ public final class VoiceManager {
             @Override public void onSignalingChange(PeerConnection.SignalingState state) { }
             @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
                 Log.d(TAG, peerId + " ice: " + state);
+                peer.iceState = state.name();
+                ensureProbeAlias(peer);
+                VoiceProbe.onState(peer.probeAlias, peer.iceState);
                 int level;
                 switch (state) {
                     case CONNECTED: case COMPLETED: level = 3; break;
@@ -625,6 +793,8 @@ public final class VoiceManager {
         p.pc = pc;
         p.channel = ch;
         peers.put(key(peerId, ch), p);
+        ensureProbeAlias(p);
+        updateRtcProbePolling();
 
         if (initiator) {
             pc.createOffer(new SdpObserver() {
