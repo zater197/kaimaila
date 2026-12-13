@@ -11,8 +11,6 @@ import android.view.Gravity;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.AlphaAnimation;
-import android.view.animation.Animation;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -113,6 +111,27 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
     private int nextType = -1;                   // 下一个方块
     private int secondsLeft = MATCH_SECONDS;
     private String mode = "ffa";
+    private boolean practice, openingPuzzle;
+    private boolean arenaMotion;
+    private boolean resultReceived;
+    private Runnable revealResult;
+    private ArenaVersusView versus;
+    private void animateVersus(int color,boolean finalResult) {
+        if(versus!=null && arenaMotion)versus.signal(color,finalResult);
+    }
+    boolean motionEnabled() { return arenaMotion; }
+    private ArenaSound sound;
+    private int combo, pendingGarbage;
+    private String myToken() {
+        return TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
+    }
+    private void cue(int key) { if (sound != null) sound.play(key); }
+    private final java.util.ArrayDeque<String> battleEvents = new java.util.ArrayDeque<>();
+    private void battleEvent(String text) {
+        battleEvents.addFirst(text);
+        while (battleEvents.size()>3) battleEvents.removeLast();
+        ((TextView)findViewById(R.id.trFeed)).setText(TextUtils.join("\n",battleEvents));
+    }
     private final Map<String, Integer> teamOf = new HashMap<>();
     private final Map<String, Integer> colorOf = new HashMap<>();
     private final Map<String, String> nameOf = new HashMap<>();
@@ -120,6 +139,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private TetrisGameView gameView;
+    private TetrisAttackFxView attackFx;
     private TetrisNextView nextView;
     private TextView txtScore, txtHint, txtAttack, txtAtkLeft, txtAtkRight, txtTimer;
     private View dangerOverlay;
@@ -128,13 +148,12 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
     private boolean dangerOn = false;
 
     /** 快降/左右按住连发 */
-    private Runnable repeatTask;
+    private final android.util.ArrayMap<View,Runnable> repeats=new android.util.ArrayMap<>();
     private final java.util.LinkedHashMap<String, TetrisPeerView> peerViews =
             new java.util.LinkedHashMap<>();
 
     // ---------------- 消行动画状态（TetrisGameView 直接读取） ----------------
     boolean animating = false;                                  // 正在播放满行闪烁
-    boolean flashWhite = true;                                  // 闪烁相位：true=整行白光
     final java.util.ArrayList<Integer> clearingRows = new java.util.ArrayList<>();  // 待消除行
     private Runnable animTask;                                  // 闪烁序列任务
 
@@ -157,11 +176,40 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         setContentView(R.layout.activity_tetris);
         EdgeToEdgeHelper.apply(this);
         gameView = findViewById(R.id.gameView);
+        practice = getIntent().getBooleanExtra("practice", false);
+        android.content.SharedPreferences effects = getSharedPreferences("game_audio", MODE_PRIVATE);
+        // Preview is explicitly for testing game VFX. Keep Android's other animation settings untouched.
+        arenaMotion = effects.getBoolean("arena_motion", true);
+        TextView motion = findViewById(R.id.trMotion);
+        motion.setText(arenaMotion ? "光效开" : "光效关");
+        bindArenaClick(motion,ArenaSound.TOUCH,() -> {
+            arenaMotion = !arenaMotion;
+            effects.edit().putBoolean("arena_motion",arenaMotion).apply();
+            motion.setText(arenaMotion ? "光效开" : "光效关");
+            if (!arenaMotion) {
+                attackFx.stopEffect();
+                for(TetrisPeerView peer:peerViews.values())peer.stopEnergy();
+                versus.reset();
+                if(revealResult!=null){handler.removeCallbacks(revealResult);revealResult.run();}
+            }
+            gameView.invalidate();
+        });
+        sound = new ArenaSound(this);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
+        TextView audio = findViewById(R.id.trSound);
+        audio.setText(sound.enabled() ? "音效开" : "音效关");
+        audio.setSoundEffectsEnabled(false);
+        audio.setOnClickListener(v -> {
+            sound.toggle();
+            audio.setText(sound.enabled() ? "音效开" : "音效关");
+        });
+        attackFx = findViewById(R.id.tetrisAttackFx);
         nextView = findViewById(R.id.nextView);
         txtScore = findViewById(R.id.txtScore);
         txtHint = findViewById(R.id.txtHint);
         txtAtkLeft = findViewById(R.id.txtAtkLeft);
         txtAtkRight = findViewById(R.id.txtAtkRight);
+        versus = findViewById(R.id.trVersus);
         txtTimer = findViewById(R.id.txtTimer);
         dangerOverlay = findViewById(R.id.dangerOverlay);
         llPeers = findViewById(R.id.llPeers);
@@ -170,17 +218,20 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
 
         mode = getIntent().getStringExtra("mode");
         if (mode == null) mode = "ffa";
+        TextView stageTitle = findViewById(R.id.trArenaTitle);
+        stageTitle.setText(getIntent().getBooleanExtra("practice", false) ? "单人练习 · 1v1" : "2v2".equals(mode) ? "方块对战  ·  2v2"
+                : "1v1".equals(mode) ? "方块对战  ·  1v1" : "方块对战  ·  混战");
         // 2v2：两人共用地盘，格子翻倍（10→20 列）
         cols = "2v2".equals(mode) ? COLS_2V2 : COLS;
         parseRoster(getIntent().getStringExtra("players"));
         buildHeader();
 
-        bindHoldButton(findViewById(R.id.btnLeft), () -> move(-1));
-        bindHoldButton(findViewById(R.id.btnRight), () -> move(1));
+        bindHoldButton(findViewById(R.id.btnLeft), () -> move(-1),120,45,ArenaSound.SHIFT);
+        bindHoldButton(findViewById(R.id.btnRight), () -> move(1),120,45,ArenaSound.SHIFT);
         // 软降：按住连发，比左右更快（DAS 60ms / ARR 35ms）
-        bindHoldButton(findViewById(R.id.btnSoft), this::softDrop, 60, 35);
-        findViewById(R.id.btnRot).setOnClickListener(v -> rotatePiece());
-        findViewById(R.id.btnDrop).setOnClickListener(v -> hardDrop());
+        bindHoldButton(findViewById(R.id.btnSoft), this::softDrop,60,35,ArenaSound.SOFT);
+        bindArenaClick(findViewById(R.id.btnRot),ArenaSound.ROTATE,this::rotatePiece);
+        bindArenaClick(findViewById(R.id.btnDrop),ArenaSound.LAUNCH,this::hardDrop);
 
         gameView.setOwner(this);
         gameView.setGesture(new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -192,10 +243,10 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
                 return true;
             }
             @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
-                if (vy > 800) hardDrop();           // 快速下滑 = 硬降
+                if (vy > 800) { cue(ArenaSound.LAUNCH); hardDrop(); }           // 快速下滑 = 硬降
                 return true;
             }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) { rotatePiece(); return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) { cue(ArenaSound.ROTATE); rotatePiece(); return true; }
         }));
 
         Net.get().addListener(this);
@@ -208,14 +259,14 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         txtChat = findViewById(R.id.txtChat);
         giftPanel = findViewById(R.id.giftPanel);
         txtGiftSel = findViewById(R.id.txtGiftSel);
-        appendChat("欢迎来到派对！文明发言，禁止打赏未成年人。");
-        findViewById(R.id.btnSend).setOnClickListener(v -> sendChat());
+        appendChat(practice ? "练习：先旋转一次，再快落。消行后接着用方块消两行。"
+                : "消行发出攻击；连续消行有连击，消行可抵消对手的攻击。");
+        if (practice) findViewById(R.id.trChatControls).setVisibility(View.GONE);
+        bindArenaClick(findViewById(R.id.btnSend),ArenaSound.TOUCH,this::sendChat);
         etInput.setOnEditorActionListener((v, actionId, event) -> { sendChat(); return true; });
-        findViewById(R.id.btnGift).setOnClickListener(v -> {
-            giftPanel.setVisibility(View.VISIBLE);
-        });
-        findViewById(R.id.btnGiftCancel).setOnClickListener(v -> giftPanel.setVisibility(View.GONE));
-        findViewById(R.id.btnDoGift).setOnClickListener(v -> doGift());
+        bindArenaClick(findViewById(R.id.btnGift),ArenaSound.TOUCH,()->giftPanel.setVisibility(View.VISIBLE));
+        bindArenaClick(findViewById(R.id.btnGiftCancel),ArenaSound.TOUCH,()->giftPanel.setVisibility(View.GONE));
+        bindArenaClick(findViewById(R.id.btnDoGift),ArenaSound.TOUCH,this::doGift);
         buildGiftPanel();
 
         startGame();
@@ -266,26 +317,32 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         TextView av = new TextView(ctx);
         av.setText(name == null || name.isEmpty() ? "?" : name.substring(0, 1));
         av.setTextColor(Color.WHITE);
-        av.setTextSize(16);
+        av.setTextSize(13);
         av.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(color);
+        int accent = parent == llEnemy ? 0xffd275ff : 0xff5ce9ff;
+        bg.setColors(new int[]{parent == llEnemy ? 0xff7545bc : 0xff276fa9, 0xff151a43});
+        bg.setStroke(dp(2), accent);
+        av.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        av.setShadowLayer(dp(3), 0, 0, accent);
         av.setBackground(bg);
-        cell.addView(av, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        cell.addView(av, new LinearLayout.LayoutParams(dp(29), dp(29)));
 
         TextView nm = new TextView(ctx);
         nm.setText(name == null ? "" : name);
         nm.setTextColor(Color.WHITE);
-        nm.setTextSize(11);
+        nm.setTextSize(9);
         nm.setMaxLines(1);
+        nm.setMaxWidth(dp("2v2".equals(mode)?43:59));
+        nm.setEllipsize(TextUtils.TruncateAt.END);
         cell.addView(nm);
 
         View chip = new View(ctx);
         GradientDrawable cg = new GradientDrawable();
         cg.setColor(color);
         chip.setBackground(cg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(5), dp(5));
         lp.topMargin = dp(2);
         cell.addView(chip, lp);
 
@@ -338,7 +395,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
             TextView nm = new TextView(this);
             nm.setText(GIFT_NAME[i]);
             nm.setTextColor(Color.WHITE);
-            nm.setTextSize(11);
+            nm.setTextSize(9);
             cell.addView(nm);
 
             TextView pr = new TextView(this);
@@ -390,38 +447,53 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
      * 软降 60ms/35ms，按住即可流畅快速移动（玩家说的"按住快速移动"）。
      * 每个按钮各自持有独立的连发任务，避免多指同时按左右时互相取消。
      */
-    private void bindHoldButton(View btn, Runnable action, long dasMs, long arrMs) {
-        final android.util.ArrayMap<View, Runnable> repeatTasks = new android.util.ArrayMap<>();
+    private void bindHoldButton(View btn,Runnable action,long dasMs,long arrMs,int tapSound) {
+        bindArenaClick(btn,tapSound,action);
         btn.setOnTouchListener((v, ev) -> {
             switch (ev.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    action.run();                       // 第一次立即响应，零延迟
-                    Runnable old = repeatTasks.get(btn);
+                    btn.setPressed(true);
+                    btn.performClick();                 // TalkBack, keyboard and touch use one feedback path.
+                    Runnable old = repeats.get(btn);
                     if (old != null) handler.removeCallbacks(old);
                     final long[] das = {dasMs};         // 首段延迟用 DAS，之后切 ARR
                     Runnable rep = new Runnable() {
                         @Override public void run() {
+                            if(repeats.get(btn)!=this || !btn.isPressed() || !running || dead)return;
                             action.run();
                             das[0] = arrMs;
                             handler.postDelayed(this, das[0]);
                         }
                     };
-                    repeatTasks.put(btn, rep);
+                    repeats.put(btn, rep);
                     handler.postDelayed(rep, das[0]);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    Runnable cur = repeatTasks.get(btn);
-                    if (cur != null) { handler.removeCallbacks(cur); repeatTasks.remove(btn); }
+                    btn.setPressed(false);
+                    Runnable cur = repeats.get(btn);
+                    if (cur != null) { handler.removeCallbacks(cur); repeats.remove(btn); }
                     return true;
             }
             return false;
         });
     }
 
-    /** 兼容旧调用：左右移动用 DAS 标准参数 */
-    private void bindHoldButton(View btn, Runnable action) {
-        bindHoldButton(btn, action, 120, 45);
+    private void stopRepeats(){
+        for(int i=0;i<repeats.size();i++){
+            handler.removeCallbacks(repeats.valueAt(i));
+            repeats.keyAt(i).setPressed(false);
+        }
+        repeats.clear();
+    }
+
+    private void bindArenaClick(View control,int cue,Runnable run){
+        control.setSoundEffectsEnabled(false);
+        control.setOnClickListener(v->{
+            if(v instanceof ArenaKeyView)((ArenaKeyView)v).tapPulse(arenaMotion);
+            cue(cue);
+            run.run();
+        });
     }
 
     // ------------------------------------------------------------ 游戏核心
@@ -432,8 +504,22 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         dead = false; running = true;
         txtHint.setText("");
         aliveCount = Math.max(1, aliveCount);
+        combo = pendingGarbage = 0;
+        openingPuzzle = practice && cols == COLS;
         nextType = rnd.nextInt(7);
+        if (openingPuzzle) {
+            // Opt-in tutorial preset: I clears the bottom four rows, then O clears two more.
+            for (int row = ROWS - 6; row < ROWS; row++) {
+                for (int col = 0; col < cols; col++) {
+                    if (col == 5 || (row < ROWS - 4 && col == 4)) continue;
+                    board[row][col] = 1 + (col * 2 + row) % 7;
+                }
+            }
+            nextType = 0;
+            txtHint.setText("练习：旋转一次 ↻，再快落，消 4 行");
+        }
         nextView.setPiece(nextType);
+        cue(ArenaSound.START);
         updateHud();
         startTimer();
         spawn();
@@ -461,10 +547,11 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         txtTimer.setText(String.format("%02d:%02d", m, s));
     }
 
-    private long fallDelay() { return Math.max(150, 2000L - (level - 1) * 90); }
+    private long fallDelay() { return Math.max(108, 447L - (level - 1) * 23); }
 
     private void scheduleFall() {
         if (fallTask != null) handler.removeCallbacks(fallTask);
+        if (!running || dead)return;
         fallTask = () -> {
             if (!running || dead) return;
             if (animating) { scheduleFall(); return; }   // 消行动画期间暂停下落
@@ -502,7 +589,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
 
     private void spawn() {
         curType = nextType >= 0 ? nextType : rnd.nextInt(7);
-        nextType = rnd.nextInt(7);
+        nextType = openingPuzzle ? 1 : rnd.nextInt(7);
         nextView.setPiece(nextType);
         curRot = 0; curX = (cols - 4) / 2; curY = 0;   // 新块在盘面水平居中
         if (collides(curType, curRot, curX, curY)) {
@@ -523,10 +610,12 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
 
     private void stepDown() {
         if (collides(curType, curRot, curX, curY + 1)) lockPiece();
-        else { curY++; gameView.invalidate(); }
+        else { gameView.moveTrail(curType,curRot,curX,curY);curY++;gameView.invalidate(); }
     }
 
     private void lockPiece() {
+        gameView.contact(curType,curRot,curX,curY);
+        cue(ArenaSound.DROP);
         for (int[] c : SHAPES[curType][curRot]) {
             int bx = curX + c[0], by = curY + c[1];
             if (by >= 0 && by < ROWS) board[by][bx] = curType + 1;
@@ -538,8 +627,11 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
             for (int x = 0; x < cols; x++) if (board[y][x] == 0) { full = false; break; }
             if (full) clearingRows.add(y);
         }
+        openingPuzzle = false;
         if (clearingRows.isEmpty()) {
+            combo = 0;
             spawn();
+            flushGarbage();
             scheduleFall();
             updateDanger();
             return;
@@ -547,23 +639,17 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         startClearAnim();
     }
 
-    /** 满行闪烁动画：白光 ↔ 残影 交替 6 拍（约 540ms）后塌落并结算 */
+    /** Short lock feedback keeps attacks and the next playable piece close to the actual impact. */
     private void startClearAnim() {
         animating = true;
-        flashWhite = true;
-        gameView.invalidate();
-        animTask = new Runnable() {
-            int step = 0;
-            @Override public void run() {
-                if (!running || dead) { animating = false; animTask = null; return; }
-                step++;
-                if (step >= 6) { finishClear(); return; }
-                flashWhite = !flashWhite;
-                gameView.invalidate();
-                handler.postDelayed(this, 90);
-            }
+        gameView.showClear();
+        cue(combo > 0 ? ArenaSound.COMBO : ArenaSound.CLEAR);
+        animateVersus(0xffffcc74,false);
+        animTask = () -> {
+            if (!running || dead) { animating = false; animTask = null; return; }
+            finishClear();
         };
-        handler.postDelayed(animTask, 90);
+        handler.postDelayed(animTask, arenaMotion ? TetrisGameView.CLEAR_MS : 85L);
     }
 
     /** 动画结束：移除满行、结算分数/攻击、生成新块 */
@@ -583,32 +669,64 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         clearingRows.clear();
         gameView.invalidate();
 
-        score += SCORE_ADD[lines] * level;
+        combo++;
+        int count = Math.min(4, lines);
+        int bonus = Math.min(2, Math.max(0, combo - 1));
+        score += (SCORE_ADD[count] + Math.max(0, combo - 1) * 50) * level;
         totalLines += lines;
+        int prevLevel=level;
         level = 1 + totalLines / 10;
-        updateHud();
-        appendChat("✨ 你消除了 " + lines + " 行！");
-        // 攻击：消 1 行不攻击、2→1、3→2、4→4（队伍制自动打敌方，混战随机）
-        if (ATTACK[lines] > 0) {
-            attackLines += ATTACK[lines];
-            updateHud();
+        int power = Math.min(4, ATTACK[count] + bonus);
+        int guarded = Math.min(power, pendingGarbage);
+        pendingGarbage -= guarded;
+        int outgoing = power - guarded;
+        String label = lines == 4 ? "四行全消" : "消除 " + lines + " 行";
+        if (combo >= 2) label += " · 连击 ×" + combo;
+        if (guarded > 0) label += " · 抵消 " + guarded;
+        txtHint.setText(label);
+        appendChat("✦ " + label);
+        battleEvent(combo >= 2 ? "连击 ×" + combo : lines == 4 ? "四行全消" : "消除 " + lines + " 行");
+        if (guarded > 0) battleEvent("抵消 " + guarded + " 行");
+        if(level>prevLevel){
+            gameView.reward("Lv."+level,"升级",0xffffdb89,1);cue(ArenaSound.LEVEL);
+        }else if(guarded>0){
+            gameView.reward("挡下 "+guarded,combo>=2?"×"+combo+"  +"+((combo-1)*50*level):"",0xff69f6e7,2);
+            gameView.showEvent(0xff69f6e7);
+            animateVersus(0xff69f6e7,false);cue(ArenaSound.GUARD);
+        }else if(combo>=2){
+            gameView.reward("连击 ×"+combo,"+"+((combo-1)*50*level),0xffffd393,1);
+        }else if(lines>=4){
+            gameView.reward("漂亮！","",0xffffca70,1);
+        }
+        if (outgoing > 0) {
             try {
                 JSONObject o = new JSONObject();
                 o.put("t", "tr_attack");
                 o.put("target", JSONObject.NULL);
-                o.put("lines", ATTACK[lines]);
-                Net.get().send(o);
-                txtHint.setText("你消了 " + lines + " 行，攻击了对手 " + ATTACK[lines] + " 行！");
+                o.put("lines", outgoing);
+                if (!Net.get().send(o)) txtHint.setText(label + " · 攻击未送达");
             } catch (Exception ignored) { }
         }
+        updateHud();
         spawn();
-        scheduleFall();  // 消行后按新等级调速
+        flushGarbage();
+        scheduleFall();
         updateDanger();
+    }
+
+    private void flushGarbage() {
+        if (dead || pendingGarbage == 0) return;
+        int incoming = pendingGarbage;
+        pendingGarbage = 0;
+        addGarbage(incoming);
+        gameView.showEvent(0xffff5c9d);
+        updateHud();
     }
 
     /** 收到垃圾行：底部插入 lines 行（每行一个随机洞），整盘上推 */
     private void addGarbage(int lines) {
         for (int i = 0; i < lines; i++) {
+            for (int x = 0; x < cols; x++) if (board[0][x] != 0) { gameOverLocal(); return; }
             int hole = rnd.nextInt(cols);
             for (int y = 0; y < ROWS - 1; y++) board[y] = board[y + 1].clone();
             int[] row = new int[cols];
@@ -625,32 +743,27 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
 
     // ------------------------------------------------------------ 危险闪烁
 
-    /** 堆叠高度进入顶部 6 行内 → 屏幕边缘红光闪烁；脱离危险自动停 */
+    /** A subdued warning in live play; terminal results never keep a warning flashing. */
     private void updateDanger() {
         boolean danger = false;
-        for (int y = 0; y < 6 && !danger; y++)
-            for (int x = 0; x < cols; x++)
-                if (board[y][x] != 0) { danger = true; break; }
-        if (danger == dangerOn) return;
-        dangerOn = danger;
-        if (danger) {
-            dangerOverlay.setVisibility(View.VISIBLE);
-            AlphaAnimation blink = new AlphaAnimation(0.15f, 0.9f);
-            blink.setDuration(400);
-            blink.setRepeatMode(Animation.REVERSE);
-            blink.setRepeatCount(Animation.INFINITE);
-            dangerOverlay.startAnimation(blink);
-        } else {
-            dangerOverlay.clearAnimation();
-            dangerOverlay.setVisibility(View.GONE);
+        if (running && !dead) {
+            for (int y=0;y<6 && !danger;y++)
+                for(int x=0;x<cols;x++)if(board[y][x]!=0){danger=true;break;}
         }
+        if(danger==dangerOn)return;
+        dangerOn=danger;
+        dangerOverlay.setAlpha(.32f);
+        dangerOverlay.setVisibility(danger?View.VISIBLE:View.GONE);
     }
 
     // ------------------------------------------------------------ 操作
 
     private void move(int dx) {
         if (!running || dead || animating) return;
-        if (!collides(curType, curRot, curX + dx, curY)) { curX += dx; gameView.invalidate(); }
+        if (!collides(curType, curRot, curX + dx, curY)) {
+            gameView.moveTrail(curType,curRot,curX,curY);
+            curX+=dx;gameView.invalidate();
+        }
     }
 
     private void rotatePiece() {
@@ -659,9 +772,9 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         // 简单踢墙：原位 → 左1 → 右1 → 左2 → 右2 → 上1
         int[] kicks = {0, -1, 1, -2, 2};
         for (int k : kicks) {
-            if (!collides(curType, nr, curX + k, curY)) { curRot = nr; curX += k; gameView.invalidate(); return; }
+            if (!collides(curType, nr, curX + k, curY)) { gameView.moveTrail(curType,curRot,curX,curY);curRot = nr; curX += k; gameView.invalidate(); return; }
         }
-        if (!collides(curType, nr, curX, curY - 1)) { curRot = nr; curY--; gameView.invalidate(); }
+        if (!collides(curType, nr, curX, curY - 1)) { gameView.moveTrail(curType,curRot,curX,curY);curRot = nr; curY--; gameView.invalidate(); }
     }
 
     private void softDrop() {
@@ -671,12 +784,17 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
 
     private void hardDrop() {
         if (!running || dead || animating) return;
+        int startY = curY;
         while (!collides(curType, curRot, curX, curY + 1)) curY++;
+        gameView.showDrop(curType, curRot, curX, curY, curY - startY);
         lockPiece();
     }
 
     private void updateHud() {
-        txtScore.setText("分数 " + score + " · " + level + "级");
+        txtScore.setText("分数 " + score + " · " + totalLines + " 行 · Lv." + level);
+        TextView incoming = findViewById(R.id.trIncoming);
+        incoming.setText(pendingGarbage > 0 ? "待抵消  " + pendingGarbage + " 行" : "连击  ×" + combo);
+        incoming.setTextColor(pendingGarbage > 0 ? 0xffff92b5 : 0xff9ceeff);
         txtAtkLeft.setText("攻击 " + attackLines);
         txtAtkRight.setText(enemyAttack + " 攻击");
     }
@@ -687,7 +805,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         if (fallTask != null) handler.removeCallbacks(fallTask);
         if (boardTask != null) handler.removeCallbacks(boardTask);
         if (timerTask != null) handler.removeCallbacks(timerTask);
-        if (repeatTask != null) handler.removeCallbacks(repeatTask);
+        stopRepeats();
         if (animTask != null) handler.removeCallbacks(animTask);
         animating = false;
         // 出局后停止危险闪烁（观战不需要警报）
@@ -699,18 +817,25 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
         gameView.invalidate();
     }
 
+    @Override protected void onResume() { super.onResume(); if (sound != null) sound.active(true); }
+    @Override protected void onPause() { stopRepeats();if(sound!=null)sound.active(false);super.onPause(); }
+
     @Override
     protected void onDestroy() {
+        if (sound != null) { sound.release(); sound = null; }
         super.onDestroy();
-        if (running && !dead) {
+        if (getIntent().getBooleanExtra("practice", false)) {
+            try { Net.get().send(new JSONObject("{\"t\":\"room_leave\"}")); } catch (Exception ignored) { }
+        } else if (running && !dead) {
             // 游戏中退出 = 认输
             try { Net.get().send(new JSONObject("{\"t\":\"tr_die\"}")); } catch (Exception ignored) { }
         }
         if (fallTask != null) handler.removeCallbacks(fallTask);
         if (boardTask != null) handler.removeCallbacks(boardTask);
         if (timerTask != null) handler.removeCallbacks(timerTask);
-        if (repeatTask != null) handler.removeCallbacks(repeatTask);
+        stopRepeats();
         if (animTask != null) handler.removeCallbacks(animTask);
+        if(revealResult!=null)handler.removeCallbacks(revealResult);
         Net.get().removeListener(this);
         Net.get().removeSessionListener(this);
     }
@@ -729,9 +854,13 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
                     int lines = m.optInt("lines", 0);
                     String from = m.optString("from");
                     if (lines > 0 && !dead) {
-                        addGarbage(lines);
-                        txtHint.setText(from + " 送来了 " + lines + " 行垃圾！");
-                        appendChat("⚔️ " + from + " 送来了 " + lines + " 行垃圾！");
+                        pendingGarbage = Math.min(20, pendingGarbage + lines);
+                        txtHint.setText(from + " 攻入 " + lines + " 行 · 消行可抵消");
+                        gameView.showEvent(0xffff5c9d);
+                        animateVersus(0xffff6ba0,false);
+                        cue(lines>=3?ArenaSound.RECV_HEAVY:ArenaSound.IMPACT);
+                        battleEvent("对手攻击 +" + lines);
+                        updateHud();
                     }
                     break;
                 }
@@ -741,7 +870,7 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
                     String myPublicId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
                     if (!publicId.equals(myPublicId)) {
                         toast(m.optString("name") + " 出局了！还剩 " + aliveCount + " 人");
-                        removePeer(publicId);
+                        if (!"1v1".equals(mode)) removePeer(publicId);
                     }
                     break;
                 case "tr_peer": {
@@ -768,34 +897,56 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
                     String id = m.optString("publicId", m.optString("id"));
                     TetrisPeerView pv = peerViews.get(id);
                     if (pv != null) pv.addAttack(m.optInt("lines", 0));
-                    int myTeam = teamOf.containsKey(Net.get().myId) ? teamOf.get(Net.get().myId) : 0;
-                    boolean enemy = !"ffa".equals(mode)
-                            && teamOf.containsKey(id) && teamOf.get(id) != myTeam;
-                    if (enemy || "ffa".equals(mode)) {
-                        enemyAttack += m.optInt("lines", 0);
-                        updateHud();
+                    int lines = m.optInt("lines", 0);
+                    String me = myToken();
+                    int myTeam = teamOf.containsKey(me) ? teamOf.get(me) : 0;
+                    if (id.equals(me)) {
+                        attackLines += lines;
+                        View target = llPeers.getChildCount() == 1 ? llPeers.getChildAt(0) : llPeers;
+                        if (arenaMotion) attackFx.show(gameView, target, lines);
+                        int surge=lines>=4?0xffef91ff:lines>=2?0xffba8cff:0xff79dfff;
+                        gameView.showEvent(surge);
+                        animateVersus(surge,false);
+                        cue(lines>=4?ArenaSound.ATTACK_QUAD:lines>=2?ArenaSound.ATTACK_DOUBLE:ArenaSound.ATTACK);
+                        battleEvent("攻击送达 +" + lines);
+                        txtHint.append(" · 攻击 +" + lines + " 行");
+                    } else if ("ffa".equals(mode) || teamOf.containsKey(id) && teamOf.get(id) != myTeam) {
+                        enemyAttack += lines;
                     }
-                    String currentPublicId = TextUtils.isEmpty(Net.get().myPublicId) ? Net.get().myId : Net.get().myPublicId;
-                    if (!id.equals(currentPublicId)) {
-                        txtHint.setText(m.optString("name") + " 发起了 " + m.optInt("lines", 0) + " 行攻击！");
-                        appendChat("🔥 " + m.optString("name") + " 发起了 " + m.optInt("lines", 0) + " 行攻击！");
-                    }
+                    updateHud();
                     break;
                 }
                 case "tr_gameover": {
+                    if(resultReceived)break;
+                    resultReceived=true;
                     running = false;
+                    updateDanger();
                     if (fallTask != null) handler.removeCallbacks(fallTask);
                     if (boardTask != null) handler.removeCallbacks(boardTask);
                     if (timerTask != null) handler.removeCallbacks(timerTask);
-                    if (repeatTask != null) handler.removeCallbacks(repeatTask);
+                    stopRepeats();
                     if (animTask != null) handler.removeCallbacks(animTask);
                     animating = false;
                     JSONArray winners = m.optJSONArray("winners");
                     JSONArray rank = m.optJSONArray("rank");
                     int wt = m.optInt("winnerTeam", -1);
+                    int ourTeam = teamOf.containsKey(myToken()) ? teamOf.get(myToken()) : 0;
+                    boolean won = wt >= 0 && wt == ourTeam;
+                    if ("ffa".equals(mode) && winners != null)
+                        for (int j = 0; j < winners.length(); j++)
+                            if (winners.optString(j).equals(nameOf.get(myToken()))) won = true;
+                    cue(won ? ArenaSound.WIN : ArenaSound.LOSS);
+                    animateVersus(won?0xffffd57c:0xffeb76a8,true);
+                    boolean playFinale=arenaMotion && (dead || won && "1v1".equals(mode) && !peerViews.isEmpty());
+                    if(playFinale){
+                        attackFx.beginFinale();
+                        if(dead)gameView.shatterInto(attackFx);
+                        else for(TetrisPeerView peer:peerViews.values())peer.shatterInto(attackFx);
+                    }
+                    gameView.invalidate();
                     StringBuilder sb = new StringBuilder();
                     if (winners != null && winners.length() > 0) {
-                        if (wt >= 0) sb.append(wt == (teamOf.containsKey(Net.get().myId) ? teamOf.get(Net.get().myId) : 0)
+                        if (wt >= 0) sb.append(wt == ourTeam
                                 ? "🎉 你所在的队伍获胜！\n" : "💦 敌方队伍获胜\n");
                         sb.append("获胜方: ");
                         for (int i = 0; i < winners.length(); i++)
@@ -811,8 +962,19 @@ public class TetrisActivity extends AppCompatActivity implements Net.Listener, N
                             sb.append(rank.optString(i)).append(i < rank.length() - 1 ? " → " : "");
                     }
                     ((TextView) findViewById(R.id.resultText)).setText(sb.toString());
-                    findViewById(R.id.resultCard).setVisibility(View.VISIBLE);
-                    findViewById(R.id.btnBackRoom).setOnClickListener(v -> finish());
+                    revealResult=()->{
+                        revealResult=null;
+                        if(!isFinishing())findViewById(R.id.resultCard).setVisibility(View.VISIBLE);
+                    };
+                    if(playFinale)handler.postDelayed(revealResult,835);
+                    else revealResult.run();
+                    TextView back = findViewById(R.id.btnBackRoom);
+                    if (getIntent().getBooleanExtra("practice", false)) {
+                        sb.append("\n单人练习 · 不计积分");
+                        ((TextView) findViewById(R.id.resultText)).setText(sb.toString());
+                        back.setText("返回首页");
+                    }
+                    bindArenaClick(back,ArenaSound.TOUCH,this::finish);
                     break;
                 }
                 default: break;

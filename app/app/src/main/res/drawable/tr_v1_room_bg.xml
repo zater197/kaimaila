@@ -1,0 +1,1 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#0D2048" android:endColor="#1A0C2C" android:centerColor="#070E27"/><corners android:radius="14dp"/></shape></item><item android:drawable="@drawable/neon_page_art"/></layer-list>

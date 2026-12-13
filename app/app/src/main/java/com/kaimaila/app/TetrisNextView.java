@@ -14,7 +14,7 @@ import android.view.View;
 public class TetrisNextView extends View {
 
     private int pieceType = -1;
-    private final Paint p = new Paint();
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF rect = new RectF();
 
     public TetrisNextView(Context c) { super(c); }
@@ -37,11 +37,11 @@ public class TetrisNextView extends View {
         float cw = Math.min(getWidth() / 5f, getHeight() / 4f);
         float ox = (getWidth() - (maxX - minX + 1) * cw) / 2f - minX * cw;
         float oy = (getHeight() - (maxY - minY + 1) * cw) / 2f - minY * cw;
-        p.setColor(TetrisActivity.COLORS[pieceType]);
+        p.setColor(Color.WHITE);
         for (int[] c : cells) {
             rect.set(ox + c[0] * cw + 1, oy + c[1] * cw + 1,
                     ox + (c[0] + 1) * cw - 1, oy + (c[1] + 1) * cw - 1);
-            canvas.drawRoundRect(rect, 4, 4, p);
+            canvas.drawBitmap(ArenaCrystal.of(TetrisActivity.COLORS[pieceType]), null, rect, p);
         }
     }
 }
